@@ -46,8 +46,8 @@ function Notch() {
   const reading = useFresh(reply && `${reply.id}:${reply.text}`, reply ? Math.min(9000, 1800 + reply.text.length * 55) : 0)
   const showing = useFresh(lastTask && `${lastTask.id}:${lastTask.updatedAt}`, 2200)
   const warned = useFresh(notice ? String(noticeAt) : undefined, 9000)
-  const offered = useFresh(update.phase === 'ready' ? update.version : undefined, 20_000) && later !== update.version
-  const welcomed = useFresh(updatedTo ?? undefined, 9000)
+  const offered = useFresh(update.phase === 'ready' ? update.version : undefined, 20_000, true) && later !== update.version
+  const welcomed = useFresh(updatedTo ?? undefined, 9000, true)
   const shown = task ?? (showing ? lastTask : undefined)
   const mode: Mode = approval ? 'asking' : hover || typing ? 'open' : notice && warned ? 'notice' : partial ? 'hearing' : running || state === 'executing' || state === 'thinking' ? 'working' : reply && (state === 'speaking' || reading) ? 'speaking' : task ? 'working' : showing && lastTask?.steps.length ? 'working' : offered || welcomed ? 'update' : session.starting ? 'preparing' : session.active ? 'ready' : 'rest'
 
@@ -228,9 +228,9 @@ function Details({ a }: { a: ApprovalRequest }) {
   )
 }
 
-/** True for `ms` after `key` changes. */
-function useFresh(key: string | undefined, ms: number): boolean {
-  const [stale, setStale] = useState(key)
+/** True for `ms` after `key` changes; what was there from the start is news only when `first` says so. */
+function useFresh(key: string | undefined, ms: number, first = false): boolean {
+  const [stale, setStale] = useState(first ? undefined : key)
   useEffect(() => {
     const timer = setTimeout(() => setStale(key), ms)
     return () => clearTimeout(timer)

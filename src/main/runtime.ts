@@ -1,6 +1,6 @@
 import { createHash, type Hash } from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { createReadStream, createWriteStream, existsSync, statSync } from 'node:fs'
+import { createReadStream, createWriteStream, existsSync, readFileSync, statSync } from 'node:fs'
 import { mkdir, rename, rm, stat, statfs, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { once } from 'node:events'
@@ -15,8 +15,10 @@ const gb = (n: number): string => (n / 1e9).toFixed(1)
 /** Fetches the free local engines, group by group. Same manifest and layout as scripts/fetch-runtime.mjs. */
 export function createRuntimeInstaller(dir: string, bus: Bus, hasNvidia: () => boolean, assets = manifest.assets as Asset[]) {
   const stamp = (id: string): string => join(dir, '.installed', id)
-  const missing = (group: RuntimeGroup): Asset[] =>
-    assets.filter((a) => a.group === group && (!a.requires || (a.requires === 'nvidia') === hasNvidia()) && !existsSync(stamp(a.id)))
+  const needed = (group: RuntimeGroup): Asset[] => assets.filter((a) => a.group === group && (!a.requires || (a.requires === 'nvidia') === hasNvidia()))
+  /** An update of the app may bring a newer engine under the same name: the mark of an older one no longer counts. */
+  const current = (a: Asset): boolean => existsSync(stamp(a.id)) && readFileSync(stamp(a.id), 'utf8').trim() === a.sha256
+  const missing = (group: RuntimeGroup): Asset[] => needed(group).filter((a) => !current(a))
   const running = new Map<RuntimeGroup, Promise<void>>()
 
   const partial = (a: Asset): string => join(dir, '.download', basename(new URL(a.url).pathname))

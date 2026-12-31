@@ -73,6 +73,14 @@ describe('fetching the local engines', () => {
     expect([runtime.ready('hearing'), existsSync(join(dir, 'models/a.bin')), existsSync(join(dir, '.download/a.bin'))]).toEqual([false, false, false])
     expect(events.at(-1)).toMatchObject({ phase: 'failed', group: 'hearing' })
   })
+  it('fetches an engine again when an update of the app brings a newer one', async () => {
+    mkdirSync(join(dir, '.installed'), { recursive: true })
+    writeFileSync(join(dir, '.installed/a'), 'f'.repeat(64))
+    const { runtime } = setup([asset('a')])
+    expect(runtime.ready('hearing')).toBe(false)
+    await runtime.install('hearing')
+    expect(runtime.ready('hearing')).toBe(true)
+  })
   it('refuses to fill the disk', async () => {
     await expect(setup([asset('a', { bytes: 1e15 })]).runtime.install('hearing')).rejects.toThrow('المساحة')
     expect(ranges).toHaveLength(0)
