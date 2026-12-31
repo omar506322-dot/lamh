@@ -1023,7 +1023,7 @@ def main():
     quiet_splash()
     link = Link("127.0.0.1", int(port), secret)
     _base_step = bpy.context.scene.get("nx_step", 0)
-    watch = bpy.app.handlers.persistent(keeper.changed)
+    watch = bpy.app.handlers.persistent(lambda *_: keeper.changed())  # Blender takes plain functions only
     for events in (bpy.app.handlers.depsgraph_update_post, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post):
         events.append(watch)
     if hasattr(bpy.app.handlers, "exit_pre"):
@@ -1049,4 +1049,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as error:
+        # Said at once: the app would otherwise wait two minutes for a hello that never comes.
+        if link and link.secret:
+            link.send({"type": "failed", "secret": link.secret, "error": f"{type(error).__name__}: {error}"})
+        raise

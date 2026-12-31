@@ -129,7 +129,8 @@ const VERB_STEMS: Record<Lemma, string> = {
   close: 'اغلق غلق سكّر اقفل قفّل صك بند طفي اطفي close quit exit',
   go: 'روح انتقل اذهب حوّل ادخل خش سير بدّل switch go',
   make: 'اعمل سوّي سو ساوي أنشئ صمّم ابني اصنع أضف ضيف حط ارسم create make add build',
-  set: 'خلي خل اجعل صير',
+  // "دع" is how Whisper likes to write "خلي".
+  set: 'خلي خل اجعل صير دع',
   change: 'غيّر عدّل اضبط زبّط ظبّط change set',
   grow: 'كبّر وسّع enlarge',
   shrink: 'صغّر صغرن shrink',
@@ -191,6 +192,8 @@ export function matchVerb(token: Token | undefined): Verb | null {
     }
     return null
   }
+  // "واعمل" loses its silent alef in Whisper's spelling. Without the "و" it stays what it is: work.
+  if (token.n === 'وعمل') return { lemma: 'make', person: 'imperative', pronoun: false, conj: true }
   return lookup(token.n, false) ?? (/^[وف]./.test(token.n) ? lookup(token.n.slice(1), true) : null)
 }
 
@@ -379,12 +382,13 @@ export interface InterruptWord {
 }
 const I = (kind: InterruptKind, instant = true): InterruptWord => ({ kind, instant })
 export const INTERRUPTS = new Lexicon<InterruptWord>([
-  [I('stop'), 'وقف|وقفي|وقفه|وقفها|وقفوا|أوقف|اوقفي|توقف|توقفي|توقفوا|قف|قفي|ستوب|ستب|لا تكمل|ما تكمل|لا تكملي|لا تكمله|متكملش|ماتكملش|لا تستمر|لا تتابع|stop|halt|freeze|stop it|stop everything|وقف كل شي|كفاية|كفايه كده|كفاية كده|كفاية خلاص|كافي|يكفي|اسكت|اسكتي|بس بس|خلاص خلاص|خلاص وقف|بس وقف|حسبك'],
+  // The first two are "وقف" as Whisper hears it when it is said fast: the ق is hardly there.
+  [I('stop'), 'وف|واف|وقف|وقفي|وقفه|وقفها|وقفوا|أوقف|اوقفي|توقف|توقفي|توقفوا|قف|قفي|ستوب|ستب|لا تكمل|ما تكمل|لا تكملي|لا تكمله|متكملش|ماتكملش|لا تستمر|لا تتابع|stop|halt|freeze|stop it|stop everything|وقف كل شي|كفاية|كفايه كده|كفاية كده|كفاية خلاص|كافي|يكفي|اسكت|اسكتي|بس بس|خلاص خلاص|خلاص وقف|بس وقف|حسبك'],
   [I('stop', false), 'خلاص|بس|خلص|بطل|enough'],
   [I('pause'), 'استنى|استني|استنا|استنه|استن|تستنى|استناني|استنى علي|اصبر|اصبري|صبر|صبرك|اصبر علي|لحظة|لحظه|لحظات|لحظة وحدة|ثانية|ثانيه|ثواني|دقيقة|دقيقه|انتظر|انتظري|انتظرني|انطر|نطر|انطرني|تريا|ترياني|اتريا|مهلا|على مهلك|شوي شوي|وقف شوي|وقف لحظة|wait|hold on|pause|one second|one moment|wait a second|wait a minute|just a second|hang on'],
   [I('cancel'), 'ألغ|ألغي|الغيها|الغيه|الغها|الغه|كنسل|كنسلي|كنسلها|كنسله|انسى الموضوع|انسى الموضوع كله|سيبك منها|سيبك منه|فكك منها|هونت|بطلت|cancel|cancel it|cancel that|never mind|nevermind|forget it'],
   [I('undo', false), 'ارجع|ارجعي|رجع'],
-  [I('undo'), 'ارجع خطوة|ارجع خطوه لورا|ارجع لورا|ارجع زي ما كان|ارجع زي ما كانت|رجعها|رجعه|رجعها زي ما كانت|رجعه زي ما كان|رجع زي ما كان|رجعها زي أول|تراجع عن آخر خطوة|تراجع عن الخطوة الأخيرة|ارجع عن آخر خطوة|تراجع|تراجعي|undo|undo that|go back'],
+  [I('undo'), 'ارجع خطوة|ارجع خطوه لورا|ارجع حطوة|ارجع حطوة لورة|ارجع خطوة لورة|ارجع لورا|ارجع زي ما كان|ارجع زي ما كانت|رجعها|رجعه|رجعها زي ما كانت|رجعه زي ما كان|رجع زي ما كان|رجعها زي أول|تراجع عن آخر خطوة|تراجع عن الخطوة الأخيرة|ارجع عن آخر خطوة|تراجع|تراجعي|undo|undo that|go back'],
   [I('takeover'), 'اترك التحكم|اترك لي التحكم|اتركلي التحكم|سيب التحكم|سيبلي التحكم|أعطني التحكم|اعطيني التحكم|عطني التحكم|عطيني التحكم|هات التحكم|اديني التحكم|خلي التحكم الي|اترك الماوس|سيب الماوس|هات الماوس|عطني الماوس|اعطني الماوس|اعطيني الماوس|اديني الماوس|خليني أنا|انا بكمل|انا بكملها|هد الماوس|give me control|let me drive|i got it|let me do it'],
   [I('replan'), 'غير الخطة|غيري الخطة|بدل الخطة|خطة ثانية|خطة تانية|غيرت رأيي|change the plan|change of plan'],
   [I('resume'), 'كمل|كملي|كملها|كمله|اكمل|أكمل|أكملي|تابع|تابعي|استمر|استمري|واصل|واصلي|كمل شغلك|كمل شغل|خذ التحكم|خد التحكم|امسك التحكم|continue|resume|go on|keep going|carry on|take control']

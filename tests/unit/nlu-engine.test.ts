@@ -52,6 +52,15 @@ describe('live partials', () => {
     expect(brief(setup().partial('افتح بولي بورد'))).toEqual(['app.open {"name":"PolyBoard"}'])
     expect(brief(setup().partial('شغل لي الأوتوكاد'))).toEqual(['app.open {"name":"AutoCAD"}'])
   })
+  it('understands the spellings Whisper really produced on this PC', () => {
+    const table = { ...TABLE }
+    expect(brief(setup(table).final('دعها باللون البني الغامق.'))).toEqual(brief(setup(table).final('خليها باللون البني الغامق')))
+    expect(brief(setup(table).final('لا، دعي الأرجل سوداء.'))).toEqual(brief(setup(table).final('لا، خلي الأرجل سوداء')))
+    expect(brief(setup(table).partial('وف،'))).toEqual(['!stop'])
+    expect(brief(setup(table).final('واف، بدي أشوف.'))).toEqual(['!stop'])
+    expect(brief(setup(table).final('ارجع حطوة لورة.'))).toEqual(['!undo'])
+    expect(brief(setup().final('افتح بلندر وعمل طاولة خشب'))).toEqual(brief(setup().final('افتح بلندر واعمل طاولة خشب')))
+  })
   it('does not start a search or a note before its text is over', () => {
     const { partial, final } = setup()
     for (const text of ['ابحث عن', 'ابحث عن أفضل', 'ابحث عن أفضل مطعم', 'ابحث عن أفضل مطعم', 'ابحث عن أفضل مطعم', 'ابحث عن أفضل مطعم']) expect(partial(text)).toEqual([])

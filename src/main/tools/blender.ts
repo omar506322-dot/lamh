@@ -345,7 +345,9 @@ class Session {
           if (session) return session.receive(message)
           const given = Buffer.from(String(message?.secret ?? ''))
           const wanted = Buffer.from(secret)
-          if (message?.type !== 'hello' || given.length !== wanted.length || !timingSafeEqual(given, wanted)) return reject()
+          if (given.length !== wanted.length || !timingSafeEqual(given, wanted)) return reject()
+          if (message.type === 'failed') return settle(() => fail(new BlenderError('start_failed', String(message.error))))
+          if (message.type !== 'hello') return reject()
           clearTimeout(guard)
           session = new Session(socket, message, onClose, onPoint)
           const ready = session

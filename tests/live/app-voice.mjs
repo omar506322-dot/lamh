@@ -49,6 +49,9 @@ writeFileSync(join(out, 'scene-log.json'), JSON.stringify({ log, metrics: facts.
 const zero = log.find((e) => e.kind === 'session' && e.text.startsWith('active true'))?.at ?? started
 for (const e of log) console.log(((e.at - zero) / 1000).toFixed(2).padStart(7), e.kind.padEnd(14), JSON.stringify({ ...e, at: undefined, kind: undefined }))
 console.log(facts.metrics.map((m) => `${m.name} n=${m.count ?? m.n} p50=${Math.round(m.p50)} p95=${Math.round(m.p95)}`).join('\n'))
-await app.close()
+// Blender stays open on purpose and keeps the pipes of the test busy, so the end of the app itself is what counts.
+const gone = new Promise((r) => app.process().once('exit', r))
+void app.close().catch(() => {})
+await gone
 clearTimeout(guard)
 process.exit(0)
