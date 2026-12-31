@@ -105,7 +105,7 @@ function Voice() {
       {v.provider === 'local' && <Runtime />}
       {v.provider === 'local' && (
         <Row label={t.hearingBy} hint={t.hearingHint}>
-          <select value={v.hearing} onChange={(e) => set({ hearing: e.target.value as Settings['voice']['hearing'] })}>{(['auto', 'gemini', 'local'] as const).map((h) => <option key={h} value={h} disabled={h === 'gemini' && !keys.gemini}>{t.hearings[h]}</option>)}</select>
+          <select value={v.hearing} onChange={(e) => set({ hearing: e.target.value as Settings['voice']['hearing'] })}>{(['local', 'gemini'] as const).map((h) => <option key={h} value={h} disabled={h === 'gemini' && !keys.gemini}>{t.hearings[h]}</option>)}</select>
         </Row>
       )}
       <Row label={t.voice}>
