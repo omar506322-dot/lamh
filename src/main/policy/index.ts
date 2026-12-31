@@ -3,15 +3,13 @@ import type { ApprovalRequest, Risk, SensitiveCategory, ToolSpec } from '@shared
 import { catalog } from '@shared/tool-catalog'
 import { maxRisk } from '../tools/registry'
 import { createAuditLog, type AuditLog, type AuditStore } from './audit'
+import { needsClick } from './click-only'
 import { approvalSummary } from './describe'
-import { redact } from './secrets'
 
 export { detectSecret, redact, redactText } from './secrets'
 export type { AuditLog, AuditStore } from './audit'
 
 export const APPROVAL_TTL_MS = 60_000
-/** A misheard "نعم" must not be able to cause these. */
-const CLICK_ONLY: ReadonlySet<SensitiveCategory> = new Set(['purchase', 'financial', 'delete_files', 'install_software', 'admin', 'run_code'])
 
 export type Decision =
   | { type: 'allow'; risk: Risk }
@@ -70,10 +68,11 @@ export function createPolicyEngine({ store, now }: { store: AuditStore; now: () 
       const request: ApprovalRequest = {
         id: randomUUID(), taskId, stepId, tool: spec.name, ...(category && { category }),
         summary: approvalSummary(spec, args, reason),
-        details: redact(args) as Record<string, unknown>,
+        // Exactly what will run. A masked line here could hide the very thing being approved; logs and the database mask.
+        details: structuredClone(args),
         createdAt: at, expiresAt: at + APPROVAL_TTL_MS
       }
-      approvals.set(request.id, { request, hash: actionHash(spec.name, args), clickOnly: !category || CLICK_ONLY.has(category), granted: false })
+      approvals.set(request.id, { request, hash: actionHash(spec.name, args), clickOnly: needsClick(category), granted: false })
       return request
     },
     resolve(id, approved, by) {

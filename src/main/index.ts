@@ -23,6 +23,7 @@ import { createBrowserTools } from './tools/browser'
 import { createFileTools } from './tools/files'
 import { createMcpHub } from './tools/mcp'
 import { createRegistry } from './tools/registry'
+import { createReferenceTools } from './tools/reference'
 import { createUnrealTools } from './tools/unreal'
 import { createWindowsTools } from './tools/windows'
 import { createLocalVoice } from './voice/local'
@@ -56,7 +57,7 @@ else void app.whenReady().then(start).catch((e: unknown) => { trace('main', 'sta
 async function start(): Promise<void> {
   const up = (): string => `${Math.round(process.uptime() * 1000)} ms after the process started`
   // First of all: its page loads in its own process while everything else is put together here.
-  const windows: Windows = createWindows(() => app.quit())
+  const windows: Windows = createWindows(() => app.quit(), (reason) => trace('main', `the notch page ended (${reason}) and is loaded again`))
   windows.notch.once('ready-to-show', () => trace('main', `notch drawn ${up()}`))
   const bus = createBus((event, error) => trace('bus', `listener of ${event}`, error))
   const store = createStore({ path: join(data, 'nexora.db') })
@@ -87,7 +88,7 @@ async function start(): Promise<void> {
     ...createWindowsTools({ host, bus, roots }),
     ...createFileTools({ host, trash: (p) => shell.trashItem(p), openPath: (p) => shell.openPath(p), roots }),
     ...createUnrealTools({ host, onOpened: () => mcp.poke('unreal') }),
-    ...blender.tools, ...browser.tools
+    ...blender.tools, ...browser.tools, ...createReferenceTools()
   ]) registry.register(tool)
 
   // ── Judgement ──
@@ -103,6 +104,8 @@ async function start(): Promise<void> {
   const setSession = (patch: Partial<typeof session>): void => { session = { ...session, ...patch }; bus.emit('session', session) }
   const command = (c: Parameters<Parameters<NexoraApi['realtime']['onCommand']>[0]>[0]): void => windows.toVoice('nexora:voiceCommand', c)
   const isLocal = (): boolean => settings().voice.provider === 'local'
+  /** The voice the running session was started with; the setting may already say something else. */
+  let sessionLocal = true
   let projects: string[] = []
   const voice = createLocalVoice({
     runtimeDir, getSettings: settings,
@@ -113,17 +116,17 @@ async function start(): Promise<void> {
   })
   const speaker: Speaker = {
     async say(input) {
-      if (session.active && isLocal() && voiceReady) return voice.say(input)
+      if (session.active && sessionLocal && voiceReady) return voice.say(input)
       let text = ''
       const show = (done: boolean): void => bus.emit('voice', { type: 'assistant_text', text, done, at: now() })
       if (typeof input === 'string') text = input
       else for await (const delta of input) { text += delta; show(false) }
       show(true)
-      if (session.active && !isLocal()) command({ type: 'say', text })
+      if (session.active && !sessionLocal) command({ type: 'say', text })
       return undefined
     },
     stop() {
-      if (isLocal()) voice.stopSpeaking()
+      if (sessionLocal) voice.stopSpeaking()
       else command({ type: 'cancel' })
     }
   }
@@ -133,32 +136,46 @@ async function start(): Promise<void> {
     if (e.type === 'error' && e.fatal && session.active) void stopSession()
   })
 
+  /** What the user asked for last. Fetching and loading take time, and the answer may have changed when they end. */
+  let wanted = false
   let starting: Promise<void> | null = null
-  const startSession = (): Promise<void> => (starting ??= begin().finally(() => { starting = null; if (session.starting) setSession({ starting: false }) }))
+  let stopping: Promise<unknown> = Promise.resolve()
+  let round = 0
+  function startSession(): Promise<void> {
+    wanted = true
+    if (session.active && !session.starting) return Promise.resolve()
+    if (!session.starting) setSession({ starting: true })
+    return (starting ??= begin().finally(() => { starting = null; if (session.starting) setSession({ starting: false }) }))
+  }
   async function begin(): Promise<void> {
-    if (session.active) return
-    setSession({ starting: true })
-    if (isLocal() && !runtime.ready('hearing')) await runtime.install('hearing')
-    // Stopped by the user while it was still being fetched.
-    if (!session.starting) return
-    // The microphone opens now: what is said while the model loads is kept and understood right after.
-    setSession({ active: true, muted: false })
-    if (!isLocal()) return
-    try {
-      await voice.start()
-      voiceReady = true
-      trace('main', `listening ${up()}`)
-    } catch (e) {
-      if (!session.active) return
-      setSession({ active: false })
-      throw e
+    // More than once only when it was stopped and wanted again while it was still starting.
+    while (wanted && !session.active) {
+      await stopping
+      if (isLocal() && !runtime.ready('hearing')) await runtime.install('hearing')
+      if (!wanted) return
+      const mine = ++round
+      // The microphone opens now: what is said while the model loads is kept and understood right after.
+      sessionLocal = isLocal()
+      setSession({ active: true, muted: false, starting: true })
+      if (!sessionLocal) return
+      try {
+        await voice.start()
+        if (mine !== round) continue
+        voiceReady = true
+        trace('main', `listening ${up()}`)
+      } catch (e) {
+        if (mine !== round) continue
+        wanted = false
+        setSession({ active: false })
+        throw e
+      }
     }
   }
   const complain = (e: Error): void => bus.emit('voice', { type: 'error', message: e.message, fatal: false, at: now() })
   /** What is not needed to start listening is fetched behind it. */
   async function complete(): Promise<void> {
     if (isLocal() && settings().voice.speakReplies && !runtime.ready('speech')) await runtime.install('speech')
-    if (!runtime.ready('brain') && !findLocal(settings().brain.localModelPath) && !vault.status().gemini) await runtime.install('brain')
+    if (!runtime.ready('brain') && !findLocal(settings().brain.localModelPath, runtimeDir) && !vault.status().gemini) await runtime.install('brain')
   }
   /** Opening the app, or opening it again: the notch comes out and listens. Fetches what is missing by itself. */
   async function wake(): Promise<void> {
@@ -168,17 +185,20 @@ async function start(): Promise<void> {
   async function changeVoice(): Promise<void> {
     await stopSession()
     await startSession()
+    void complete().catch(complain)
   }
   async function stopSession(): Promise<void> {
+    wanted = false
     if (!session.active) return setSession({ starting: false })
+    round++
     voiceReady = false
     setSession({ active: false, muted: false, starting: false })
-    await voice.stop()
-    if (!isLocal()) bus.emit('voice', { type: 'disconnected', reason: 'أُوقف الصوت', willRetry: false, at: now() })
+    await (stopping = Promise.allSettled([stopping, voice.stop()]))
+    if (!sessionLocal) bus.emit('voice', { type: 'disconnected', reason: 'أُوقف الصوت', willRetry: false, at: now() })
   }
 
   // ── Mind ──
-  const brain = createBrain({ getKey: (p) => vault.get(p), getSettings: settings, registry, memory, cost, bus })
+  const brain = createBrain({ getKey: (p) => vault.get(p), getSettings: settings, registry, memory, cost, bus, host, runtimeDir })
   const conversation = createConversation({
     bus, registry, orchestrator, speaker, brain, now, getSettings: settings,
     engine: createLiveIntentEngine({ now, hasTool: (name) => registry.get(name) !== undefined }),
@@ -187,6 +207,8 @@ async function start(): Promise<void> {
 
   // ── Notch ──
   const quit = (): void => app.quit()
+  let quitting = false
+  let again = false
   const menu = (): Menu => Menu.buildFromTemplate([
     session.active || session.starting ? { label: 'وقّف السماع', click: () => void stopSession() } : { label: 'اسمعني', click: () => void wake() },
     { label: 'وقّف كل شي هلأ', click: () => orchestrator.interrupt('stop') },
@@ -199,16 +221,24 @@ async function start(): Promise<void> {
   tray.setToolTip('لَمْح')
   tray.on('right-click', () => tray.popUpContextMenu(menu()))
   tray.on('click', () => void wake())
-  app.on('second-instance', () => void wake())
+  // Opened again while it is still closing: it starts anew right after.
+  app.on('second-instance', () => { if (quitting) again = true; else void wake() })
 
   const forwarded: (keyof BusEvents)[] = ['state', 'voice', 'intent', 'task', 'approval', 'approvalResolved', 'log', 'metric', 'cost', 'system', 'level', 'settings', 'session', 'runtimeInstall', 'health']
   for (const name of forwarded) bus.on(name, (payload) => windows.broadcast(`bus:${name}`, payload))
   bus.on('pointer', (p) => windows.pointer(p))
+  let ownClickAt = 0
+  bus.on('pointer', (p) => { if (p.action === 'click') ownClickAt = now() })
   bus.on('screen', (s) => windows.toSettings('bus:screen', s))
   bus.on('task', (t) => windows.showOverlay(t.status === 'active'))
 
   // A film or a game keeps the whole screen. The notch comes back over it only while there is something to show.
   let covered = false
+  /** Only the monitor the notch hangs on counts. */
+  function covers(b: { x: number; y: number; width: number; height: number }): boolean {
+    const s = screen.dipToScreenRect(null, screen.getPrimaryDisplay().bounds)
+    return b.x <= s.x && b.y <= s.y && b.x + b.width >= s.x + s.width && b.y + b.height >= s.y + s.height
+  }
   let engagedUntil = 0
   const showNotch = (): void => windows.showNotch(!covered || now() < engagedUntil || policy.pending().length > 0 || orchestrator.tasks().some((t) => t.status === 'active'))
   function engage(): void {
@@ -223,20 +253,22 @@ async function start(): Promise<void> {
 
   // ── Eyes: a small live picture of the screen, only while the assistant is in use, and only on this PC ──
   let looking = false
-  let again = false
+  let missed = false
   async function look(): Promise<void> {
     if (!settings().vision.enabled || !session.active || !windows.settingsOpen()) return
-    if (looking) { again = true; return }
+    if (looking) { missed = true; return }
     looking = true
     try {
       const shot = await host.call('screen.capture', { maxWidth: 960, quality: 60 })
       bus.emit('screen', { dataUrl: shot.dataUrl, width: shot.width, height: shot.height, at: now() })
     } catch (e) { trace('vision', 'capture failed', e instanceof Error ? e.message : e) }
-    setTimeout(() => { looking = false; if (again) { again = false; void look() } }, 700)
+    setTimeout(() => { looking = false; if (missed) { missed = false; void look() } }, 700)
   }
   const watch = (): void => { void host.call('screen.watch', { enabled: session.active && settings().vision.enabled, intervalMs: 500 }).then(look, () => {}) }
   bus.on('session', watch)
   bus.on('settings', watch)
+  // A control service that was restarted watches nothing until it is told to.
+  host.onStatus((s) => { if (s.connected) watch() })
   host.onNotification((n) => {
     if (n.method === 'event.screenChanged') void look()
     else if (n.method === 'event.hotkey' && n.params.name === 'toggleListen') void (session.active ? stopSession() : wake())
@@ -245,7 +277,7 @@ async function start(): Promise<void> {
       // The assistant's own window says nothing about what the user is working on.
       if (!w || w.pid === process.pid) return
       conversation.setActiveApp(`${w.processName} — ${w.title}`)
-      covered = !/^explorer$/i.test(w.processName) && screen.getAllDisplays().some((d) => { const s = screen.dipToScreenRect(null, d.bounds); return w.bounds.x <= s.x && w.bounds.y <= s.y && w.bounds.width >= s.width && w.bounds.height >= s.height })
+      covered = !/^explorer$/i.test(w.processName) && covers(w.bounds)
       showNotch()
     }
   })
@@ -276,12 +308,21 @@ async function start(): Promise<void> {
   handle('snapshot', [], () => ({ state: machine.state, tasks: orchestrator.tasks(), log: policy.audit.list(200).reverse(), approvals: policy.pending(), settings: settings(), cost: cost.summary(), keys: vault.status(), runtimeReady: runtime.ready('hearing'), session }))
   handle('session.start', [], () => startSession().then(() => void complete().catch(complain)))
   handle('session.stop', [], stopSession)
-  handle('session.reset', [], () => { orchestrator.interrupt('cancel'); conversation.reset() })
+  handle('session.reset', [], () => {
+    orchestrator.interrupt('cancel')
+    conversation.reset()
+    // A live cloud session remembers by itself; only a new one has forgotten.
+    if (session.active && !sessionLocal) void changeVoice().catch(complain)
+  })
   handle('sendText', [z.string().max(4000)], (text) => conversation.text(text))
   handle('setMuted', [z.boolean()], (muted) => { if (session.active) { if (muted) voice.stopListening(); setSession({ muted }) } })
   handle('installRuntime', [], () => runtime.install('hearing').then(complete))
   handle('interrupt', [interrupts], (kind) => orchestrator.interrupt(kind))
-  handle('approve', [z.string(), z.boolean()], (id, approved) => void orchestrator.resolveApproval(id, approved, 'click'))
+  handle('approve', [z.string(), z.boolean()], (id, approved) => {
+    // The host never clicks on this app. Should a click of ours slip onto the button all the same, it is not the user's yes.
+    if (approved && now() - ownClickAt < 800) return trace('policy', 'a yes that came together with the assistant\'s own click was ignored')
+    orchestrator.resolveApproval(id, approved, 'click')
+  })
   handle('window.showSettings', [], () => windows.showSettings())
   handle('settings.update', [z.record(z.string(), z.unknown())], (patch) => {
     const before = settings()
@@ -307,15 +348,16 @@ async function start(): Promise<void> {
   listen('level', (l: BusEvents['level']) => bus.emit('level', { mic: Number(l?.mic) || 0, out: Number(l?.out) || 0 }))
   listen('mic', (frame: Float32Array) => { if (session.active && !session.muted && frame instanceof Float32Array && frame.length <= 16_000) voice.pushMic(frame) })
   listen('playback', (e: { type: 'start' | 'end'; id: string; interrupted?: boolean }) => { if (typeof e?.id === 'string') voice.onPlayback(e) })
-  listen('voiceEvent', (e: VoiceEvent) => { if (!isLocal() && typeof e?.type === 'string') bus.emit('voice', e) })
+  listen('voiceEvent', (e: VoiceEvent) => { if (!sessionLocal && typeof e?.type === 'string') bus.emit('voice', e) })
   listen('notch.interactive', (on: boolean, e) => { if (e.sender === windows.notch.webContents) windows.notchInteractive(on === true) })
   listen('notch.focus', (on: boolean, e) => { if (e.sender === windows.notch.webContents) windows.notchFocus(on === true) })
 
   app.on('will-quit', (e) => {
     e.preventDefault()
+    quitting = true
     const bye = Promise.allSettled([voice.stop(), blender.dispose(), browser.dispose(), mcp.dispose(), host.dispose(), brain.dispose()])
     void Promise.race([bye, new Promise((r) => setTimeout(r, 4000))]).finally(() => {
-      conversation.dispose(); orchestrator.dispose(); store.close(); app.exit(0)
+      conversation.dispose(); orchestrator.dispose(); store.close(); if (again) app.relaunch(); app.exit(0)
     })
   })
 

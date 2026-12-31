@@ -135,6 +135,10 @@ export type PathGuard = ReturnType<typeof createPathGuard>
 
 export const isExecutable = (path: string): boolean => EXECUTABLE.test(extname(path)) || INSTALLER.test(extname(path))
 
+const CONFIGURATION = new Set('makefile gnumakefile justfile rakefile dockerfile vagrantfile package.json composer.json pyproject.toml setup.cfg cmakelists.txt desktop.ini autorun.inf _vimrc _netrc'.split(' '))
+/** Files that other programs run or obey without being asked: .bashrc, .gitconfig, .vscode/tasks.json, a Makefile. */
+export const isObeyed = (path: string): boolean => path.split(/[\\/]/).some((part) => /^\.[^.]/.test(part)) || CONFIGURATION.has(basename(path).toLowerCase())
+
 /** Opening a program or a script is running it, whatever its icon says. */
 export function assessOpening(path: string): Assessment | null {
   const ext = extname(path.trim().replace(/["'. ]+$/, ''))

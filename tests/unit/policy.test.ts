@@ -62,6 +62,14 @@ describe('approvals', () => {
     expect(p.summary).toContain('2 سطراً')
     expect(p.details.code).toContain('os.remove')
   })
+  it('the card hides nothing of what will run, while logs still mask it', () => {
+    const code = '# -----BEGIN RSA PRIVATE KEY-----\nimport shutil\nshutil.rmtree("C:/x")'
+    const { ask } = setup()
+    expect(ask(python, { code, purpose: 'x' }).details.code).toBe(code)
+    expect(redactText(code)).toContain('shutil.rmtree')
+    expect(redactText('a -----BEGIN PRIVATE KEY-----\nMIIabc+/=\n-----END PRIVATE KEY----- b')).toBe('a ••• b')
+    expect(redactText('-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBg')).toBe('•••')
+  })
   it('voice cannot grant click-only categories but can refuse them', () => {
     const { policy, ask } = setup()
     for (const c of ['purchase', 'financial', 'delete_files', 'install_software', 'admin', 'run_code'] as const) {

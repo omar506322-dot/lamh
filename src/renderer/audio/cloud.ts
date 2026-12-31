@@ -13,6 +13,8 @@ import { meter } from './pcm'
 export interface VoiceClient {
   start(): Promise<void>
   stop(): Promise<void>
+  /** The microphone only; replies go on. */
+  setMuted(on: boolean): Promise<void>
   onLevel(fn: (level: { mic: number; out: number }) => void): void
   dispose(): void
 }
@@ -100,7 +102,10 @@ export function createCloudVoice({ provider, api, settings: initial, open, openM
   }
   const hearing = new Hearing(provider, emit)
 
-  function onWindow(window: Float32Array): void {
+  let muted = false
+  function onWindow(heard: Float32Array): void {
+    // Silence instead of nothing: a sentence that was cut by the mute button ends normally, and the service sees no gap.
+    const window = muted ? new Float32Array(heard.length) : heard
     const level = rmsOf(window)
     micRms = level
     const speech = detector.push(level)
@@ -254,6 +259,7 @@ export function createCloudVoice({ provider, api, settings: initial, open, openM
       meterTimer = setInterval(() => onLevel?.({ mic: meter(micRms), out: meter(link?.level() ?? 0) }), LEVEL_MS)
     },
     stop,
+    async setMuted(on) { muted = on },
     onLevel(fn) { onLevel = fn },
     dispose() {
       onLevel = null

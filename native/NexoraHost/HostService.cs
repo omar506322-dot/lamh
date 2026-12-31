@@ -27,6 +27,7 @@ sealed class HostService
     readonly ScreenWatcher _watcher;
     readonly UserWatch _user;
     readonly Thread _writer;
+    readonly Timer _sizes;
 
     public HostService(string version, Stream output)
     {
@@ -39,6 +40,7 @@ sealed class HostService
         _writer.Start();
         new Thread(() => { foreach (var action in _actions.GetConsumingEnumerable()) action(); }) { IsBackground = true, Name = "actions" }.Start();
         _user.Start();
+        _sizes = new Timer(WatchSize, null, 1000, 1000);
         _apps.Warm();
         // Creating the GPU device takes a few hundred ms; the first look at the screen should not pay for it.
         ThreadPool.QueueUserWorkItem(_ => { try { _capture.Device(); } catch (Exception e) { Console.Error.WriteLine($"graphics device: {e.Message}"); } });
@@ -73,8 +75,24 @@ sealed class HostService
     {
         var window = _windows.Active();
         if (window is null && hwnd != 0 && WindowManager.IsOverlay(hwnd)) return;
+        _front = window;
         Notify("event.windowChanged", new { window });
     });
+
+    WindowInfo? _front;
+
+    /// <summary>A video that goes full screen stays the same window, so Windows announces nothing.</summary>
+    void WatchSize(object? _)
+    {
+        try
+        {
+            var window = _windows.Active();
+            if (window is null || _front is null || window.WindowId != _front.WindowId || window.Bounds == _front.Bounds) return;
+            _front = window;
+            Notify("event.windowChanged", new { window });
+        }
+        catch (Exception e) { Console.Error.WriteLine($"window size: {e.Message}"); }
+    }
 
     // ── Transport ──
 

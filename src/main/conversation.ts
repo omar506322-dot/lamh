@@ -79,6 +79,8 @@ export function resultForModel(r: ToolResult): string {
 export function createConversation({ bus, engine, orchestrator, registry, brain, speaker, getSettings, toolResult, now }: ConversationOptions): Conversation {
   let typed = 0
   let talking = false
+  /** Stopped, and nothing new was said since: what the cloud voice still sends belongs to the reply that was stopped. */
+  let stopped = false
   let news: { text: string; at: number; taskId?: string }[] = []
   let recheck: ReturnType<typeof setTimeout> | undefined
   let turn = null as Turn | null
@@ -198,6 +200,7 @@ export function createConversation({ bus, engine, orchestrator, registry, brain,
     switch (e.type) {
       case 'speech_start':
         talking = true
+        stopped = false
         speechAt = e.at
         firstPartial = true
         break
@@ -239,7 +242,7 @@ export function createConversation({ bus, engine, orchestrator, registry, brain,
         break
       case 'tool_call': {
         const known = registry.get(e.name)
-        const result = known ? orchestrator.run({ tool: e.name, args: e.args, origin: 'voice' }) : Promise.resolve<ToolResult>({ ok: false, verified: false, summary: 'هذه الأداة غير متوفرة.', error: 'unknown tool' })
+        const result = stopped ? Promise.resolve<ToolResult>({ ok: false, verified: false, summary: 'توقفت.', error: 'cancelled' }) : known ? orchestrator.run({ tool: e.name, args: e.args, origin: 'voice' }) : Promise.resolve<ToolResult>({ ok: false, verified: false, summary: 'هذه الأداة غير متوفرة.', error: 'unknown tool' })
         void result.then((r) => toolResult({ callId: e.callId, name: e.name, result: resultForModel(r) }))
         break
       }
@@ -278,9 +281,11 @@ export function createConversation({ bus, engine, orchestrator, registry, brain,
       const id = `typed-${++typed}`
       // Typing cannot be an echo of the assistant's voice.
       engine.setContext({ assistantText: '' })
+      stopped = false
       bus.emit('voice', { type: 'final', utteranceId: id, text, at: now() })
     },
     halted() {
+      stopped = true
       news = []
       clearTimeout(recheck)
       turn?.controller.abort()

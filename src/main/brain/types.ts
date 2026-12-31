@@ -1,4 +1,4 @@
-import type { BrainProvider, BrainProviderId, Bus, ChatMessage, MemoryItem, MemoryKind, Settings, ToolRegistry, ToolResult, UsageRecord } from '@shared/contracts'
+import type { BrainProvider, BrainProviderId, Bus, ChatMessage, HostClient, MemoryItem, MemoryKind, Settings, ToolRegistry, ToolResult, UsageRecord } from '@shared/contracts'
 
 /** Satisfied by createMemory() in main/memory. */
 export interface BrainMemory {
@@ -36,7 +36,16 @@ export interface VoiceCredentials {
   toolNames: Record<string, string>
 }
 
-export interface LocalStatus { state: 'stopped' | 'starting' | 'ready' | 'missing' | 'failed'; model?: string; vision: boolean; pid?: number; error?: string }
+export interface LocalStatus {
+  /** resting: unloaded on purpose to leave the memory to others. crowded: not loaded because there was no room. */
+  state: 'stopped' | 'starting' | 'ready' | 'resting' | 'crowded' | 'missing' | 'failed'
+  model?: string
+  vision: boolean
+  /** small: shorter memory, no pictures, fewer layers on the card. */
+  size?: 'full' | 'small'
+  pid?: number
+  error?: string
+}
 
 export interface Brain {
   /** Resolves when the answer is complete or the turn was cancelled. Rejects with an Arabic message when it failed. */
@@ -58,6 +67,10 @@ export interface BrainDeps {
   memory: BrainMemory
   cost: BrainCost
   bus: Bus
+  /** Where the runtime installer puts the engine and the model (group "brain"). */
+  runtimeDir?: string
+  /** Tells whether a game has the screen, so the model keeps out of its way. */
+  host?: HostClient
   /** Replaces the network providers in tests. */
   providers?: Partial<Record<BrainProviderId, BrainProvider>>
 }

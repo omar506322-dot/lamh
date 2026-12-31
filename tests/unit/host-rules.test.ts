@@ -3,8 +3,8 @@ import { join, resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { AppInfo, WindowInfo } from '@shared/contracts'
 import { chooseApp, compareVersions, findKnownApp, matchWindows } from '../../src/main/host/apps'
-import { assessDialogAnswer, assessHotkey, assessLabel, assessTyping, createRiskLedger, windowKind } from '../../src/main/host/danger'
-import { assessOpening, createPathGuard, defaultRoots } from '../../src/main/host/paths'
+import { assessDialogAnswer, assessHotkey, assessLabel, assessTyping, createRiskLedger, runsItsFiles, stricter, windowKind } from '../../src/main/host/danger'
+import { assessOpening, createPathGuard, defaultRoots, isObeyed } from '../../src/main/host/paths'
 import { fold, untrusted } from '../../src/main/host/text'
 
 const win = (processName: string, title: string, id = `${processName}-${title}`): WindowInfo => ({ windowId: id, title, processName, pid: 1, bounds: { x: 0, y: 0, width: 10, height: 10 }, active: false, minimized: false })
@@ -49,6 +49,28 @@ it('the ledger lets a danger pass only when it was announced', () => {
   expect(ledger.isNewDanger('ui.act', { id: 1 }, danger)).toBe(false)
   expect(ledger.isNewDanger('ui.act', { id: 2 }, danger)).toBe(true)
   expect(ledger.isNewDanger('ui.act', { id: 2 }, null)).toBe(false)
+})
+
+it('a yes to one danger is not a yes to a worse one', () => {
+  const ledger = createRiskLedger()
+  const send = { risk: 'sensitive', category: 'send_message', reason: '' } as const
+  const pay = { risk: 'sensitive', category: 'purchase', reason: '' } as const
+  ledger.record('browser.act', { ref: 'r1e4' }, send)
+  expect(ledger.isNewDanger('browser.act', { ref: 'r1e4' }, send)).toBe(false)
+  expect(ledger.isNewDanger('browser.act', { ref: 'r1e4' }, pay)).toBe(true)
+  ledger.record('browser.act', { ref: 'r1e4' }, pay)
+  expect(ledger.isNewDanger('browser.act', { ref: 'r1e4' }, send)).toBe(false)
+  expect(stricter(send, pay)).toBe(pay)
+  expect(stricter(pay, send)).toBe(pay)
+  expect(stricter(null, send)).toBe(send)
+  expect(stricter(send, null)).toBe(send)
+})
+
+it('knows the files other programs obey, and the programs that run any file', () => {
+  for (const path of ['C:\\Users\\u\\.bashrc', 'D:\\p\\.vscode\\tasks.json', 'D:\\p\\Makefile', 'D:\\p\\package.json', 'C:\\Users\\u\\.config\\x\\y.txt']) expect(isObeyed(path)).toBe(true)
+  for (const path of ['D:\\p\\notes.txt', 'D:\\p\\..\\q\\a.md', 'D:\\p\\report v1.2.docx']) expect(isObeyed(path)).toBe(false)
+  expect(runsItsFiles('Python 3.12')).toBe(true)
+  expect(runsItsFiles('المفكرة', 'notepad')).toBe(false)
 })
 
 describe('applications', () => {

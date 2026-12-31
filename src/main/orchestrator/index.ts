@@ -54,6 +54,8 @@ const WIND_DOWN_MS = 3000
 /** Repeating these after an interrupted attempt leaves the same result as running them once. */
 const REPEATABLE: ReadonlySet<string> = new Set(['app.open', 'window.focus', 'window.state', 'file.open', 'browser.open', 'browser.search', 'blender.open', 'blender.set_look', 'blender.lighting', 'blender.camera', 'unreal.open'])
 const INTERRUPTED = 'interrupted'
+/** Unfinished tasks older than this are not offered again after a start. */
+const STALE_MS = 12 * 3_600_000
 
 interface Run { step: Step; controller: AbortController; input: boolean; resource?: string }
 interface Step {
@@ -636,6 +638,12 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
     restore() {
       for (const data of store.tasks.unfinished()) {
         if (tasks.has(data.id)) continue
+        // Nobody comes back to "carry on" with something from days ago.
+        if (now() - data.updatedAt > STALE_MS) {
+          for (const step of data.steps) if (['running', 'awaiting_approval', 'pending'].includes(step.status)) step.status = 'cancelled'
+          store.tasks.save({ ...data, status: 'cancelled' })
+          continue
+        }
         const record: TaskRecord = { data, steps: [], held: false, pauseGroup: 0 }
         for (const step of data.steps) {
           if (step.status === 'running') {

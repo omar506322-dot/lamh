@@ -106,7 +106,7 @@ function Voice() {
       <Row label={t.voice}>
         <select value={v.voiceId[v.provider]} onChange={(e) => set({ voiceId: { ...v.voiceId, [v.provider]: e.target.value } })}>{VOICES[v.provider].map((x) => <option key={x}>{x}</option>)}</select>
       </Row>
-      <Slider label={t.speed} value={v.speed} min={0.7} max={1.4} step={0.05} onCommit={(speed) => set({ speed })} />
+      {v.provider !== 'gemini-live' && <Slider label={t.speed} value={v.speed} min={0.7} max={1.4} step={0.05} onCommit={(speed) => set({ speed })} />}
       <Toggle label={t.speak} value={v.speakReplies} onChange={(speakReplies) => set({ speakReplies })} />
       <Row label={t.mic}>
         <select value={v.inputDeviceId} onChange={(e) => set({ inputDeviceId: e.target.value })}><option value="default">{t.systemDefault}</option>{options('audioinput').map((d) => <option key={d.deviceId} value={d.deviceId}>{d.label}</option>)}</select>
@@ -131,7 +131,8 @@ function Brain() {
   const [draft, setDraft] = useState(levels)
   const save = (next: typeof draft) => {
     setDraft(next)
-    void patch({ brain: { ...brain, levels: next } })
+    // What could not be saved must not look saved.
+    void patch({ brain: { ...brain, levels: next } }).then((saved) => { if (!saved) setDraft(levels) })
   }
   return (
     <>
@@ -151,7 +152,7 @@ function Brain() {
           </fieldset>
         )
       })}
-      <Row label={t.localModel}><input dir="ltr" defaultValue={brain.localModelPath ?? ''} onBlur={(e) => patch({ brain: { ...brain, localModelPath: e.target.value.trim() || undefined } })} /></Row>
+      <Row label={t.localModel}><input dir="ltr" defaultValue={brain.localModelPath ?? ''} onBlur={(e) => patch({ brain: { ...brain, localModelPath: e.target.value.trim() } })} /></Row>
     </>
   )
 }

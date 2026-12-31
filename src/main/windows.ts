@@ -25,9 +25,11 @@ function create(name: string, options: Electron.BrowserWindowConstructorOptions)
 const NOTCH = { width: 760, height: 420 }
 
 /** The notch is the app: it owns the microphone and the speaker. The settings window exists only while it is open. */
-export function createWindows(onClosed: () => void) {
+export function createWindows(onClosed: () => void, onCrash: (reason: string) => void) {
   let settings: BrowserWindow | null = null
-  let overlay: BrowserWindow | null = null
+  /** One per monitor: a single window over all of them has one scale, and draws in the wrong place on the others. */
+  const overlays = new Map<number, BrowserWindow>()
+  let ready = false
   let overlayWanted = false
   const audio = (permission: string): boolean => permission === 'media' || permission === 'speaker-selection'
   session.defaultSession.setPermissionRequestHandler((wc, permission, done) => done(wc === notch.webContents && audio(permission)))
@@ -49,37 +51,49 @@ export function createWindows(onClosed: () => void) {
   notch.setContentProtection(true)
   notch.once('ready-to-show', () => {
     notch.showInactive()
-    openOverlay()
+    ready = true
+    layOut()
   })
   notch.on('closed', onClosed)
+  // The page rebuilds itself from the main process, microphone included. One that keeps dying is left alone.
+  let crashes: number[] = []
+  notch.webContents.on('render-process-gone', (_e, { reason }) => {
+    onCrash(reason)
+    crashes = [...crashes.filter((at) => Date.now() - at < 60_000), Date.now()]
+    if (reason !== 'clean-exit' && crashes.length <= 3) setTimeout(() => { if (!notch.isDestroyed()) notch.webContents.reload() }, 300)
+  })
 
-  // One click-through window over all monitors.
-  const everywhere = () => {
-    const all = screen.getAllDisplays().map((d) => d.bounds)
-    const x = Math.min(...all.map((r) => r.x))
-    const y = Math.min(...all.map((r) => r.y))
-    return { x, y, width: Math.max(...all.map((r) => r.x + r.width)) - x, height: Math.max(...all.map((r) => r.y + r.height)) - y }
-  }
-  function openOverlay() {
-    overlay = create('overlay', {
-      ...everywhere(), title: 'LAMH Overlay', frame: false, transparent: true, backgroundColor: '#00000000', resizable: false, skipTaskbar: true, alwaysOnTop: true, focusable: false, hasShadow: false, enableLargerThanScreen: true
+  function openOverlay(bounds: Electron.Rectangle): BrowserWindow {
+    const overlay = create('overlay', {
+      ...bounds, title: 'LAMH Overlay', frame: false, transparent: true, backgroundColor: '#00000000', resizable: false, skipTaskbar: true, alwaysOnTop: true, focusable: false, hasShadow: false, enableLargerThanScreen: true
     })
     // Windows trims a new window to the work area; asked again, it covers the taskbar too.
-    overlay.setBounds(everywhere())
+    overlay.setBounds(bounds)
     overlay.setIgnoreMouseEvents(true)
     overlay.setAlwaysOnTop(true, 'screen-saver')
     overlay.setContentProtection(true)
     if (overlayWanted) overlay.showInactive()
+    return overlay
+  }
+  function layOut() {
+    if (!ready) return
+    const displays = new Map(screen.getAllDisplays().map((d) => [d.id, d.bounds]))
+    for (const [id, overlay] of overlays) if (!displays.has(id)) { overlay.destroy(); overlays.delete(id) }
+    for (const [id, bounds] of displays) {
+      const overlay = overlays.get(id)
+      if (overlay) overlay.setBounds(bounds)
+      else overlays.set(id, openOverlay(bounds))
+    }
   }
   const replace = () => {
     if (!notch.isDestroyed()) notch.setBounds(place())
-    if (overlay && !overlay.isDestroyed()) overlay.setBounds(everywhere())
+    layOut()
   }
   screen.on('display-metrics-changed', replace)
   screen.on('display-added', replace)
   screen.on('display-removed', replace)
 
-  const everyone = () => [notch, overlay, settings].filter((w): w is BrowserWindow => !!w && !w.isDestroyed())
+  const everyone = () => [notch, ...overlays.values(), settings].filter((w): w is BrowserWindow => !!w && !w.isDestroyed())
   const sendTo = (win: BrowserWindow | null, channel: string, payload: unknown) => {
     if (win && !win.isDestroyed()) win.webContents.send(channel, payload)
   }
@@ -91,17 +105,15 @@ export function createWindows(onClosed: () => void) {
     toVoice: (channel: string, payload: unknown) => sendTo(notch, channel, payload),
     toSettings: (channel: string, payload: unknown) => sendTo(settings, channel, payload),
     settingsOpen: () => !!settings && settings.isVisible(),
-    /** Host coordinates are physical pixels; the overlay draws in its own logical pixels. */
+    /** Host coordinates are physical pixels; each overlay draws in the logical pixels of its own monitor. */
     pointer(p: BusEvents['pointer']) {
-      if (!overlay) return
       const dip = screen.screenToDipPoint({ x: p.x, y: p.y })
-      const b = overlay.getBounds()
-      sendTo(overlay, 'bus:pointer', { ...p, x: dip.x - b.x, y: dip.y - b.y })
+      const here = screen.getDisplayNearestPoint(dip)
+      for (const [id, overlay] of overlays) sendTo(overlay, 'bus:pointer', id === here.id ? { ...p, x: dip.x - here.bounds.x, y: dip.y - here.bounds.y } : { ...p, action: 'done' })
     },
     showOverlay(visible: boolean) {
       overlayWanted = visible
-      if (visible) overlay?.showInactive()
-      else overlay?.hide()
+      for (const overlay of overlays.values()) visible ? overlay.showInactive() : overlay.hide()
     },
     /** Out of the way of games and full-screen video. */
     showNotch(visible: boolean) {

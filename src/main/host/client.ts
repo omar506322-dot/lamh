@@ -188,7 +188,7 @@ export function createHostClient(options: HostClientOptions): NexoraHostClient {
 
   async function launch(recovering: boolean): Promise<HostHello> {
     const startedAt = Date.now()
-    const proc = spawn(exePath, [...(options.args ?? []), ...(recovering ? ['--recover'] : [])], { windowsHide: true, stdio: 'pipe' })
+    const proc = spawn(exePath, [...(options.args ?? []), '--owner', String(process.pid), ...(recovering ? ['--recover'] : [])], { windowsHide: true, stdio: 'pipe' })
     child = proc
     proc.stdout.on('data', lineSplitter(onLine))
     proc.stderr.on('data', lineSplitter((line) => log(`host: ${line}`)))

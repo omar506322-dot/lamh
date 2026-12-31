@@ -5,7 +5,7 @@ export type SecretKind = 'password' | 'card' | 'key' | 'otp' | 'iban'
 const KEY_PATTERNS = [
   /\bsk-[A-Za-z0-9_-]{16,}/g, /\bAIza[0-9A-Za-z_-]{30,}/g, /\bgh[pousr]_[A-Za-z0-9]{20,}/g, /\bgithub_pat_[A-Za-z0-9_]{20,}/g, /\bAKIA[0-9A-Z]{16}\b/g,
   /\bxox[abprs]-[A-Za-z0-9-]{10,}/g, /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{5,}/g, /\bBearer\s+[A-Za-z0-9._~+/-]{16,}=*/gi,
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|(?:\s+[A-Za-z0-9+/=]{12,})*)/g
 ]
 const SECRET_FIELD = /pass(word|wd|phrase)?$|secret|token|api[_-]?key|authorization|^otp$|^cvv$|^cvc$|^pin$|credential/i
 const PASSWORD_WORD = /(كلمه (ال)?(سر|مرور)|كلمات (ال)?(سر|مرور)|باسوورد|باسورد|بسورد|الرقم السري|رقم سري|رمز الدخول|\bpass ?word\b|\bpass ?code\b|\bpin\b|\bcvv\b)/

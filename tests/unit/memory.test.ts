@@ -62,6 +62,18 @@ describe('store', () => {
     store.tasks.save(task({ steps: [{ id: 's', tool: 'x', args: { password: 'hunter2' }, title: 't', status: 'done', dependsOn: [], result: { ok: true, verified: true, summary: 's', data: 'secret file', image: 'data:…' } }] }))
     expect(JSON.stringify(store.tasks.recent())).not.toMatch(/hunter2|secret file|data:…/)
   })
+  it('what a finished task is called gives no secret away either', () => {
+    const { store } = setup()
+    store.tasks.save(task({ title: 'كلمة السر هي احمد2020', steps: [{ id: 's', tool: 'x', args: {}, title: 'كلمة السر هي احمد2020', status: 'failed', dependsOn: [], result: { ok: false, verified: false, summary: 'كلمة السر هي احمد2020', error: 'كلمة السر هي احمد2020' } }] }))
+    expect(JSON.stringify(store.tasks.recent())).not.toContain('احمد2020')
+  })
+  it('a cleared setting is really cleared', () => {
+    const { store } = setup()
+    store.settings.update({ brain: { localModelPath: 'C:/m.gguf', levels: { fast: { provider: 'local', model: 'a' }, pro: { provider: 'local', model: 'b' } } } })
+    store.settings.update({ brain: { localModelPath: '', levels: { fast: { provider: 'local', model: 'a' } } } })
+    expect(store.settings.get().brain.localModelPath).toBeUndefined()
+    expect(store.settings.get().brain.levels).toEqual({ fast: { provider: 'local', model: 'a' } })
+  })
   it('counts usage per model', () => {
     const { store } = setup()
     store.usage.add({ provider: 'openai', model: 'm' }, 1, 10)

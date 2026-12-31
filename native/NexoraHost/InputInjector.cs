@@ -134,11 +134,13 @@ sealed unsafe class InputInjector
         var keys = modifiers.Select(KeyMap.Resolve).ToArray();
         if (keys.Any(k => !KeyMap.IsModifier(k.Vk))) throw new RpcException(ErrorCode.InvalidParams, "modifiers may only be ctrl, shift, alt or win");
         Move(ticket, x, y);
-        GuardElevatedAt(x, y);
+        GuardAt(x, y);
         Hold(ticket, keys, () =>
         {
             for (var i = 0; i < count; i++)
             {
+                // Again right before the button goes down: the notch may have grown under the mouse meanwhile.
+                GuardAt(x, y);
                 HoldButton(ticket, button, () => ticket.Sleep(12));
                 if (i + 1 < count) ticket.Sleep(40);
             }
@@ -148,7 +150,7 @@ sealed unsafe class InputInjector
     public void Drag(Gate.Ticket ticket, int fromX, int fromY, int toX, int toY)
     {
         Move(ticket, fromX, fromY);
-        GuardElevatedAt(fromX, fromY);
+        GuardAt(fromX, fromY);
         HoldButton(ticket, "left", () =>
         {
             ticket.Sleep(40);
@@ -268,19 +270,33 @@ sealed unsafe class InputInjector
     {
         var hwnd = GetForegroundWindow();
         if (hwnd == 0) throw new RpcException(ErrorCode.NotFound, "no active window");
-        GuardElevated(hwnd);
+        GuardTarget(hwnd);
         return hwnd;
     }
 
-    public static void GuardElevated(nint hwnd)
+    public static void GuardTarget(nint hwnd)
     {
+        GuardOwner(hwnd);
         GetWindowThreadProcessId(hwnd, out var pid);
         if (!SelfElevated && IsElevated(pid)) throw new RpcException(ErrorCode.Elevated, "the target window runs as administrator");
     }
 
-    static void GuardElevatedAt(int x, int y)
+    /// <summary>The application this service works for. 0: unknown.</summary>
+    public static int Owner { get; set; }
+
+    /// <summary>The assistant must never press its own approve button or change its own settings: those answers are the user's.</summary>
+    static void GuardOwner(nint hwnd)
+    {
+        if (Owner == 0) return;
+        // A page is drawn by helper processes; the window around it belongs to the application.
+        GetWindowThreadProcessId(GetAncestor(hwnd, GA_ROOT) is var root and not 0 ? root : hwnd, out var pid);
+        if (pid == Owner) throw new RpcException(ErrorCode.Failed, "this is the assistant's own window");
+    }
+
+    static void GuardAt(int x, int y)
     {
         var hwnd = WindowFromPoint(new POINT { X = x, Y = y });
-        if (hwnd != 0) GuardElevated(hwnd);
+        if (hwnd == 0) return;
+        GuardTarget(hwnd);
     }
 }

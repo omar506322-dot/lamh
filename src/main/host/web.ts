@@ -19,7 +19,7 @@ export function toWebUrl(input: string): URL | null {
   return url.hostname.includes('.') || url.hostname.includes(':') || /^[a-z0-9-]+$/i.test(url.hostname) && (scheme || local) ? url : null
 }
 
-const isLocalNetwork = (host: string) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|\[f[cde])/i.test(host) || /\.(local|lan|home|internal)$/i.test(host) || (!host.includes('.') && !host.includes(':') && host !== 'localhost')
+const isLocalNetwork = (name: string, host = name.replace(/\.$/, '')) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|\[f[cde]|\[::ffff:)/i.test(host) || /\.(local|lan|home|internal)$/i.test(host) || (!host.includes('.') && !host.includes(':') && host !== 'localhost')
 const decoded = (s: string) => {
   try {
     return decodeURIComponent(s.replace(/\+/g, ' '))
@@ -37,7 +37,7 @@ export function assessUrl(url: URL): Assessment | null {
   if (isLocalNetwork(url.hostname)) return { risk: 'sensitive', category: 'admin', reason: 'فتح جهاز على شبكتك الداخلية' }
   if (isExecutable(url.pathname)) return { risk: 'sensitive', category: extname(url.pathname).toLowerCase() === '.exe' ? 'install_software' : 'run_code', reason: 'رابط لملف قابل للتشغيل' }
   // An address is also a way to carry the user's data out.
-  if (url.search.length + url.hash.length > 1500) return { risk: 'sensitive', category: 'share_private', reason: `رابط يحمل بيانات كثيرة إلى ${url.hostname}` }
+  if (url.pathname.length + url.search.length + url.hash.length > 1500 || url.hostname.length > 100) return { risk: 'sensitive', category: 'share_private', reason: `رابط يحمل بيانات كثيرة إلى ${url.hostname.slice(0, 80)}` }
   const parts = url.pathname.split('/').filter(Boolean).map(words)
   for (const [key, value] of url.searchParams) parts.push(words(key), ...(/^(action|act|do|op|cmd|command|task|mode)$/i.test(key) ? [words(value)] : []))
   for (const part of parts) {

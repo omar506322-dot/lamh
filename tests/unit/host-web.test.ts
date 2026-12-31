@@ -15,7 +15,7 @@ describe('toWebUrl', () => {
 
 describe('assessUrl', () => {
   const risk = (u: string) => assessUrl(new URL(u))?.risk
-  it.each(['https://shop.com/account/delete', 'https://x.com/logout', 'https://x.com/sign-out', 'https://x.com/a?action=delete&id=5', 'https://x.com/checkout', 'http://192.168.1.1/', 'http://router/', 'https://x.com/setup.exe', 'https://x.com/run.ps1', `https://x.com/?d=${'a'.repeat(1600)}`])('asks for %s', (u) => expect(risk(u)).toBe('sensitive'))
+  it.each(['https://shop.com/account/delete', 'https://x.com/logout', 'https://x.com/sign-out', 'https://x.com/a?action=delete&id=5', 'https://x.com/checkout', 'http://192.168.1.1/', 'http://router/', 'https://x.com/setup.exe', 'https://x.com/run.ps1', `https://x.com/?d=${'a'.repeat(1600)}`, `https://x.com/${'a'.repeat(1600)}`, `https://${'a'.repeat(60)}.${'b'.repeat(60)}.com/`, 'http://[::ffff:192.168.1.1]/', 'http://192.168.1.1./'])('asks for %s', (u) => expect(risk(u)).toBe('sensitive'))
   it.each(['https://www.youtube.com/', 'https://support.x.com/how-to-delete-a-page', 'https://www.google.com/search?q=delete+file', 'http://localhost:3000/', 'https://x.com/a%zz'])('opens %s', (u) => expect(risk(u)).toBeUndefined())
 })
 

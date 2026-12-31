@@ -1,3 +1,5 @@
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { AppInfo, BusEvents, HostClient, HostNotification, ToolContext, UiNode, WindowInfo } from '@shared/contracts'
 import { HOST_ERRORS } from '@shared/contracts'
@@ -114,6 +116,9 @@ describe('applications', () => {
     apps = [{ appId: 'a', name: 'Alpha Studio' }, { appId: 'b', name: 'Beta Studio' }]
     expect((await run('app.open', { name: 'studio' })).error).toBe('ambiguous')
     expect(called('apps.launch')).toEqual([])
+  })
+  it('a harmless name does not hide that an interpreter runs the file', () => {
+    expect(tools.find((t) => t.name === 'app.open')!.assess?.({ name: 'python', file: join(homedir(), 'Documents', 'notes.txt') })).toMatchObject({ risk: 'sensitive', category: 'run_code' })
   })
   it('close reports the question that blocks it', async () => {
     on['windows.close'] = () => ({ closed: false, blockedBy: 'Notepad' })

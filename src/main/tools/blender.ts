@@ -230,6 +230,50 @@ const running = (pid: number): boolean => {
   }
 }
 
+type OnPoint = (at: { x: number; y: number }, ctx: { epoch: number; signal: AbortSignal }) => void
+
+/** Long enough for a hand to be off the mouse. */
+const HANDS_OFF_MS = 1_500
+/**
+ * Takes the real mouse to the place Blender is working on, so that the user sees the work. Blender only names a place while
+ * its window is in front. Nothing waits for the mouse, and nothing fails because of it.
+ */
+export function createGuide(host: HostClient | undefined, bus: Bus): { point: OnPoint; dispose(): void } {
+  type Trip = Parameters<OnPoint>
+  let moving = false
+  /** Only the newest place matters when the work is faster than the mouse. */
+  let next: Trip | null = null
+  let touched = -Infinity
+  const off = host?.onNotification((n) => {
+    if (n.method === 'event.userInput' && n.params.kind === 'mouse') touched = performance.now()
+  })
+  async function travel(trip: Trip, to: HostClient) {
+    moving = true
+    for (let now: Trip | null = trip; now; now = next) {
+      next = null
+      const [at, ctx] = now
+      if (ctx.signal.aborted || performance.now() - touched < HANDS_OFF_MS) continue
+      const place = { x: Math.round(at.x), y: Math.round(at.y) }
+      try {
+        await to.call('input.move', { epoch: ctx.epoch, ...place }, { signal: ctx.signal })
+        bus.emit('pointer', { ...place, action: 'move' })
+      } catch {
+        // The host refuses when the user takes the mouse; it stays theirs for a while.
+        if (!ctx.signal.aborted) touched = performance.now()
+      }
+    }
+    moving = false
+  }
+  return {
+    point(at, ctx) {
+      if (!host?.connected || !Number.isFinite(at.x) || !Number.isFinite(at.y)) return
+      if (moving) next = [at, ctx]
+      else void travel([at, ctx], host)
+    },
+    dispose: () => off?.()
+  }
+}
+
 class Session {
   readonly pid: number
   readonly temp: string
@@ -238,10 +282,10 @@ class Session {
   closing = false
   version = ''
   state: BridgeState = { dirty: false, file: null, step: 0 }
-  private pending = new Map<string, { finish(r: Reply): void }>()
+  private pending = new Map<string, { finish(r: Reply): void; ctx: { epoch: number; signal: AbortSignal } }>()
   private next = 1
 
-  private constructor(private socket: Socket, hello: any, private onClose: () => void) {
+  private constructor(private socket: Socket, hello: any, private onClose: () => void, private onPoint: OnPoint) {
     this.pid = hello.pid
     this.version = hello.blender
     this.state = hello.state
@@ -249,7 +293,7 @@ class Session {
   }
 
   /** Starts Blender and resolves when its bridge has said hello with the right secret. */
-  static async start(exe: string, bridgePath: string, file: string | undefined, launchArgs: string[], keep: string, onClose: () => void): Promise<Session> {
+  static async start(exe: string, bridgePath: string, file: string | undefined, launchArgs: string[], keep: string, onClose: () => void, onPoint: OnPoint): Promise<Session> {
     const secret = randomBytes(32).toString('hex')
     const server = createServer()
     await new Promise<void>((done, fail) => server.once('error', fail).listen(0, '127.0.0.1', done))
@@ -263,13 +307,13 @@ class Session {
     })
     child.unref()
     try {
-      return await Session.accept(server, child, secret, onClose)
+      return await Session.accept(server, child, secret, onClose, onPoint)
     } finally {
       server.close()
     }
   }
 
-  private static accept(server: Server, child: ChildProcess, secret: string, onClose: () => void): Promise<Session> {
+  private static accept(server: Server, child: ChildProcess, secret: string, onClose: () => void, onPoint: OnPoint): Promise<Session> {
     return new Promise((done, fail) => {
       const sockets = new Set<Socket>()
       const settle = (end: () => void, keep?: Socket) => {
@@ -303,7 +347,7 @@ class Session {
           const wanted = Buffer.from(secret)
           if (message?.type !== 'hello' || given.length !== wanted.length || !timingSafeEqual(given, wanted)) return reject()
           clearTimeout(guard)
-          session = new Session(socket, message, onClose)
+          session = new Session(socket, message, onClose, onPoint)
           const ready = session
           settle(() => done(ready), socket)
         })
@@ -327,6 +371,10 @@ class Session {
   private receive(message: any) {
     if (message.state) this.state = message.state
     if (message.type === 'closing') this.closing = true
+    if (message.type === 'point') {
+      const ctx = this.pending.get(message.id)?.ctx
+      if (ctx) this.onPoint({ x: Number(message.x), y: Number(message.y) }, ctx)
+    }
     if (message.type === 'reply') this.pending.get(message.id)?.finish(message)
   }
 
@@ -362,7 +410,7 @@ class Session {
         if (r.ok) done(r.data ?? {})
         else fail(r.cancelled ? CANCELLED() : new BlenderError(r.code ?? 'failed', r.error ?? 'failed', r.traceback ?? r.data?.traceback))
       }
-      this.pending.set(id, { finish })
+      this.pending.set(id, { finish, ctx })
       ctx.signal.addEventListener('abort', onAbort, { once: true })
       this.write({ type: 'op', id, epoch: ctx.epoch, op, args })
     })
@@ -431,6 +479,7 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
   const { bus, host } = options
   const outputDir = options.outputDir ?? join(homedir(), 'Pictures', 'LAMH')
   const jobPath = join(dirname(options.bridgePath), 'nexora_job.py')
+  const guide = createGuide(host, bus)
   const jobs = new Set<ChildProcess>()
   const ownFiles = new Set<string>()
   /** Destructive outcomes the policy engine was told about (and therefore got approval for) through assess(). */
@@ -533,7 +582,7 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
         if (!current || session !== current) return
         session = null
         lost = closedBy(current, keep).catch(() => null)
-      })
+      }, guide.point)
       current = opened
       if (Number(opened.version.split('.')[0]) < MIN_VERSION[0]) {
         opened.disconnect()
@@ -860,6 +909,7 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
     status: () => ({ connected: !!session, starting: !!starting, version: session?.version, pid: session?.pid, dirty: session?.state.dirty ?? false, file: session?.state.file ?? null }),
     async dispose() {
       disposed = true
+      guide.dispose()
       for (const job of jobs) job.kill()
       const s = session
       session = null

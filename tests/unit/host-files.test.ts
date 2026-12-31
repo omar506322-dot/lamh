@@ -54,6 +54,13 @@ describe('file.write', () => {
     expect((await run('file.write', args)).ok).toBe(true)
     expect(readFileSync(doc('own.txt'), 'utf8')).toBe('3')
   })
+  it('files that other programs obey ask, however harmless they look', async () => {
+    for (const path of [join(home, '.bashrc'), doc('project/.vscode/tasks.json'), doc('Makefile'), doc('package.json')])
+      for (const mode of ['create', 'append']) expect(approve('file.write', { path, content: 'x', mode })).toMatchObject({ risk: 'sensitive', category: 'run_code' })
+    await run('file.write', { path: 'plain.txt', content: 'x', mode: 'create' })
+    expect(approve('file.move', { from: 'plain.txt', to: '.gitconfig' })).toMatchObject({ category: 'run_code' })
+    expect(approve('file.move', { from: 'plain.txt', to: 'other.txt' })).toBeNull()
+  })
   it('refuses when the file became somebody else\'s after the question', async () => {
     const args = { path: 'late.txt', content: 'mine', mode: 'overwrite' }
     expect(approve('file.write', args)).toBeNull()

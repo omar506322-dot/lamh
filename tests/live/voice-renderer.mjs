@@ -1,6 +1,6 @@
 /**
  * Checks the renderer's audio code in a real Electron window: worklet, gapless playback, flush, WebRTC and WebSocket.
- * Usage: node tests/live/voice-renderer.mjs [microphone|player|openai|gemini]...
+ * Usage: node tests/live/voice-renderer.mjs [microphone|unplug|player|openai|gemini]...
  * No microphone, no sound and no internet: Chromium's fake device plays a file, output is muted, both services are local.
  */
 import { spawn } from 'node:child_process'
@@ -105,7 +105,7 @@ if (!process.versions.electron) {
       for (let i = 0; i < 20; i++) send({ serverContent: { modelTurn: { parts: [{ inlineData: { data: reply, mimeType: 'audio/pcm;rate=24000' } }] }, outputTranscription: { text: 'كلمة ' } } })
     })
     let failed = false
-    for (const name of wanted.length ? wanted : ['microphone', 'player', 'openai', 'gemini']) {
+    for (const name of wanted.length ? wanted : ['microphone', 'unplug', 'player', 'openai', 'gemini']) {
       const result = await run(`checks.${name}(${google.port})`)
       failed ||= !!result.failed
       console.log(name, JSON.stringify(result, null, 1))

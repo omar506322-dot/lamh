@@ -1,7 +1,7 @@
 import type { Lang, LiveIntent } from '@shared/contracts'
 import { catalog, type ToolName } from '@shared/tool-catalog'
 
-export interface Understood { key: string; text: string; colour?: string; stable: boolean }
+export interface Understood { key: string; tool?: string; text: string; colour?: string; stable: boolean }
 
 const targets: Record<string, Record<Lang, string>> = {
   top: { ar: 'السطح', en: 'Top' }, legs: { ar: 'الأرجل', en: 'Legs' }, accent: { ar: 'التفاصيل', en: 'Accent' }, all: { ar: 'اللون', en: 'Colour' },
@@ -29,7 +29,7 @@ export function understood(intent: LiveIntent, lang: Lang): Understood | null {
     if (!entry) return null
     const d = details(intent.args)
     const word = d.word && (lang === 'ar' ? words[d.word] ?? d.word : d.word)
-    return { key: intent.key, text: word ? `${entry.title[lang]}: ${word}` : entry.title[lang], colour: d.colour, stable: intent.stable }
+    return { key: intent.key, tool: intent.tool, text: word ? `${entry.title[lang]}: ${word}` : entry.title[lang], colour: d.colour, stable: intent.stable }
   }
   if (intent.kind === 'amend') {
     const d = details(intent.patch)
@@ -38,4 +38,16 @@ export function understood(intent: LiveIntent, lang: Lang): Understood | null {
     return { key: intent.key, text: word ? `${target}: ${word}` : target, colour: d.colour, stable: intent.stable }
   }
   return null
+}
+
+/** The cards after one more intent. A sentence that is corrected or taken back changes its own card instead of adding one. */
+export function withIntent(cards: Understood[], intent: LiveIntent, lang: Lang): Understood[] {
+  if (intent.kind === 'interrupt') return []
+  if (intent.kind === 'amend' && (intent.target === 'args' || intent.target === 'retract')) {
+    const base = intent.key.split('~')[0]!
+    if (intent.target === 'retract') return cards.filter((c) => c.key !== base)
+    return cards.map((c) => (c.key === base && c.tool ? understood({ kind: 'action', key: base, tool: c.tool, args: intent.patch, stable: intent.stable } as LiveIntent, lang) ?? c : c))
+  }
+  const card = understood(intent, lang)
+  return card ? [...cards.filter((c) => c.key !== card.key), card].slice(-5) : cards
 }

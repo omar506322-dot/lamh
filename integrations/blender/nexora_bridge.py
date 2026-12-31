@@ -6,6 +6,7 @@ newline-delimited JSON:
   Blender -> app   {"type":"hello", secret, pid, blender, state}
                    {"type":"reply", id, ok, data | error, cancelled?, traceback?, state}
                    {"type":"state", state}                    whenever the file or its unsaved state changes
+                   {"type":"point", id, x, y}                 where the running operation works, in screen pixels
                    {"type":"closing", state}                  Blender is being closed normally (absent after a crash)
   app -> Blender   {"type":"op", id, epoch, op, args}
                    {"type":"cancel", epoch}                   everything older than this epoch vanishes
@@ -27,8 +28,10 @@ import time
 import traceback
 import zlib
 from collections import deque
+from ctypes import wintypes
 
 import bpy
+from bpy_extras.view3d_utils import location_3d_to_region_2d
 from mathutils import Euler, Matrix, Quaternion, Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -169,6 +172,63 @@ def ui_context():
         return
     with bpy.context.temp_override(window=window):
         yield
+
+
+# ───────────────────────────── where the work happens, on the screen ─────────────────────────────
+
+_user32 = ctypes.WinDLL("user32") if sys.platform == "win32" else None
+if _user32:
+    _user32.GetForegroundWindow.restype = wintypes.HWND
+    _user32.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+    _user32.GetClientRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+    _user32.ClientToScreen.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.POINT))
+
+_pointed_at = 0.0
+
+
+def screen_point(place):
+    """The physical pixel that shows a place of the scene, or None while Blender is not the window in front."""
+    found = view3d()
+    if not _user32 or not found:
+        return None
+    window, _, region, space = found
+    at = location_3d_to_region_2d(region, space.region_3d, place)
+    if at is None or not (0 <= at.x < region.width and 0 <= at.y < region.height):
+        return None
+    hwnd, owner, client = _user32.GetForegroundWindow(), wintypes.DWORD(), wintypes.RECT()
+    _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+    if owner.value != os.getpid() or not _user32.GetClientRect(hwnd, ctypes.byref(client)):
+        return None
+    # Another window of Blender, such as its preferences, may be the one in front.
+    if abs(client.right - window.width) > 2 or abs(client.bottom - window.height) > 2:
+        return None
+    # A pressed button means that the user is drawing or dragging.
+    if any(_user32.GetAsyncKeyState(button) & 0x8000 for button in (1, 2, 4)):
+        return None
+    point = wintypes.POINT(int(region.x + at.x), int(window.height - (region.y + at.y)))
+    return (point.x, point.y) if _user32.ClientToScreen(hwnd, ctypes.byref(point)) else None
+
+
+def point_at(place, every=0.0):
+    """Tells the app where the work is, so that the mouse travels there. A courtesy: it never fails an operation."""
+    global _pointed_at
+    now = time.monotonic()
+    message = link.current if link else None
+    if message is None or now - _pointed_at < every:
+        return
+    try:
+        at = screen_point(place)
+    except Exception:  # noqa: BLE001
+        return
+    if at:
+        _pointed_at = now
+        link.send({"type": "point", "id": message["id"], "x": at[0], "y": at[1]})
+
+
+def point_at_objects(objects):
+    box = model.bounds(objects)
+    if box:
+        point_at((box[0] + box[1]) / 2)
 
 
 def redraw():
@@ -491,14 +551,19 @@ def reveal(root, seconds):
     try:
         while True:
             t = (time.perf_counter() - began) / seconds
+            landing = None
             for name, location, scale, delay in plan:
                 obj = bpy.data.objects.get(name)
                 if obj is None:
                     continue
                 k = min(max((t - delay) / 0.45, 0.0), 1.0)
+                if 0 < k < 1:
+                    landing = obj
                 back = 1 + 2.0 * (k - 1) ** 3 + 1.0 * (k - 1) ** 2  # settles with a slight overshoot
                 obj.scale = scale * max(back, 0.001)
                 obj.location = location + Vector((0, 0, 0.16 * (1 - k) ** 2))
+            if landing:
+                point_at(landing.matrix_world.translation, every=0.3)
             redraw()
             if t >= 1:
                 return
@@ -577,6 +642,7 @@ def op_set_look(args):
     objects = [o for o in resolve(args["target"]) if hasattr(o.data, "materials")]
     if not objects:
         raise BridgeError("not_found", f"'{args['target']}' has no surface to colour")
+    point_at_objects(objects)
     made = {}
     for obj in objects:
         slot = obj.material_slots[obj.active_material_index] if obj.material_slots else None
@@ -618,6 +684,7 @@ def op_transform(args):
     object_mode()
     objects = resolve(args["target"], whole=True)
     before = {o.name: describe_group(o) for o in objects}
+    point_at_objects([m for o in objects for m in model.family(o)])
     move, rotate, scale = args.get("move"), args.get("rotate"), args.get("scale")
     if isinstance(scale, (int, float)):
         scale = [scale] * 3
@@ -642,6 +709,7 @@ def op_transform(args):
     bpy.context.view_layer.update()
     names = [o.name for o in objects]
     yield from frame_view([m for o in objects for m in model.family(o)], 0.25)
+    point_at_objects([m for n in names if n in bpy.data.objects for m in model.family(bpy.data.objects[n])])
     commit(f"Transform {args['target']}")
     return {"changed": [{"before": before[n], "after": describe_group(bpy.data.objects[n])} for n in names if n in bpy.data.objects]}
 
@@ -653,6 +721,9 @@ def op_lighting(args):
     found = view3d()
     if found:
         show_material(found[3])
+    lit = last_group()
+    if lit:
+        point_at_objects(model.family(lit))
     commit(f"Lighting {args['preset']}")
     return {"lighting": model.read_lighting(bpy.context.scene)}
 

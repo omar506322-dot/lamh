@@ -1,47 +1,63 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { homedir, tmpdir } from 'node:os'
+import { constants, homedir, setPriority, tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
+import { freeRamMb, planFor, type Room, type Setup } from './capacity'
 import { BrainError } from './http'
 import type { Endpoint } from './providers/chat'
 import type { LocalStatus } from './types'
 
-export const LOCAL_CONTEXT = 12_288
 const START_MS = 120_000
-/** After this long without a question the model leaves the video memory, so Blender can have it. The next one reloads it. */
-const SLEEP_AFTER_S = 600
+const MINUTE = 60_000
+/** Without a question for this long the model leaves the memory to other programs. The next one reloads it. */
+const REST_AFTER_MS = { normal: 10 * MINUTE, game: 2 * MINUTE }
+const LOOK_EVERY_MS = 15_000
+/** Below this the PC starts swapping, so an idle model goes soon; not at once, or every request would load it again. */
+const TIGHT = { ramMb: 900, afterMs: 45_000 }
 const OLLAMA = 'http://127.0.0.1:11434'
 const MISSING = 'ما لقيت نموذج ذكاء محلي على الجهاز. اختار ملف GGUF من الإعدادات، أو أضف مفتاح Gemini المجاني.'
+const NO_ROOM = 'ذاكرة الجهاز مليانة هلأ، فما شغّلت النموذج المحلي حتى ما يعلّق الجهاز. الأوامر المباشرة شغالة، وإذا سكّرت برنامج ثقيل بجاوبك.'
 
 export interface LocalFiles { exe: string; model: string; mmproj?: string }
 
-/** llama.cpp and the model installed by the user's NEXORA app are used in place and never written to. */
-export function findLocal(modelPath: string | undefined, base = join(process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local'), 'NEXORA')): LocalFiles | null {
-  let exe = ''
+const modelIn = (dir: string): string | undefined => (existsSync(dir) ? readdirSync(dir).filter((f) => /\.gguf$/i.test(f) && !/mmproj/i.test(f)).map((f) => join(dir, f))[0] : undefined)
+
+/** The engine LAMH fetched itself. The installer leaves a stamp per finished part; half an engine would run on the processor. */
+function ownEngine(runtimeDir: string): string {
+  const exe = join(runtimeDir, 'brain', 'engine', 'llama-server.exe')
+  const stamps = join(runtimeDir, '.installed')
+  const has = (id: string): boolean => existsSync(join(stamps, id))
+  const whole = !existsSync(stamps) || has('llama-vulkan') || (has('llama-cuda') && has('llama-cudart'))
+  return whole && existsSync(exe) ? exe : ''
+}
+
+/** LAMH's own engine and model first, then the ones of the user's NEXORA app, used in place and never written to. */
+export function findLocal(modelPath: string | undefined, runtimeDir?: string, base = join(process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local'), 'NEXORA')): LocalFiles | null {
+  let installed = ''
   try {
-    exe = (JSON.parse(readFileSync(join(base, 'engine', 'current.json'), 'utf8')) as { exe?: string }).exe ?? ''
+    installed = (JSON.parse(readFileSync(join(base, 'engine', 'current.json'), 'utf8')) as { exe?: string }).exe ?? ''
   } catch { /* not installed */ }
+  const exe = (runtimeDir && ownEngine(runtimeDir)) || installed
   if (!exe || basename(exe).toLowerCase() !== 'llama-server.exe' || !existsSync(exe)) return null
-  const dir = join(base, 'models')
-  const model = modelPath || (existsSync(dir) ? readdirSync(dir).filter((f) => /\.gguf$/i.test(f) && !/mmproj/i.test(f)).map((f) => join(dir, f))[0] : undefined)
+  const model = modelPath || (runtimeDir && modelIn(join(runtimeDir, 'brain', 'models'))) || modelIn(join(base, 'models'))
   if (!model || !/\.gguf$/i.test(model) || !existsSync(model)) return null
   // The picture half of a vision model sits next to it.
   const mmproj = [model.replace(/\.gguf$/i, '.mmproj.gguf'), join(dirname(model), `mmproj-${basename(model)}`)].find((f) => existsSync(f))
   return { exe, model, ...(mmproj && { mmproj }) }
 }
 
-export const serverArgs = (files: LocalFiles, port: number): string[] => [
-  '-m', files.model, ...(files.mmproj ? ['--mmproj', files.mmproj] : []),
+export const serverArgs = (files: LocalFiles, port: number, setup: Setup): string[] => [
+  '-m', files.model, ...(files.mmproj && setup.eyes ? ['--mmproj', files.mmproj] : []),
   '--host', '127.0.0.1', '--port', String(port), '--cors-origins', 'localhost', '--no-ui', '--no-slots',
-  '-c', String(LOCAL_CONTEXT), '-np', '1',
-  // The fit target leaves video memory for Whisper and Blender; layers that do not fit run on the processor.
+  // One slot: a second one would halve the context and split the prompt cache.
+  '-c', String(setup.context), '-np', '1', '-t', String(setup.threads),
   // Thinking, where it is switched on, is cut at about ten seconds.
-  '--reasoning-budget', '400', '--fit-target', '1536', '--cache-ram', '512',
+  '--reasoning-budget', '400', '--fit-target', String(setup.keepVramMb), '--cache-ram', String(setup.promptCacheMb),
   // The model cannot rewind to any point of a prompt, only to a checkpoint; close ones keep a changed tool list cheap.
-  '--checkpoint-min-step', '256', '--sleep-idle-seconds', String(SLEEP_AFTER_S)
+  '--checkpoint-min-step', '256'
 ]
 
 async function freePort(): Promise<number> {
@@ -75,29 +91,72 @@ const orAbort = <T>(work: Promise<T>, signal: AbortSignal): Promise<T> =>
 
 export interface LocalModel {
   connect(signal: AbortSignal): Promise<Endpoint>
+  /** Loads it before the first question, unless that would crowd the PC. False: it waits for a request that needs it. */
+  ahead(signal: AbortSignal): Promise<boolean>
+  /** Marks it as in use until the returned function is called. */
+  hold(): () => void
+  /** Tokens it can take in with the present setup. */
+  context(): number
   status(): LocalStatus
   dispose(): Promise<void>
 }
+export interface LocalOptions {
+  getModelPath(): string | undefined
+  runtimeDir?: string
+  /** What the PC has to spare right now. */
+  room(): Promise<Room>
+  playing(): boolean
+  /** Said instead of "no model found" while it is still being fetched. */
+  fetching?(): string | null
+  onStatus?(s: LocalStatus): void
+}
 
-export function createLocalModel(getModelPath: () => string | undefined, onStatus: (s: LocalStatus) => void = () => {}): LocalModel {
+const sizeMb = (path: string | undefined): number => (path ? Math.round(statSync(path).size / 1_048_576) : 0)
+
+export function createLocalModel({ getModelPath, runtimeDir, room, playing, fetching = () => null, onStatus = () => {} }: LocalOptions): LocalModel {
   let status: LocalStatus = { state: 'stopped', vision: false }
   let child: ChildProcess | null = null
   let endpoint: (Endpoint & { path: string | undefined }) | null = null
   let starting: Promise<Endpoint> | null = null
+  let setup: Setup | null = null
   let disposed = false
+  let inUse = 0
+  let idleSince = Date.now()
+  let watch: NodeJS.Timeout | undefined
   const note = join(tmpdir(), 'nexora-skydive', 'llama-server.pid')
   const set = (s: LocalStatus): void => { status = s; onStatus(s) }
+  const stopped = (): BrainError => new BrainError('local_failed', 'النموذج المحلي توقف.', 'disposed')
 
-  async function launch(files: LocalFiles): Promise<Endpoint> {
+  /** Ends the server on purpose. Its exit is then no failure. */
+  function end(): ChildProcess | null {
+    const proc = child
+    child = null
+    endpoint = null
+    clearInterval(watch)
+    proc?.kill()
+    return proc
+  }
+  function rest(): void {
+    if (inUse || starting || !child) return
+    const idle = Date.now() - idleSince
+    const patience = freeRamMb() < TIGHT.ramMb ? TIGHT.afterMs : playing() ? REST_AFTER_MS.game : REST_AFTER_MS.normal
+    if (idle < patience) return
+    end()
+    set({ state: 'resting', vision: status.vision, ...(status.model && { model: status.model }) })
+  }
+
+  async function launch(files: LocalFiles, plan: Setup): Promise<Endpoint> {
     const name = basename(files.model).replace(/\.gguf$/i, '')
-    set({ state: 'starting', model: name, vision: !!files.mmproj })
+    const vision = !!files.mmproj && plan.eyes
+    setup = plan
+    set({ state: 'starting', model: name, vision, size: plan.size })
     await reapOrphan(note).catch(() => undefined)
     const port = await freePort()
-    if (disposed) throw new BrainError('local_failed', 'النموذج المحلي توقف.', 'disposed')
+    if (disposed) throw stopped()
     // A one-time key keeps web pages and other programs on this PC away from the model.
     const key = randomBytes(24).toString('hex')
     const { SystemRoot, PATH, Path, TEMP, TMP, LOCALAPPDATA, USERPROFILE } = process.env
-    const proc = spawn(files.exe, serverArgs(files, port), { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'], env: { SystemRoot, PATH: PATH ?? Path, TEMP, TMP, LOCALAPPDATA, USERPROFILE, LLAMA_API_KEY: key } })
+    const proc = spawn(files.exe, serverArgs(files, port, plan), { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'], env: { SystemRoot, PATH: PATH ?? Path, TEMP, TMP, LOCALAPPDATA, USERPROFILE, LLAMA_API_KEY: key } })
     child = proc
     let log = ''
     let gone: string | null = null
@@ -106,37 +165,41 @@ export function createLocalModel(getModelPath: () => string | undefined, onStatu
     proc.once('exit', (code) => {
       gone ??= `llama-server exited with code ${code}: ${log.slice(-600)}`
       if (child !== proc) return
-      child = null
-      endpoint = null
-      if (!disposed && status.state === 'ready') set({ state: 'failed', model: name, vision: false, error: gone })
+      end()
+      if (status.state === 'ready') set({ state: 'failed', model: name, vision: false, error: gone })
     })
     if (proc.pid) {
       mkdirSync(dirname(note), { recursive: true })
       writeFileSync(note, `${proc.pid} ${process.pid}`)
+      if (playing()) try { setPriority(proc.pid, constants.priority.PRIORITY_BELOW_NORMAL) } catch { /* it just ended; the loop below sees that */ }
     }
     for (const deadline = Date.now() + START_MS; Date.now() < deadline; ) {
-      if (gone) break
+      if (gone || disposed) break
       const ready = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1000) }).then((r) => r.ok, () => false)
-      if (ready) {
-        set({ state: 'ready', model: name, vision: !!files.mmproj, pid: proc.pid! })
-        return { url: `http://127.0.0.1:${port}/v1`, headers: { authorization: `Bearer ${key}` }, vision: !!files.mmproj }
+      if (ready && !disposed) {
+        idleSince = Date.now()
+        watch = setInterval(rest, LOOK_EVERY_MS).unref()
+        set({ state: 'ready', model: name, vision, size: plan.size, pid: proc.pid! })
+        return { url: `http://127.0.0.1:${port}/v1`, headers: { authorization: `Bearer ${key}` }, vision }
       }
       await new Promise((r) => setTimeout(r, 100))
     }
-    proc.kill()
-    throw new BrainError('local_failed', 'النموذج المحلي ما اشتغل. يمكن ذاكرة الجهاز مليانة.', gone ?? `not ready after ${START_MS} ms`)
+    if (child === proc) end()
+    throw disposed ? stopped() : new BrainError('local_failed', 'النموذج المحلي ما اشتغل. يمكن ذاكرة الجهاز مليانة.', gone ?? `not ready after ${START_MS} ms`)
   }
 
   /** A running Ollama with a model that can use tools serves as well. */
-  async function ollama(): Promise<Endpoint | null> {
+  async function ollama(space: Room): Promise<Endpoint | null> {
     const ask = async (path: string, body?: object): Promise<any> => {
       const r = await fetch(OLLAMA + path, { signal: AbortSignal.timeout(1500), ...(body && { method: 'POST', body: JSON.stringify(body) }) })
       return r.ok ? r.json() : null
     }
     try {
-      for (const { name } of ((await ask('/api/tags'))?.models ?? []) as { name: string }[]) {
+      for (const { name, size = 0 } of ((await ask('/api/tags'))?.models ?? []) as { name: string; size?: number }[]) {
+        if (size / 1_048_576 > space.freeRamMb + (space.freeVramMb ?? 0) - 2_000) continue
         const can: string[] = (await ask('/api/show', { model: name }))?.capabilities ?? []
         if (!can.includes('tools')) continue
+        setup = null
         set({ state: 'ready', model: name, vision: can.includes('vision') })
         return { url: `${OLLAMA}/v1`, headers: {}, model: name, vision: can.includes('vision') }
       }
@@ -145,30 +208,55 @@ export function createLocalModel(getModelPath: () => string | undefined, onStatu
   }
 
   async function start(path: string | undefined): Promise<Endpoint> {
-    const files = findLocal(path)
-    const found = files ? await launch(files) : await ollama()
-    if (!found) throw new BrainError('local_missing', MISSING, path ? `not usable: ${path}` : 'no llama.cpp model and no Ollama')
-    // Ollama is not ours and may stop at any time, so it is looked up again for every request.
-    if (files) endpoint = { ...found, path }
+    const files = findLocal(path, runtimeDir)
+    const space = await room()
+    if (disposed) throw stopped()
+    if (!files) {
+      const found = await ollama(space)
+      if (!found) throw new BrainError('local_missing', fetching() ?? MISSING, path ? `not usable: ${path}` : 'no llama.cpp model and no Ollama')
+      // Ollama is not ours and may stop at any time, so it is looked up again for every request.
+      return found
+    }
+    const plan = planFor(space, sizeMb(files.model), sizeMb(files.mmproj))
+    if (!plan) throw new BrainError('no_room', NO_ROOM, `free: ${space.freeRamMb} MB of memory, ${space.freeVramMb ?? '?'} MB of video memory`)
+    const found = await launch(files, plan)
+    endpoint = { ...found, path }
     return found
   }
 
-  return {
+  const model: LocalModel = {
     status: () => status,
+    context: () => setup?.context ?? 8_192,
+    hold() {
+      inUse++
+      let held = true
+      return () => {
+        if (!held) return
+        held = false
+        inUse--
+        idleSince = Date.now()
+      }
+    },
+    async ahead(signal) {
+      if (endpoint || starting) return true
+      const files = findLocal(getModelPath(), runtimeDir)
+      if (!files || playing() || !planFor(await room(), sizeMb(files.model), sizeMb(files.mmproj))?.ahead) return false
+      await model.connect(signal)
+      return true
+    },
     connect(signal) {
-      if (disposed) return Promise.reject(new BrainError('local_failed', 'النموذج المحلي توقف.', 'disposed'))
+      if (disposed) return Promise.reject(stopped())
       const path = getModelPath()
       if (endpoint && !starting) {
         if (endpoint.path === path) return Promise.resolve(endpoint)
         // Another model file was chosen in the settings.
-        endpoint = null
-        child?.kill()
-        child = null
+        end()
       }
       starting ??= start(path)
         .catch((e: unknown) => {
           const error = e instanceof BrainError ? e : new BrainError('local_failed', 'النموذج المحلي ما اشتغل.', String(e))
-          set({ state: error.code === 'local_missing' ? 'missing' : 'failed', vision: false, error: error.detail || error.message })
+          if (disposed) status = { state: 'stopped', vision: false }
+          else set({ state: error.code === 'local_missing' ? 'missing' : error.code === 'no_room' ? 'crowded' : 'failed', vision: false, error: error.message })
           throw error
         })
         .finally(() => { starting = null })
@@ -176,16 +264,11 @@ export function createLocalModel(getModelPath: () => string | undefined, onStatu
     },
     async dispose() {
       disposed = true
-      endpoint = null
-      const proc = child
-      child = null
-      if (proc && proc.exitCode === null) {
-        const ended = new Promise((r) => proc.once('exit', r))
-        proc.kill()
-        await Promise.race([ended, new Promise((r) => setTimeout(r, 2000))])
-      }
+      const proc = end()
+      if (proc && proc.exitCode === null) await Promise.race([new Promise((r) => proc.once('exit', r)), new Promise((r) => setTimeout(r, 2000))])
       if (existsSync(note) && readFileSync(note, 'utf8').endsWith(` ${process.pid}`)) rmSync(note, { force: true })
       status = { state: 'stopped', vision: false }
     }
   }
+  return model
 }

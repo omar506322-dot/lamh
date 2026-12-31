@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { VoicePipeline } from './pipeline'
 import type { EngineConfig, FromEngine, ToEngine } from './protocol'
 import { RATE, WINDOW } from './segmenter'
-import { freeVideoMemory, VIDEO_MEMORY_MB, WhisperServer } from './stt'
+import { freeVideoMemory, WhisperServer } from './stt'
 import { loadSherpa, type SherpaModule, SherpaTts } from './tts'
 
 /**
@@ -15,6 +15,7 @@ import { loadSherpa, type SherpaModule, SherpaTts } from './tts'
  * the card, they get it back; otherwise the model stays, because loading it again is what the first sentence waits for.
  */
 const UNLOAD_AFTER_MS = 5 * 60_000
+const FULL_MB = 1500
 
 interface ParentPort { postMessage(m: unknown): void; on(name: 'message', fn: (e: { data: unknown }) => void): void }
 const port = (process as unknown as { parentPort?: ParentPort }).parentPort
@@ -45,6 +46,7 @@ function createDetector(sherpa: SherpaModule, model: string, sensitivity: number
 class Engine {
   private readonly texts = new Map<number, { push(d: string): void; end(): void }>()
   private lastUse = Date.now()
+  private readonly sherpa: SherpaModule
   private detect: (w: Float32Array) => boolean
   readonly pipeline: VoicePipeline
   readonly tts: SherpaTts
@@ -71,9 +73,9 @@ class Engine {
 
   private async makeRoom(): Promise<void> {
     const idle = (): boolean => this.whisper.backend === 'cuda' && Date.now() - this.lastUse > UNLOAD_AFTER_MS
-    if (idle() && ((await freeVideoMemory()) ?? 0) < VIDEO_MEMORY_MB && idle()) this.whisper.stop()
+    // Without an answer from the driver nothing is known, and the model stays.
+    if (idle() && ((await freeVideoMemory()) ?? FULL_MB) < FULL_MB && idle()) this.whisper.stop()
   }
-  private readonly sherpa: SherpaModule
 
   private get vadModel(): string {
     const path = join(this.runtimeDir, 'models/silero_vad.onnx')

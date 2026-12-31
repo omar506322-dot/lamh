@@ -1,0 +1,552 @@
+{
+ "about": "Recorded from the Wikipedia and Wikidata APIs, shortened. Wikipedia text: CC BY-SA 4.0, authors on the pages named here. Wikidata: CC0.",
+ "wire": [
+  {
+   "host": "en.wikipedia.org",
+   "query": {
+    "gsrsearch": "Eiffel Tower"
+   },
+   "body": {
+    "batchcomplete": true,
+    "continue": {
+     "gsroffset": 3,
+     "continue": "gsroffset||"
+    },
+    "query": {
+     "pages": [
+      {
+       "pageid": 9232,
+       "ns": 0,
+       "title": "Eiffel Tower",
+       "index": 1,
+       "thumbnail": {
+        "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/85/Tour_Eiffel_Wikimedia_Commons_%28cropped%29.jpg/500px-Tour_Eiffel_Wikimedia_Commons_%28cropped%29.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+        "width": 500,
+        "height": 833
+       },
+       "pageprops": {
+        "wikibase_item": "Q243"
+       },
+       "description": "Tower in Paris, France",
+       "descriptionsource": "local",
+       "extract": "The Eiffel Tower (  EYE-fəl; French: Tour Eiffel [tuʁ ɛfɛl] ) is a lattice tower on the Champ de Mars in Paris, France. It is named after the engineer Gustave Eiffel, whose company designed and built the tower from 1887 to 1889.\nLocally nicknamed \"La dame de f",
+       "langlinks": [
+        {
+         "lang": "ar",
+         "title": "برج إيفل"
+        }
+       ]
+      },
+      {
+       "pageid": 12232,
+       "ns": 0,
+       "title": "Gustave Eiffel",
+       "index": 2,
+       "thumbnail": {
+        "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/5e/Gustave_Eiffel_1888_Nadar2.jpg/500px-Gustave_Eiffel_1888_Nadar2.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+        "width": 500,
+        "height": 741
+       },
+       "pageprops": {
+        "wikibase_item": "Q20882"
+       },
+       "description": "French civil engineer (1832–1923)",
+       "descriptionsource": "local",
+       "extract": "Alexandre Gustave Eiffel (  EYE-fəl; French: [alɛksɑ̃dʁ ɡystav ɛfɛl]; né  Bonickhausen dit Eiffel; 15 December 1832 – 27 December 1923) was a French civil engineer. A graduate of École Centrale des Arts et Manufactures, he made his name with various bridges fo",
+       "langlinks": [
+        {
+         "lang": "ar",
+         "title": "غوستاف إيفل"
+        }
+       ]
+      },
+      {
+       "pageid": 1278990,
+       "ns": 0,
+       "title": "List of names on the Eiffel Tower",
+       "index": 3,
+       "thumbnail": {
+        "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/51/Eiffel_Tower_%2872_names%29.jpg/500px-Eiffel_Tower_%2872_names%29.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+        "width": 500,
+        "height": 449
+       },
+       "pageprops": {
+        "wikibase_item": "Q162873"
+       },
+       "description": "",
+       "descriptionsource": "local",
+       "extract": "On the Eiffel Tower, 72 names of French male scientists, engineers, and mathematicians appear in raised lettering in recognition of their contributions. Gustave Eiffel chose this \"invocation of science\" because of his concern over the protests against the towe",
+       "langlinks": [
+        {
+         "lang": "ar",
+         "title": "قائمة الأسماء المنقوشة على برج إيفل"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "host": "en.wikipedia.org",
+   "query": {
+    "titles": "Eiffel Tower"
+   },
+   "body": {
+    "batchcomplete": true,
+    "query": {
+     "pages": [
+      {
+       "pageid": 9232,
+       "ns": 0,
+       "title": "Eiffel Tower",
+       "extract": "The Eiffel Tower (  EYE-fəl; French: Tour Eiffel [tuʁ ɛfɛl] ) is a lattice tower on the Champ de Mars in Paris, France. It is named after the engineer Gustave Eiffel, whose company designed and built \nIts base is square, measuring 125 metres (410 ft) on each side.\nMotive power was provided by an inclined hydraulic ram 12.67 m (41 ft 7 in) long and 96.5 cm (38.0 in) in diameter in the tower leg with a stroke of 10.83 m (35 ft 6 in): this moved a carriage carrying six sheaves.\nA pair of 81 m (266 ft) hydraulic rams were mounted on the second level, reaching nearly halfway up to the third level."
+      }
+     ]
+    }
+   }
+  },
+  {
+   "host": "www.wikidata.org",
+   "query": {
+    "ids": "Q243",
+    "props": "claims"
+   },
+   "body": {
+    "entities": {
+     "Q243": {
+      "claims": {
+       "P2048": [
+        {
+         "rank": "normal",
+         "mainsnak": {
+          "snaktype": "value",
+          "property": "P2048",
+          "hash": "eef6c9688ca9844e76720e283c881ad8c85515b7",
+          "datavalue": {
+           "value": {
+            "amount": "+324",
+            "unit": "http://www.wikidata.org/entity/Q11573"
+           },
+           "type": "quantity"
+          },
+          "datatype": "quantity"
+         },
+         "qualifiers": {
+          "P518": [
+           {
+            "snaktype": "value",
+            "property": "P518",
+            "hash": "f79d26f21a84fe494445a7a12f99643c1ba80f0d",
+            "datavalue": {
+             "value": {
+              "entity-type": "item",
+              "numeric-id": 26970842,
+              "id": "Q26970842"
+             },
+             "type": "wikibase-entityid"
+            },
+            "datatype": "wikibase-item"
+           }
+          ],
+          "P580": [
+           {
+            "snaktype": "value",
+            "property": "P580",
+            "hash": "529c86f9c6b1afa4e787b9893820fd003cb3658d",
+            "datavalue": {
+             "value": {
+              "time": "+1950-00-00T00:00:00Z",
+              "timezone": 0,
+              "before": 0,
+              "after": 0,
+              "precision": 8,
+              "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+             },
+             "type": "time"
+            },
+            "datatype": "time"
+           }
+          ],
+          "P582": [
+           {
+            "snaktype": "value",
+            "property": "P582",
+            "hash": "90b070b726dcab992e0fcf58f41df193816def2d",
+            "datavalue": {
+             "value": {
+              "time": "+2022-03-15T00:00:00Z",
+              "timezone": 0,
+              "before": 0,
+              "after": 0,
+              "precision": 11,
+              "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+             },
+             "type": "time"
+            },
+            "datatype": "time"
+           }
+          ]
+         }
+        },
+        {
+         "rank": "normal",
+         "mainsnak": {
+          "snaktype": "value",
+          "property": "P2048",
+          "hash": "d538ef5f2e7100c49d73b8fee994521cf8a83966",
+          "datavalue": {
+           "value": {
+            "amount": "+300",
+            "unit": "http://www.wikidata.org/entity/Q11573"
+           },
+           "type": "quantity"
+          },
+          "datatype": "quantity"
+         },
+         "qualifiers": {
+          "P518": [
+           {
+            "snaktype": "value",
+            "property": "P518",
+            "hash": "8133830c6a43b58d3998fdc20303ef1f9f52cf93",
+            "datavalue": {
+             "value": {
+              "entity-type": "item",
+              "numeric-id": 24192182,
+              "id": "Q24192182"
+             },
+             "type": "wikibase-entityid"
+            },
+            "datatype": "wikibase-item"
+           }
+          ]
+         }
+        },
+        {
+         "rank": "preferred",
+         "mainsnak": {
+          "snaktype": "value",
+          "property": "P2048",
+          "hash": "b1ee42a1eb0cc1aad77c946e8ee6889da7b52f91",
+          "datavalue": {
+           "value": {
+            "amount": "+330",
+            "unit": "http://www.wikidata.org/entity/Q11573"
+           },
+           "type": "quantity"
+          },
+          "datatype": "quantity"
+         },
+         "qualifiers": {
+          "P518": [
+           {
+            "snaktype": "value",
+            "property": "P518",
+            "hash": "f79d26f21a84fe494445a7a12f99643c1ba80f0d",
+            "datavalue": {
+             "value": {
+              "entity-type": "item",
+              "numeric-id": 26970842,
+              "id": "Q26970842"
+             },
+             "type": "wikibase-entityid"
+            },
+            "datatype": "wikibase-item"
+           }
+          ],
+          "P580": [
+           {
+            "snaktype": "value",
+            "property": "P580",
+            "hash": "0b19d63f0a84e7dba553cc17a1b575a8507c8e06",
+            "datavalue": {
+             "value": {
+              "time": "+2022-03-15T00:00:00Z",
+              "timezone": 0,
+              "before": 0,
+              "after": 0,
+              "precision": 11,
+              "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+             },
+             "type": "time"
+            },
+            "datatype": "time"
+           }
+          ],
+          "P2572": [
+           {
+            "snaktype": "value",
+            "property": "P2572",
+            "hash": "9722f19a8a46ed038b4718399f2980389754c226",
+            "datavalue": {
+             "value": "tourEiffel330M",
+             "type": "string"
+            },
+            "datatype": "string"
+           }
+          ],
+          "P7452": [
+           {
+            "snaktype": "somevalue",
+            "property": "P7452",
+            "hash": "b0756c86e5de220454b1d229bd79c18d9d811f57",
+            "datatype": "wikibase-item"
+           }
+          ]
+         }
+        }
+       ],
+       "P186": [
+        {
+         "rank": "normal",
+         "mainsnak": {
+          "snaktype": "value",
+          "property": "P186",
+          "hash": "b492c94d2ab67939608b09518c5be032a935a261",
+          "datavalue": {
+           "value": {
+            "entity-type": "item",
+            "numeric-id": 860451,
+            "id": "Q860451"
+           },
+           "type": "wikibase-entityid"
+          },
+          "datatype": "wikibase-item"
+         }
+        },
+        {
+         "rank": "normal",
+         "mainsnak": {
+          "snaktype": "value",
+          "property": "P186",
+          "hash": "c7ffa46aeac7c205a3a83eee634f2a9e5b80bfe5",
+          "datavalue": {
+           "value": {
+            "entity-type": "item",
+            "numeric-id": 11427,
+            "id": "Q11427"
+           },
+           "type": "wikibase-entityid"
+          },
+          "datatype": "wikibase-item"
+         },
+         "qualifiers": {
+          "P518": [
+           {
+            "snaktype": "value",
+            "property": "P518",
+            "hash": "8bb0f35010dffe1255e09f755b30aa39e9aed5fa",
+            "datavalue": {
+             "value": {
+              "entity-type": "item",
+              "numeric-id": 1143184,
+              "id": "Q1143184"
+             },
+             "type": "wikibase-entityid"
+            },
+            "datatype": "wikibase-item"
+           }
+          ]
+         }
+        },
+        {
+         "rank": "normal",
+         "mainsnak": {
+          "snaktype": "value",
+          "property": "P186",
+          "hash": "0f4f23e49dc697c4f2e9b6355bc1997987f4346c",
+          "datavalue": {
+           "value": {
+            "entity-type": "item",
+            "numeric-id": 2642947,
+            "id": "Q2642947"
+           },
+           "type": "wikibase-entityid"
+          },
+          "datatype": "wikibase-item"
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  {
+   "host": "www.wikidata.org",
+   "query": {
+    "ids": "Q860451|Q11427|Q2642947",
+    "props": "labels"
+   },
+   "body": {
+    "entities": {
+     "Q860451": {
+      "type": "item",
+      "id": "Q860451",
+      "labels": {
+       "en": {
+        "language": "en",
+        "value": "wrought iron"
+       }
+      }
+     },
+     "Q11427": {
+      "type": "item",
+      "id": "Q11427",
+      "labels": {
+       "en": {
+        "language": "en",
+        "value": "steel"
+       }
+      }
+     },
+     "Q2642947": {
+      "type": "item",
+      "id": "Q2642947",
+      "labels": {
+       "en": {
+        "language": "en",
+        "value": "puddled iron"
+       }
+      }
+     }
+    },
+    "success": 1
+   }
+  },
+  {
+   "host": "ar.wikipedia.org",
+   "query": {
+    "gsrsearch": "قلعة بودروم"
+   },
+   "body": {
+    "batchcomplete": true,
+    "continue": {
+     "gsroffset": 3,
+     "continue": "gsroffset||"
+    },
+    "query": {
+     "pages": [
+      {
+       "pageid": 218089,
+       "ns": 0,
+       "title": "بودروم",
+       "index": 2,
+       "thumbnail": {
+        "source": "https://upload.wikimedia.org/wikipedia/commons/8/84/Bodrum.collage.png?utm_source=ar.wikipedia.org&utm_campaign=api&utm_content=thumbnail_unscaled",
+        "width": 236,
+        "height": 268
+       },
+       "pageprops": {
+        "wikibase_item": "Q172267"
+       },
+       "description": "من أقضية ولاية مغلة التركية",
+       "descriptionsource": "central",
+       "extract": "بودروم (التركية: Bodrum) مدينة تركية سياحية مهمة وميناء وهي تقع في «شبه جزيرة بودروم» على ساحل البحر الأبيض المتوسط في محافظة موغلا، في ساحل الفيروز الريفيرا التركية على الساحل الجنوبي لتركيا في منطقة بحر إيجة جنوب غرب تركيا، في نقطة الدخول إلى «خليج غوكوفا» (",
+       "langlinks": [
+        {
+         "lang": "en",
+         "title": "Bodrum"
+        }
+       ]
+      },
+      {
+       "pageid": 387419,
+       "ns": 0,
+       "title": "قلعة سانت بيير",
+       "index": 1,
+       "thumbnail": {
+        "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/bd/Bodrum_Castle_%282017%29.jpg/500px-Bodrum_Castle_%282017%29.jpg?utm_source=ar.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+        "width": 500,
+        "height": 301
+       },
+       "pageprops": {
+        "wikibase_item": "Q1113602"
+       },
+       "description": "قلعة في بودروم، تركيا",
+       "descriptionsource": "central",
+       "extract": "قلعة بودروم أو قلعة سانت بيير أو قلعة القديس بطرس، هي قلعة توجد قرب بودروم في تركيا وبناها فرسان الصليبيين الإسبتارية عام 1402م.",
+       "langlinks": [
+        {
+         "lang": "en",
+         "title": "Bodrum Castle"
+        }
+       ]
+      },
+      {
+       "pageid": 675035,
+       "ns": 0,
+       "title": "معمورة العزيز",
+       "index": 3,
+       "thumbnail": {
+        "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/2a/Elaz%C4%B1%C4%9F_City_Center.jpg/500px-Elaz%C4%B1%C4%9F_City_Center.jpg?utm_source=ar.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+        "width": 500,
+        "height": 333
+       },
+       "pageprops": {
+        "wikibase_item": "Q174060"
+       },
+       "description": "بلدة في شرق تركيا",
+       "descriptionsource": "central",
+       "extract": "مَعْمُورَةُ العَزِيزِ أو العَزِيزُ اختصارا (بالتركية: العزیز، Elâzığ، تنطق إِلَزِي؛ بالكردية: خارپێت) هي مدينة تقع في منطقة شرق الأناضول في تركيا وعاصمة ولاية معمورة العزيز، يبلغ تعداد سكانها حوالي 266,495 نسمة، الأغلبية من الكرد. \nكلمة إلازِغ هي تحريف لاسم «ا",
+       "langlinks": [
+        {
+         "lang": "en",
+         "title": "Elazığ"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "host": "en.wikipedia.org",
+   "query": {
+    "titles": "Bodrum Castle"
+   },
+   "body": {
+    "batchcomplete": true,
+    "query": {
+     "pages": [
+      {
+       "pageid": 1367044,
+       "ns": 0,
+       "title": "Bodrum Castle",
+       "extract": "They used squared green volcanic stone, marble columns and reliefs from the nearby Mausoleum of Halicarnassus to fortify the castle."
+      }
+     ]
+    }
+   }
+  },
+  {
+   "host": "www.wikidata.org",
+   "query": {
+    "ids": "Q1113602",
+    "props": "claims"
+   },
+   "body": {
+    "entities": {
+     "Q1113602": {
+      "claims": {}
+     }
+    }
+   }
+  },
+  {
+   "host": "ar.wikipedia.org",
+   "query": {
+    "gsrsearch": "برج زعبوطلان"
+   },
+   "body": {
+    "error": {
+     "code": "cirrussearch-too-busy-error",
+     "info": "Search is currently too busy. Please try again later.",
+     "docref": "See https://ar.wikipedia.org/w/api.php for API usage. Subscribe to the mediawiki-api-announce mailing list at &lt;https://lists.wikimedia.org/postorius/lists/mediawiki-api-announce.lists.wikimedia.org/&gt; for notice of API deprecations and breaking changes."
+    },
+    "servedby": "mw-api-ext.eqiad.canary-68bf5c5665-q9vpk"
+   }
+  }
+ ]
+}

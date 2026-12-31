@@ -4,7 +4,7 @@ import { basename } from 'node:path'
 import type { Bus, HostClient, Rect, ToolContext, ToolResult, ToolSpec, UiNode, WindowInfo } from '@shared/contracts'
 import { implement } from '@shared/tool-catalog'
 import { chooseApp, findKnownApp, matchWindows, searchQueries, windowBelongsTo } from '../host/apps'
-import { type Assessment, assessDialogAnswer, assessHotkey, assessLabel, assessTyping, assessWindow, createRiskLedger, windowKind } from '../host/danger'
+import { type Assessment, assessDialogAnswer, assessHotkey, assessLabel, assessTyping, assessWindow, createRiskLedger, runsItsFiles, stricter, windowKind } from '../host/danger'
 import { failure, hostFailure } from '../host/errors'
 import { fold, quote, untrusted } from '../host/text'
 import { assessOpening, createPathGuard, defaultRoots, type FileRoots } from '../host/paths'
@@ -148,8 +148,7 @@ export function createWindowsTools({ host, bus, ownPid = process.pid, roots, lau
     if (a.action === 'setValue') return assessTyping(a.value ?? '', node?.window ?? active)
     const siblings = node ? [...nodes.values()].filter((n) => n.window.windowId === node.window.windowId && n.at === node.at).map((n) => n.name) : []
     return (
-      assessLabel(a.label) ??
-      (node ? assessLabel(node.name, node.role) ?? assessDialogAnswer(node.name, siblings) : null) ??
+      stricter(node ? assessLabel(node.name, node.role) ?? assessDialogAnswer(node.name, siblings) : null, assessLabel(a.label)) ??
       assessWindow(node?.window ?? null)
     )
   }
@@ -157,9 +156,11 @@ export function createWindowsTools({ host, bus, ownPid = process.pid, roots, lau
   // ── Applications ──
 
   const appOpen = implement('app.open', {
-    assess: ({ file }) => {
+    assess: ({ name, file }) => {
       const check = file ? guard.check(file, 'open') : null
-      return check && 'path' in check ? assessOpening(check.path) : null
+      if (!check || !('path' in check)) return null
+      if (runsItsFiles(name, findKnownApp(name)?.exe[0])) return { risk: 'sensitive', category: 'run_code', reason: `تشغيل ${quote(basename(check.path))} كبرنامج` }
+      return assessOpening(check.path)
     },
     run: guarded(async ({ name, file }, ctx) => {
       const known = findKnownApp(name)
@@ -310,7 +311,7 @@ export function createWindowsTools({ host, bus, ownPid = process.pid, roots, lau
   // ── Mouse and keyboard ──
 
   const inputClick = implement('input.click', {
-    assess: (a) => ledger.record('input.click', a, assessLabel(a.label) ?? assessNames(namesAt(a.x, a.y)) ?? assessWindow(active)),
+    assess: (a) => ledger.record('input.click', a, stricter(assessNames(namesAt(a.x, a.y)), assessLabel(a.label)) ?? assessWindow(active)),
     run: guarded(async (a, ctx) => {
       // z-order: the first window containing the point is the one that receives the click.
       const under = (await host.call('windows.list', {})).windows.find((w) => !w.minimized && contains(w.bounds, a.x, a.y))
@@ -323,7 +324,7 @@ export function createWindowsTools({ host, bus, ownPid = process.pid, roots, lau
         })
         names = namesAt(a.x, a.y)
       }
-      const fresh = assessLabel(a.label) ?? assessNames(names) ?? assessWindow(under ?? null)
+      const fresh = stricter(assessNames(names), assessLabel(a.label)) ?? assessWindow(under ?? null)
       if (ledger.isNewDanger('input.click', a, fresh)) return failure(NEEDS_APPROVAL, 'needs approval', { under: names[0] ? untrusted('screen', names[0].name) : undefined })
       const before = await snapshot(ctx.signal)
       bus.emit('pointer', { x: a.x, y: a.y, action: 'click' })

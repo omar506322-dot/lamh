@@ -76,7 +76,7 @@ describe('host client', () => {
     expect(client.connected).toBe(false)
     await back
     expect(await seen()).toEqual(['host.hello', 'host.setEpoch:7', 'apps.search'])
-    expect((client.hello as unknown as { args: string[] }).args).toEqual(['--recover'])
+    expect((client.hello as unknown as { args: string[] }).args).toEqual(['--owner', String(process.pid), '--recover'])
   })
 
   it.each(['call', 'hotkey'])('stays halted across a crash (%s)', async (how) => {

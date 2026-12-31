@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import type { BrowserContext, Locator, Page } from 'playwright-core'
 import type { Bus, HostClient, ToolContext, ToolResult, ToolSpec } from '@shared/contracts'
 import { implement } from '@shared/tool-catalog'
-import { type Assessment, assessLabel, createRiskLedger } from '../host/danger'
+import { type Assessment, assessLabel, createRiskLedger, stricter } from '../host/danger'
 import { failure } from '../host/errors'
 import { fold, quote, untrusted } from '../host/text'
 import { type AriaNode, ariaNodes, assessElement, assessUrl, type FieldFacts, INPUT_ROLES, isHumanCheck, isProtectedField, renderPage, searchUrl, toPageKey, toWebUrl } from '../host/web'
@@ -31,7 +31,7 @@ export interface BrowserTools {
   dispose(): Promise<void>
 }
 
-interface KnownElement { role: string; name: string; url?: string; protected: boolean; danger: Assessment | null }
+interface KnownElement { /** The number inside the page. */ raw: string; facts: FieldFacts | null; role: string; name: string; url?: string; protected: boolean; danger: Assessment | null }
 
 const ACT_MS = 5_000
 const LOAD_MS = 30_000
@@ -90,6 +90,7 @@ export function createBrowserTools({ userDataDir, bus, host, openExternal, chann
   let disposed = false
   /** Elements of the last browser.read. Emptied by every navigation: an old ref must never hit an element of another page. */
   const known = new Map<string, KnownElement>()
+  let reads = 0
   /** Things a page did on its own since the last action. */
   let events: { download?: string; dialog?: string } = {}
 
@@ -289,18 +290,28 @@ export function createBrowserTools({ userDataDir, bus, host, openExternal, chann
       const tree = (await p.ariaSnapshotJSON({ mode: 'ai', timeout: 10_000, signal: ctx.signal })) as unknown as AriaNode[]
       const nodes = [...ariaNodes(tree)].filter((n) => n.ref)
       const hidden = new Set<string>()
+      const facts = new Map<string, FieldFacts>()
+      // Buttons too: only the form behind "Submit" tells whether it pays.
+      const buttons = nodes.filter((n) => n.role === 'button').slice(0, 120)
       // The snapshot carries what is typed into fields, passwords included. A field that cannot be checked stays hidden.
       await Promise.all(
-        nodes
-          .filter((n) => INPUT_ROLES.has(n.role))
-          .map(async (n) => {
-            const facts = await factsOf(p.getByRef(n.ref!), ctx.signal).catch(() => null)
-            if (!facts || isProtectedField(facts)) hidden.add(n.ref!)
-          })
+        [...nodes.filter((n) => INPUT_ROLES.has(n.role)), ...buttons].map(async (n) => {
+          const found = await factsOf(p.getByRef(n.ref!), ctx.signal).catch(() => null)
+          if (found) facts.set(n.ref!, found)
+          if (INPUT_ROLES.has(n.role) && (!found || isProtectedField(found))) hidden.add(n.ref!)
+        })
       )
       ctx.signal.throwIfAborted()
       known.clear()
-      for (const n of nodes) known.set(n.ref!, { role: n.role, name: n.name ?? n.text ?? '', url: n.url, protected: hidden.has(n.ref!), danger: null })
+      // Every page counts its elements from 1. With the number of the read in front, a yes to "Send" on one page can
+      // never be spent on whatever has the same number on the next.
+      reads++
+      for (const n of nodes) {
+        const raw = n.ref!
+        n.ref = `r${reads}${raw}`
+        if (hidden.has(raw)) hidden.add(n.ref)
+        known.set(n.ref, { raw, role: n.role, name: n.name ?? n.text ?? '', url: n.url, protected: hidden.has(raw), danger: null, facts: facts.get(raw) ?? null })
+      }
       const { text, truncated } = renderPage(tree, hidden)
       const at = await describe(p)
       return done(`قرأت صفحة ${quote(at.title || new URL(at.url).hostname || 'فارغة')}${truncated ? '، والجزء الأول منها فقط لأنها طويلة' : ''}.`, true, { truncated, page: untrusted(`web page: ${at.url.slice(0, 180)}`, `${at.title}\n${text}`) })
@@ -313,15 +324,16 @@ export function createBrowserTools({ userDataDir, bus, host, openExternal, chann
   function assessAct(a: { ref: string; action: 'click' | 'fill' | 'press'; value?: string; label: string }, facts?: FieldFacts): Assessment | null {
     const element = known.get(a.ref)
     if (a.action === 'fill') return null
-    if (facts) {
-      const found = assessElement(facts, a.action, a.value)
+    const seen = facts ?? element?.facts
+    if (seen) {
+      const found = assessElement(seen, a.action, a.value)
       if (found) return found
     }
     if (element?.danger) return element.danger
     const activates = a.action === 'click' || /enter|space|^ $/i.test(a.value ?? '')
     if (!activates || (a.action === 'press' && element && INPUT_ROLES.has(element.role))) return null
     const link = element?.role === 'link' ? linkOf(element.url) : null
-    const found = assessLabel(a.label) ?? (element ? assessLabel(element.name, element.role) : null)
+    const found = stricter(element ? assessLabel(element.name, element.role) : null, assessLabel(a.label))
     if (found) return element && element.name && element.name !== a.label ? { ...found, reason: `${found.reason}: ${quote(element.name)}` } : found
     return link && /^https?:$/.test(link.protocol) ? assessUrl(link) : null
   }
@@ -348,7 +360,7 @@ export function createBrowserTools({ userDataDir, bus, host, openExternal, chann
       if (!p) return failure(NO_PAGE, 'no page')
       const element = known.get(a.ref)
       if (!element) return failure('تغيّرت الصفحة. أحتاج أقرأها من جديد أولاً.', 'unknown ref: call browser.read first')
-      const locator = p.getByRef(a.ref)
+      const locator = p.getByRef(element.raw)
       const facts = await factsOf(locator, ctx.signal).catch((e) => {
         if (ctx.signal.aborted) throw e
         return null

@@ -2,8 +2,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
+import type { HostClient, HostNotification } from '@shared/contracts'
 import { createBus } from '../../src/main/bus'
-import { childEnv, colorName, createBlenderTools, freeName, inspectGlb, lineDecoder, lookMatches, newestVersions, renderProgress, resolveDestination } from '../../src/main/tools/blender'
+import { childEnv, colorName, createBlenderTools, createGuide, freeName, inspectGlb, lineDecoder, lookMatches, newestVersions, renderProgress, resolveDestination } from '../../src/main/tools/blender'
 
 const dir = mkdtempSync(join(tmpdir(), 'nexora-blender-'))
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
@@ -56,6 +57,43 @@ describe('paths', () => {
   })
   it('prefers the newest version', () => {
     expect(newestVersions(['Blender 4.5', 'Blender 5.10', 'Blender 5.3', 'readme'])).toEqual(['Blender 5.10', 'Blender 5.3', 'Blender 4.5'])
+  })
+})
+
+describe('the mouse follows the work', () => {
+  function guided(answer: () => Promise<unknown> = async () => ({ ok: true })) {
+    const calls: unknown[] = []
+    const shown: unknown[] = []
+    let tell: (n: HostNotification) => void = () => {}
+    const host = { connected: true, call: (method: string, args: unknown) => { calls.push([method, args]); return answer() }, onNotification: (fn: typeof tell) => { tell = fn; return () => {} } } as unknown as HostClient
+    const bus = createBus()
+    bus.on('pointer', (p) => shown.push(p))
+    return { guide: createGuide(host, bus), calls, shown, tell: (n: HostNotification) => tell(n) }
+  }
+  const ctx = (signal = new AbortController().signal) => ({ epoch: 3, signal })
+  const settled = () => new Promise((r) => setTimeout(r, 5))
+  it('goes to each place, and only to the newest one when the work is faster', async () => {
+    const { guide, calls, shown } = guided()
+    for (const x of [10.4, 20, 30]) guide.point({ x, y: 5 }, ctx())
+    await settled()
+    expect(calls).toEqual([['input.move', { epoch: 3, x: 10, y: 5 }], ['input.move', { epoch: 3, x: 30, y: 5 }]])
+    expect(shown).toHaveLength(2)
+  })
+  it('leaves the mouse to the user', async () => {
+    const busy = guided()
+    busy.tell({ method: 'event.userInput', params: { kind: 'mouse' } })
+    busy.guide.point({ x: 1, y: 1 }, ctx())
+    expect(busy.calls).toHaveLength(0)
+    const taken = guided(() => Promise.reject(new Error('the user moved the mouse')))
+    taken.guide.point({ x: 1, y: 1 }, ctx())
+    await settled()
+    taken.guide.point({ x: 2, y: 2 }, ctx())
+    expect(taken.calls).toHaveLength(1)
+  })
+  it('a stopped step does not move it', () => {
+    const { guide, calls } = guided()
+    guide.point({ x: 1, y: 1 }, ctx(AbortSignal.abort()))
+    expect(calls).toHaveLength(0)
   })
 })
 

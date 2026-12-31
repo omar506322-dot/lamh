@@ -43,6 +43,46 @@ async function microphone(): Promise<object> {
   return { openMs, perSecond: +perSecond.toFixed(1), expected: 31.25, windowSamples: windows[0]!.length, loudest: +Math.max(...windows.map(rms)).toFixed(3), windowsAfterClose: windows.length - atClose }
 }
 
+/** Muting, and pulling the plug: the list of devices is scripted, the microphone and the code that reacts are real. */
+async function unplug(): Promise<object> {
+  const devices = navigator.mediaDevices
+  const tracks: MediaStreamTrack[] = []
+  const problems: string[] = []
+  let windows = 0
+  let present = true
+  const open = devices.getUserMedia.bind(devices)
+  const list = devices.enumerateDevices.bind(devices)
+  devices.getUserMedia = async (c) => {
+    const stream = await open(c)
+    tracks.push(...stream.getAudioTracks())
+    return stream
+  }
+  devices.enumerateDevices = async () => (present ? list() : [])
+  try {
+    const mic = await openMic({ ...micOptions, onWindow: () => windows++, onProblem: (m) => problems.push(m) })
+    await until('the first window', () => windows > 0)
+    present = false
+    devices.dispatchEvent(new Event('devicechange'))
+    await until('the report', () => problems.length > 0)
+    const releasedOnUnplug = tracks[0]!.readyState === 'ended'
+    await sleep(100)
+    const atUnplug = windows
+    await sleep(300)
+    const windowsWhileGone = windows - atUnplug
+    const back = performance.now()
+    present = true
+    devices.dispatchEvent(new Event('devicechange'))
+    await until('the microphone to come back', () => windows > atUnplug)
+    const backMs = Math.round(performance.now() - back)
+    mic.close()
+    if (tracks.length !== 2 || !releasedOnUnplug || windowsWhileGone || tracks.some((t) => t.readyState !== 'ended')) throw new Error('a track stayed open')
+    return { problems, releasedOnUnplug, windowsWhileGone, backMs, tracksOpened: tracks.length, tracksAfterClose: tracks.map((t) => t.readyState).join(' ') }
+  } finally {
+    devices.getUserMedia = open
+    devices.enumerateDevices = list
+  }
+}
+
 async function player(): Promise<object> {
   const context = new AudioContext({ latencyHint: 'interactive' })
   const log: { id: string; what: string; at: number }[] = []
@@ -151,4 +191,4 @@ async function gemini(port: number): Promise<object> {
 }
 
 export const replyAudio = toPcm16Base64(tone(0.5))
-Object.assign(window, { checks: { microphone, player, openai, gemini, replyAudio } })
+Object.assign(window, { checks: { microphone, unplug, player, openai, gemini, replyAudio } })

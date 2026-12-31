@@ -74,4 +74,19 @@ public class GateTests
         cts.Cancel();
         Assert.Equal(ErrorCode.Cancelled, CodeOf(ticket.Check));
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern nint GetShellWindow();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint hwnd, out int pid);
+
+    [Fact]
+    public void WindowsOfTheApplicationItselfAreOutOfReach()
+    {
+        var hwnd = GetShellWindow();
+        Assert.SkipWhen(hwnd == 0, "no desktop");
+        InputInjector.GuardTarget(hwnd);
+        GetWindowThreadProcessId(hwnd, out var pid);
+        InputInjector.Owner = pid;
+        try { Assert.Equal(ErrorCode.Failed, CodeOf(() => InputInjector.GuardTarget(hwnd))); }
+        finally { InputInjector.Owner = 0; }
+    }
 }

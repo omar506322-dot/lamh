@@ -67,6 +67,7 @@ const DESCRIBES = words([
   'big|small|tall|little|huge|modern|old|simple|nice|beautiful|floating|flying|magic|house|tree|room|garden|pool|scene|mountain|river|village|cottage|farm|with|and|a|an|the|of|in'
 ].join('|'))
 const ENDS = words('في|فيه|فيها|فيهم|مع|معه|معها|من|على|عليه|عليها|عند|جنب|جنبه|جنبها|حد|حواليه|حواليها|حولها|حوله|قدام|قدامه|ورا|تحت|فوق|بس|بعدين|ثم|لون|لونه|لونها|حجم|حجمه|طول|طوله|عرض|عرضه|ارتفاع|ارتفاعه|ابعاد|مقاس|with|near|next|then|on')
+const THEN = words('بعدين|ثم|then')
 const PROGRAM = /^(?:و)?(?:ب|بال|في|عال|ع)?(?:ماين|ماينكرافت|ماينكرافد|منكرافت|كرافت|كرافد|بلندر|بليندر|انريل|رسام|الرسام|فوتوشوب|اوتوكاد|سكتش|بولي|بوليبورد|minecraft|blender|unreal|paint|photoshop|autocad|sketchup|polyboard)$/
 
 const bare = (w: string): string => w.replace(/^(?:وال|بال|فال|ال|لل)(?=..)/, '')
@@ -113,7 +114,8 @@ export function subjectOf(text: string): Subject {
     if (name.length) return { kind: 'real', subject: [rest[head]!.raw, ...name].join(' ') }
   }
   let unknown = false
-  for (let i = 0; i < rest.length; ) {
+  // What comes after "وبعدين" is another request.
+  for (let i = 0; i < rest.length && !listed(THEN, rest[i]!.n); ) {
     const len = describes(rest, i)
     if (!len && !listed(NAMED_HEADS, rest[i]!.n)) unknown = true
     i += len || 1

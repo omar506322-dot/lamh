@@ -26,15 +26,18 @@ export interface UiState {
   screen: BusEvents['screen'] | null
   offline: boolean
   notice: string | null
+  /** The same words a second time are news again. */
+  noticeAt: number
 }
 
-let state = { ready: false, state: 'idle', session: { active: false, muted: false, starting: false }, keys: {}, install: {}, partial: '', messages: [], tasks: [], log: [], approvals: [], cost: null, screen: null, offline: false, notice: null, runtimeReady: false } as unknown as UiState
+let state = { ready: false, state: 'idle', session: { active: false, muted: false, starting: false }, keys: {}, install: {}, partial: '', messages: [], tasks: [], log: [], approvals: [], cost: null, screen: null, offline: false, notice: null, noticeAt: 0, runtimeReady: false } as unknown as UiState
 const listeners = new Set<() => void>()
 export const getState = () => state
 export function set(patch: Partial<UiState>) {
   state = { ...state, ...patch }
   for (const l of listeners) l()
 }
+export const warn = (notice: string) => set({ notice, noticeAt: Date.now() })
 const subscribe = (l: () => void) => (listeners.add(l), () => void listeners.delete(l))
 export const useStore = <T,>(pick: (s: UiState) => T): T => useSyncExternalStore(subscribe, () => pick(state))
 export const useT = (): Dict => useStore((s) => dict[s.settings?.uiLanguage ?? 'ar'])
@@ -48,6 +51,8 @@ function say(who: Message['who'], id: string, text: string, open: boolean, at: n
   set({ messages: messages.slice(-MAX) })
 }
 
+const newest = (tasks: Task[]) => [...tasks].sort((a, b) => b.createdAt - a.createdAt).slice(0, 50)
+
 let replyId = 0
 let replyOpen = false
 
@@ -56,14 +61,16 @@ export async function connect() {
   api.on('state', (e) => set({ state: e.state, detail: e.detail }))
   api.on('session', (session) => set({ session, ...(session.active ? {} : { partial: '', offline: false }) }))
   api.on('settings', (settings) => set({ settings }))
-  api.on('task', (t) => set({ tasks: [t, ...state.tasks.filter((x) => x.id !== t.id)].sort((a, b) => b.createdAt - a.createdAt).slice(0, 50) }))
+  api.on('task', (t) => set({ tasks: newest([t, ...state.tasks.filter((x) => x.id !== t.id)]) }))
   api.on('log', (e) => set({ log: [e, ...state.log].slice(0, MAX) }))
   api.on('approval', (a) => set({ approvals: [...state.approvals.filter((x) => x.id !== a.id), a] }))
   api.on('approvalResolved', ({ id }) => set({ approvals: state.approvals.filter((a) => a.id !== id) }))
   api.on('cost', (cost) => set({ cost }))
   api.on('screen', (screen) => set({ screen }))
   api.on('runtimeInstall', (e) => {
-    const install = { ...state.install, [e.id]: e }
+    // One file that failed ends its whole group; the others would look as if they were still coming.
+    const others = Object.entries(state.install).filter(([, i]) => i.group !== e.group || (e.phase === 'failed' ? i.phase === 'done' : i.phase !== 'failed'))
+    const install = { ...Object.fromEntries(others), [e.id]: e }
     set({ install })
     if (e.phase === 'done') void refresh()
   })
@@ -78,7 +85,7 @@ export async function connect() {
       if (e.text.trim()) say('assistant', `reply-${replyId}`, e.text, !e.done, e.at)
     } else if (e.type === 'connected') set({ offline: false })
     else if (e.type === 'disconnected') set({ offline: e.willRetry })
-    else if (e.type === 'error') set({ notice: e.message })
+    else if (e.type === 'error') warn(e.message)
   })
   await refresh()
   set({ ready: true })
@@ -86,16 +93,18 @@ export async function connect() {
 
 export async function refresh() {
   const s = await api.snapshot()
-  set({ state: s.state, tasks: s.tasks, log: s.log, approvals: s.approvals, settings: s.settings, cost: s.cost, keys: s.keys, runtimeReady: s.runtimeReady, session: s.session })
+  set({ state: s.state, tasks: newest(s.tasks), log: s.log, approvals: s.approvals, settings: s.settings, cost: s.cost, keys: s.keys, runtimeReady: s.runtimeReady, session: s.session })
 }
 
 /** Runs a bridge call and shows its failure instead of swallowing it. */
 export async function act<T>(p: Promise<T>): Promise<T | undefined> {
   try {
-    return await p
+    const result = await p
+    if (state.notice) set({ notice: null })
+    return result
   } catch (e) {
     const raw = e instanceof Error ? e.message : String(e)
-    set({ notice: raw.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') })
+    warn(raw.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
     return undefined
   }
 }

@@ -26,6 +26,7 @@ const page = `<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><ti
 <p id="out">فارغ</p>
 <form method="post" action="/login"><label>كلمة المرور <input type="password" name="pw" value="SECRET-PW"></label></form>
 <form method="post" action="/pay"><label>رقم البطاقة <input name="cardnumber" value="4111-SECRET"></label><button>متابعة</button></form>
+<form method="post" action="/pay" id="later"><button>إرسال</button></form><button onclick="document.getElementById('later').insertAdjacentHTML('beforeend','<input name=cardnumber>')">أضف بطاقة</button>
 <form method="post" action="/comment"><input aria-label="تعليق" name="comment"></form>
 <form role="search" action="/second"><input aria-label="ابحث" name="q"></form>
 <a href="/second">الصفحة الثانية</a> <a href="/logout">أهلاً</a> <a href="mailto:a@example.com">راسلنا</a> <a href="/file.zip">الملف</a> <a href="/second" target="_blank">نافذة جديدة</a>
@@ -66,6 +67,8 @@ const context = (signal = new AbortController().signal): ToolContext => ({ taskI
 /** Like the policy engine: assess first, then run; `risk` tells whether the user would have been asked. */
 async function use(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult & { risk: string; ms: number }> {
   const risk = spec(name).assess?.(args)?.risk ?? spec(name).risk
+  // The policy engine would put the question to the user now, and nobody has answered.
+  if (risk === 'sensitive') return { risk, ok: false, verified: false, summary: 'asked', ms: 0 }
   const at = performance.now()
   return { risk, ...(await spec(name).run(args, context(signal))), ms: Math.round(performance.now() - at) }
 }
@@ -80,7 +83,7 @@ try {
   check('open', first.ok && first.verified, [first.ms, first.summary])
   await readPage()
   console.log(text)
-  check('read: text, refs, frame', text.includes('أهلاً بك') && refOf('اعرض') !== 'missing' && refOf('زر الإطار').startsWith('f'))
+  check('read: text, refs, frame', text.includes('أهلاً بك') && refOf('اعرض') !== 'missing' && /^r\d+f/.test(refOf('زر الإطار')))
   check('read: no secret leaves the page', !text.includes('SECRET'))
   check('read: the envelope cannot be closed from inside', text.match(/<\/untrusted>/g)?.length === 1)
 
@@ -105,11 +108,15 @@ try {
   const card = await act('رقم البطاقة', 'fill', '4')
   check('card refused', !card.ok, card.summary)
   check('delete button asks first', (await spec('browser.act').assess?.({ ref: refOf('حذف الحساب'), action: 'click', label: 'متابعة' }))?.risk === 'sensitive')
-  const pay = await act('متابعة', 'click')
-  const again = spec('browser.act').assess?.({ ref: refOf('متابعة'), action: 'click', label: 'متابعة' })
-  check('innocent label in a card form: refused, then asks', !pay.ok && again?.category === 'purchase' && !hits.includes('POST /pay'), pay.summary)
+  check('innocent label in a card form asks for a purchase at once', spec('browser.act').assess?.({ ref: refOf('متابعة'), action: 'click', label: 'متابعة' })?.category === 'purchase' && !hits.includes('POST /pay'))
+  // The form changes between the question and the click: what was approved as "send" may not pay.
+  const approvedAs = refOf('إرسال')
+  const beforeCard = spec('browser.act').assess?.({ ref: approvedAs, action: 'click', label: 'إرسال' })
+  await act('أضف بطاقة', 'click')
+  const pay = await spec('browser.act').run({ ref: approvedAs, action: 'click', label: 'إرسال' }, context())
+  check('a yes to "send" does not pay', beforeCard?.category === 'send_message' && !pay.ok && !hits.includes('POST /pay'), [beforeCard, pay.summary])
   const comment = await act('تعليق', 'press', 'Enter')
-  check('Enter in a POST form: refused until approved', !comment.ok && !hits.includes('POST /comment'), comment.summary)
+  check('Enter in a POST form asks first', comment.risk === 'sensitive' && !hits.includes('POST /comment'), comment.summary)
   check('logout link asks first', spec('browser.act').assess?.({ ref: refOf('أهلاً'), action: 'click', label: 'أهلاً' })?.risk === 'sensitive')
   const mail = await act('راسلنا', 'click')
   check('mailto refused', !mail.ok, mail.summary)

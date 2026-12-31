@@ -106,7 +106,7 @@ sealed class UiaService
 
     public (UiNode Root, bool Truncated) Tree(nint hwnd, int maxDepth, int maxNodes, CancellationToken cancel)
     {
-        InputInjector.GuardElevated(hwnd);
+        InputInjector.GuardTarget(hwnd);
         return Run(6000, w =>
         {
             var walk = new Walk(this, w, maxDepth, maxNodes, 4000, cancel);
@@ -175,7 +175,7 @@ sealed class UiaService
         }
         if (name is null && role is null) throw new RpcException(ErrorCode.InvalidParams, "name or role is required");
         var target = hwnd ?? InputInjector.GuardForeground();
-        InputInjector.GuardElevated(target);
+        InputInjector.GuardTarget(target);
         var wanted = name is null ? null : TextMatch.Normalise(name);
         return Run(6000, w =>
         {
@@ -268,7 +268,7 @@ sealed class UiaService
         return Run(5000, w =>
         {
             var e = element.BuildUpdatedCache(w.Cache);
-            InputInjector.GuardElevated(RootWindow(w, e));
+            InputInjector.GuardTarget(RootWindow(w, e));
             if (!IsTrue(e, IsEnabled)) throw new RpcException(ErrorCode.Failed, "the element is disabled");
             if (IsTrue(e, IsPassword) && action is "setValue") throw new RpcException(ErrorCode.Protected, "password fields are never filled");
             var bounds = BoundsOf(e.CachedBoundingRectangle);

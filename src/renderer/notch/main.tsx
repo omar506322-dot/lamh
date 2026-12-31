@@ -9,7 +9,7 @@ import './notch.css'
 import type { ApprovalRequest, AssistantState, RuntimeGroup, Task, TaskStep } from '@shared/contracts'
 import { act, api, connect, set, useStore, useT, type UiState } from '../store'
 import { NotchShape } from './shape'
-import { understood, type Understood } from './understood'
+import { withIntent, type Understood } from './understood'
 
 type Mode = 'rest' | 'ready' | 'preparing' | 'notice' | 'hearing' | 'working' | 'speaking' | 'asking' | 'open'
 const WIDTH: Record<Mode, number> = { rest: 132, ready: 230, preparing: 400, notice: 480, hearing: 520, working: 400, speaking: 520, asking: 540, open: 560 }
@@ -22,10 +22,12 @@ function Notch() {
   const session = useStore((s) => s.session)
   const partial = useStore((s) => s.partial)
   const approval = useStore((s) => s.approvals[0])
-  const task = useStore((s) => s.tasks.find((x) => x.status === 'active' || x.status === 'paused'))
+  const task = useStore((s) => s.tasks.find((x) => x.status === 'active'))
+  const paused = useStore((s) => s.tasks.find((x) => x.status === 'paused'))
   const offline = useStore((s) => s.offline)
   const install = useStore((s) => s.install)
   const notice = useStore((s) => s.notice)
+  const noticeAt = useStore((s) => s.noticeAt)
   const reply = useStore((s) => s.messages.findLast((m) => m.who === 'assistant'))
   const [hover, setHover] = useState(false)
   const [typing, setTyping] = useState(false)
@@ -40,9 +42,9 @@ function Notch() {
   const lastTask = useStore((s) => s.tasks.reduce<Task | undefined>((a, x) => (!a || x.updatedAt > a.updatedAt ? x : a), undefined))
   const reading = useFresh(reply && `${reply.id}:${reply.text}`, reply ? Math.min(9000, 1800 + reply.text.length * 55) : 0)
   const showing = useFresh(lastTask && `${lastTask.id}:${lastTask.updatedAt}`, 2200)
-  const warned = useFresh(notice ?? undefined, 9000)
+  const warned = useFresh(notice ? String(noticeAt) : undefined, 9000)
   const shown = task ?? (showing ? lastTask : undefined)
-  const mode: Mode = approval ? 'asking' : hover || typing ? 'open' : notice && warned ? 'notice' : partial ? 'hearing' : task || state === 'executing' || state === 'thinking' ? 'working' : reply && (state === 'speaking' || reading) ? 'speaking' : showing && lastTask?.steps.length ? 'working' : session.starting ? 'preparing' : session.active ? 'ready' : 'rest'
+  const mode: Mode = approval ? 'asking' : hover || typing ? 'open' : notice && warned ? 'notice' : partial ? 'hearing' : running || state === 'executing' || state === 'thinking' ? 'working' : reply && (state === 'speaking' || reading) ? 'speaking' : task ? 'working' : showing && lastTask?.steps.length ? 'working' : session.starting ? 'preparing' : session.active ? 'ready' : 'rest'
 
   useEffect(() => {
     document.documentElement.lang = lang
@@ -78,15 +80,18 @@ function Notch() {
 
   useEffect(() => {
     let utterance = ''
+    const begin = (id: string) => {
+      if (id === utterance) return
+      utterance = id
+      setCards([])
+    }
     const offIntent = api.on('intent', (i) => {
-      if (i.kind === 'interrupt') return setCards([])
-      const card = understood(i, lang)
-      if (!card) return
-      const fresh = 'utteranceId' in i && i.utteranceId !== utterance
-      if (fresh) utterance = i.utteranceId
-      setCards((c) => [...(fresh ? [] : c.filter((x) => x.key !== card.key)), card].slice(-5))
+      begin(i.utteranceId)
+      setCards((c) => withIntent(c, i, lang))
     })
-    return offIntent
+    // The cards of the last sentence say nothing about this one.
+    const offVoice = api.on('voice', (e) => { if (e.type === 'partial' || e.type === 'final') begin(e.utteranceId) })
+    return () => { offIntent(); offVoice() }
   }, [lang])
 
   useEffect(() => shape.current?.tint(TINT[state]), [state])
@@ -144,7 +149,7 @@ function Notch() {
                   <button className="yes" onClick={() => (set({ notice: null }), act(api.session.start()))}><Mic />{t.start}</button>
                 )}
                 <button className="icon" aria-pressed={typing} onClick={() => setKeyboard(!typing)} aria-label={t.type} title={t.type}><Keyboard /></button>
-                {task?.status === 'paused' ? <button onClick={() => act(api.interrupt('resume'))}><Play className="flip" />{t.resume}</button> : task && <button onClick={() => act(api.interrupt('takeover'))}><Hand />{t.takeover}</button>}
+                {!task && paused ? <button onClick={() => act(api.interrupt('resume'))}><Play className="flip" />{t.resume}</button> : task && <button onClick={() => act(api.interrupt('takeover'))}><Hand />{t.takeover}</button>}
                 <button className="icon" onClick={() => (set({ messages: [], partial: '' }), act(api.session.reset()))} aria-label={t.newSession} title={t.newSession}><RotateCcw /></button>
                 <button className="icon" onClick={() => act(api.window.showSettings())} aria-label={t.settings} title={t.settings}><Settings2 /></button>
                 <Stop />

@@ -1,5 +1,6 @@
 /** Which labels, shortcuts and windows need the user's explicit approval. Pure rules, no I/O. */
 import type { Risk, SensitiveCategory } from '@shared/contracts'
+import { needsClick } from '../policy/click-only'
 import { fold, words } from './text'
 
 export interface Assessment { risk: Risk; category?: SensitiveCategory; reason?: string }
@@ -69,6 +70,9 @@ export function assessLabel(label: string, role?: string): Assessment | null {
   return null
 }
 
+/** Two readings of the same thing: the one that may only be approved by hand wins. */
+export const stricter = (a: Assessment | null, b: Assessment | null): Assessment | null => (!a || (b && needsClick(b.category) && !needsClick(a.category)) ? b : a)
+
 /** "No" is harmless, except as the answer to "save your changes?". */
 export function assessDialogAnswer(label: string, dialogTexts: string[]): Assessment | null {
   if (!/^(no|لا|n)$/.test(fold(label))) return null
@@ -79,6 +83,9 @@ export function assessDialogAnswer(label: string, dialogTexts: string[]): Assess
 const list = (s: string) => new Set(s.split(' '))
 const TERMINALS = list('cmd powershell pwsh powershell_ise windowsterminal conhost openconsole wsl wslhost bash mintty git-bash alacritty wezterm-gui tabby hyper putty kitty python py node ubuntu debian')
 const ADMIN_TOOLS = list('regedit mmc taskschd msconfig diskpart secpol gpedit services perfmon consent')
+const RUNNERS = list('wscript cscript mshta perl ruby php lua java javaw deno bun git idle')
+/** A program that runs whatever file it is given, whatever the file is called. */
+export const runsItsFiles = (name: string, exe?: string): boolean => [...words(name), exe?.toLowerCase() ?? ''].some((w) => TERMINALS.has(w) || RUNNERS.has(w))
 const MESSENGERS = list('whatsapp whatsapp.root telegram discord slack ms-teams teams msteams messenger signal skype viber olk outlook thunderbird zoom')
 const SECRETS = list('1password bitwarden keepass keepassxc lastpass dashlane enpass nordpass protonpass credentialuibroker consent')
 
@@ -146,18 +153,21 @@ export function assessTyping(text: string, window: { processName: string; title:
  * was already asked about this very call.
  */
 export function createRiskLedger(maxAgeMs = 10 * 60_000) {
-  const seen = new Map<string, { risk: Risk; at: number }>()
+  const seen = new Map<string, { risk: Risk; category?: SensitiveCategory; at: number }>()
   const key = (tool: string, args: unknown) => `${tool} ${JSON.stringify(args)}`
   return {
     record(tool: string, args: unknown, result: Assessment | null): Assessment | null {
       const now = Date.now()
       for (const [k, v] of seen) if (now - v.at > maxAgeMs) seen.delete(k)
-      seen.set(key(tool, args), { risk: result?.risk ?? 'effect', at: now })
+      seen.set(key(tool, args), { risk: result?.risk ?? 'effect', ...(result?.category && { category: result.category }), at: now })
       return result
     },
     /** true when `fresh` is a danger the user has not been asked about. */
     isNewDanger(tool: string, args: unknown, fresh: Assessment | null): boolean {
-      return fresh?.risk === 'sensitive' && seen.get(key(tool, args))?.risk !== 'sensitive'
+      if (fresh?.risk !== 'sensitive') return false
+      const asked = seen.get(key(tool, args))
+      // A yes to "send a form" is not a yes to "pay", and may have been given by voice.
+      return asked?.risk !== 'sensitive' || (asked.category !== fresh.category && needsClick(fresh.category))
     }
   }
 }

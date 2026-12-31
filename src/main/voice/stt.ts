@@ -190,8 +190,8 @@ interface Server {
   retired: boolean
 }
 
-/** The model, its buffers, and some air for what else is on the screen. */
-export const VIDEO_MEMORY_MB = 1500
+/** The model with its buffers took 905 MB. In a full card Windows would move video memory to the disk, and the PC stalls. */
+const VIDEO_MEMORY_MB = 1000
 /** How long to wait before trying the graphics card again; the last value repeats. */
 const RETRY_MS = [15_000, 30_000, 60_000, 120_000]
 
@@ -237,7 +237,7 @@ export class WhisperServer implements Stt {
       const own = join(this.runtimeDir, 'whisper/Release/whisper-server.exe')
       let reason: string | undefined
       if (existsSync(own)) {
-        const next = this.crashed ? 'the graphics card stopped answering' : await this.onGraphicsCard(generation).catch((e: unknown) => (e instanceof Error ? e.message : String(e)))
+        const next = this.crashed ? 'the graphics card stopped answering' : await this.onGraphicsCard(generation, this.room()).catch((e: unknown) => (e instanceof Error ? e.message : String(e)))
         if (this.generation !== generation) throw new Error('stopped')
         if (typeof next !== 'string') return this.use(next)
         reason = next
@@ -254,10 +254,17 @@ export class WhisperServer implements Stt {
     }
   }
 
-  private async onGraphicsCard(generation: number): Promise<Server> {
+  private async room(): Promise<void> {
+    const free = await freeVideoMemory()
+    if (free !== null && free < VIDEO_MEMORY_MB) throw new Error('video memory is full')
+  }
+
+  /** `allowed` may still be open: the server needs a second for the driver before it takes any video memory. */
+  private async onGraphicsCard(generation: number, allowed: Promise<void>): Promise<Server> {
+    allowed.catch(() => undefined)
     const build = findCuda(this.runtimeDir)
     if (!build) throw new Error('cuBLAS is missing')
-    const server = await this.launch(build.exe, generation, build.libraries)
+    const server = await this.launch(build.exe, generation, build.libraries, allowed)
     if (server.device === 'cuda') return server
     server.child.kill()
     throw new Error('no usable GPU found')
@@ -283,9 +290,11 @@ export class WhisperServer implements Stt {
     const wanted = (): boolean => this.generation === generation && this.server?.device === 'cpu'
     if (!wanted()) return
     try {
-      // An attempt reads half a gigabyte, so it is not made while it cannot succeed.
-      if (((await freeVideoMemory()) ?? VIDEO_MEMORY_MB) < VIDEO_MEMORY_MB || !wanted()) throw new Error('video memory is full')
-      const server = await this.onGraphicsCard(generation)
+      // Nothing is started while a game fills the card: even a short attempt would make it stutter.
+      const room = this.room()
+      await room
+      if (!wanted()) return
+      const server = await this.onGraphicsCard(generation, room)
       if (!wanted()) return void server.child.kill()
       this.retries = 0
       this.crashed = false
@@ -300,7 +309,7 @@ export class WhisperServer implements Stt {
     if (!server.requests) server.child.kill()
   }
 
-  private async launch(exe: string, generation: number, libraries?: string): Promise<Server> {
+  private async launch(exe: string, generation: number, libraries?: string, allowed?: Promise<void>): Promise<Server> {
     const port = await freePort()
     if (this.generation !== generation) throw new Error('stopped')
     // The random path keeps web pages and other local programs from posting audio to the server.
@@ -331,6 +340,10 @@ export class WhisperServer implements Stt {
       mkdirSync(join(this.runtimeDir, '.run'), { recursive: true })
       writeFileSync(note, String(process.pid))
     }
+    allowed?.catch((e: Error) => {
+      gone ??= e.message
+      child.kill()
+    })
     // The model may sit on a hard disk: the first load after a reboot can take a while.
     for (const deadline = Date.now() + 120_000; Date.now() < deadline; ) {
       if (gone) throw new Error(gone)

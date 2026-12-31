@@ -386,9 +386,10 @@ export const settingsSchema = z.object({
     .object({
       level: z.enum(['fast', 'medium', 'strong', 'pro']).default('medium'),
       levels: z
-        .record(z.enum(['fast', 'medium', 'strong', 'pro']), z.object({ provider: z.enum(['openai', 'gemini', 'anthropic', 'openrouter', 'local']), model: z.string() }))
+        .partialRecord(z.enum(['fast', 'medium', 'strong', 'pro']), z.object({ provider: z.enum(['openai', 'gemini', 'anthropic', 'openrouter', 'local']), model: z.string() }))
         .optional(),
-      localModelPath: z.string().optional()
+      /** Empty means: find it yourself. */
+      localModelPath: z.string().transform((s) => s || undefined).optional()
     })
     .prefault({}),
   vision: z.object({ enabled: z.boolean().default(true), shareWithCloud: z.boolean().default(false) }).prefault({}),

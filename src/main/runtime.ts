@@ -1,6 +1,6 @@
 import { createHash, type Hash } from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { createReadStream, createWriteStream, existsSync } from 'node:fs'
+import { createReadStream, createWriteStream, existsSync, statSync } from 'node:fs'
 import { mkdir, rename, rm, stat, statfs, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { once } from 'node:events'
@@ -19,15 +19,7 @@ export function createRuntimeInstaller(dir: string, bus: Bus, hasNvidia: () => b
     assets.filter((a) => a.group === group && (!a.requires || (a.requires === 'nvidia') === hasNvidia()) && !existsSync(stamp(a.id)))
   const running = new Map<RuntimeGroup, Promise<void>>()
 
-  async function expectedHash(a: Asset): Promise<string> {
-    if (!a.sha256.startsWith('@huggingface:')) return a.sha256
-    const [, repo, file] = a.sha256.split(':')
-    const res = await fetch(`https://huggingface.co/api/models/${repo}/tree/main`)
-    const tree = (await res.json()) as { path: string; lfs?: { oid: string } }[]
-    const oid = tree.find((f) => f.path === file)?.lfs?.oid
-    if (!oid) throw new Error(`لا توجد بصمة منشورة للملف ${file}`)
-    return oid
-  }
+  const partial = (a: Asset): string => join(dir, '.download', basename(new URL(a.url).pathname))
 
   /** Continues a file that was cut off, so a weak connection never starts gigabytes over. */
   async function download(a: Asset, tmp: string): Promise<string> {
@@ -69,8 +61,8 @@ export function createRuntimeInstaller(dir: string, bus: Bus, hasNvidia: () => b
   }
 
   async function install(a: Asset): Promise<void> {
-    const want = await expectedHash(a)
-    const tmp = join(dir, '.download', basename(new URL(a.url).pathname))
+    const want = a.sha256
+    const tmp = partial(a)
     await mkdir(dirname(tmp), { recursive: true })
     let got = ''
     for (let attempt = 1; !got; attempt++) {
@@ -109,7 +101,7 @@ export function createRuntimeInstaller(dir: string, bus: Bus, hasNvidia: () => b
     if (!todo.length) return
     await mkdir(dir, { recursive: true })
     // Archives need their own size again while they are unpacked, and the engines grow about threefold.
-    const need = todo.reduce((n, a) => n + a.bytes * (a.extract ? 4 : 1), 0) + 500_000_000
+    const need = todo.reduce((n, a) => n + a.bytes * (a.extract ? 4 : 1) - (existsSync(partial(a)) ? statSync(partial(a)).size : 0), 0) + 500_000_000
     const { bavail, bsize } = await statfs(dir)
     if (bavail * bsize < need) throw new Error(`المساحة ما بتكفي: لازم ${gb(need)} جيجا فاضية، والموجود ${gb(bavail * bsize)}.`)
     const results = await Promise.allSettled(todo.map(install))

@@ -22,6 +22,21 @@ function createLocalClient(api: NexoraApi, settings: Settings): VoiceClient {
   let onLevel: ((level: { mic: number; out: number }) => void) | null = null
   let running = false
 
+  let muted = false
+  async function listen(): Promise<void> {
+    const opened = await openMic({
+      deviceId: settings.voice.inputDeviceId, echoCancellation: settings.voice.echoCancellation, noiseSuppression: settings.voice.noiseSuppression,
+      onWindow(window) {
+        micRms = rmsOf(window)
+        api.audio.pushMic(window)
+      },
+      onProblem: (message) => api.realtime.report({ type: 'error', message, fatal: false, at: Date.now() })
+    })
+    // Stopped or muted while Windows was still opening the device.
+    if (!running || muted) return opened.close()
+    mic = opened
+  }
+
   async function stop(): Promise<void> {
     running = false
     clearInterval(timer)
@@ -45,23 +60,21 @@ function createLocalClient(api: NexoraApi, settings: Settings): VoiceClient {
       off = [api.audio.onPlay(out.push), api.audio.onFlush(out.flush)]
       timer = setInterval(() => onLevel?.({ mic: meter(micRms), out: meter(out.level()) }), LEVEL_MS)
       try {
-        const opened = await openMic({
-          deviceId: settings.voice.inputDeviceId, echoCancellation: settings.voice.echoCancellation, noiseSuppression: settings.voice.noiseSuppression,
-          onWindow(window) {
-            micRms = rmsOf(window)
-            api.audio.pushMic(window)
-          },
-          onProblem: (message) => api.realtime.report({ type: 'error', message, fatal: false, at: Date.now() })
-        })
-        // Stopped while Windows was still opening the device.
-        if (!running) return opened.close()
-        mic = opened
+        await listen()
       } catch (e) {
         await stop()
         throw e
       }
     },
     stop,
+    async setMuted(on) {
+      if (on === muted) return
+      muted = on
+      if (!on && running && !mic) return listen()
+      mic?.close()
+      mic = null
+      micRms = 0
+    },
     onLevel(fn) { onLevel = fn },
     dispose() {
       onLevel = null

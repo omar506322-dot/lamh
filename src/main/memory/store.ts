@@ -3,7 +3,7 @@ import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { settingsSchema, type ActionLogEntry, type MemoryItem, type MemoryKind, type Settings, type Task, type UsageRecord } from '@shared/contracts'
 import type { AuditStore } from '../policy/audit'
-import { redact } from '../policy/secrets'
+import { redact, redactText } from '../policy/secrets'
 
 /** Each entry upgrades the database by one version. Never edit one that has shipped; append. */
 const MIGRATIONS = [
@@ -47,10 +47,11 @@ function merge(base: unknown, patch: unknown): unknown {
 function persistable(task: Task): Task {
   return {
     ...task,
+    title: redactText(task.title),
     steps: task.steps.map((s) => {
       const settled = s.status !== 'pending' && s.status !== 'awaiting_approval' && s.status !== 'running'
       const { result, ...step } = s
-      return { ...step, args: settled ? (redact(s.args) as Record<string, unknown>) : s.args, ...(result && { result: { ok: result.ok, verified: result.verified, summary: result.summary, ...(result.error && { error: result.error }) } }) }
+      return { ...step, title: redactText(step.title), args: settled ? (redact(s.args) as Record<string, unknown>) : s.args, ...(result && { result: { ok: result.ok, verified: result.verified, summary: redactText(result.summary), ...(result.error && { error: redactText(result.error) }) } }) }
     })
   }
 }
@@ -146,7 +147,10 @@ export function createStore({ path }: { path: string }): Store {
     settings: {
       get: () => structuredClone(readSettings()),
       update(patch) {
-        const next = settingsSchema.parse(merge(readSettings(), patch))
+        const merged = merge(readSettings(), patch) as Settings
+        // The levels come as a whole: one that is no longer in it goes back to the default.
+        if (patch.brain && 'levels' in patch.brain) merged.brain.levels = patch.brain.levels as Settings['brain']['levels']
+        const next = settingsSchema.parse(merged)
         q.set.run('settings', JSON.stringify(next))
         cached = next
         return structuredClone(next)

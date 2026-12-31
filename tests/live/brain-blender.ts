@@ -52,7 +52,7 @@ async function ask(text: string, stopAfterMs?: number): Promise<string[]> {
     }
   })
   orchestrator.endTask(taskId)
-  talk.push(`User: ${text}`, `NEXORA: ${said.trim()}`)
+  talk.push(`User: ${text}`, `LAMH: ${said.trim()}`)
   console.log(`«${text}» ${Math.round(performance.now() - t)} ms → ${said.trim() || '(silent)'}`)
   return used
 }

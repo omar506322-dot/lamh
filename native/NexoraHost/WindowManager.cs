@@ -106,7 +106,7 @@ sealed class WindowManager
     public (bool Closed, string? BlockedBy) Close(Gate.Ticket ticket, string windowId, UiaService uia)
     {
         var hwnd = Resolve(windowId);
-        InputInjector.GuardElevated(hwnd);
+        InputInjector.GuardTarget(hwnd);
         ticket.Check();
         if (!PostMessageW(hwnd, WM_CLOSE, 0, 0)) throw new RpcException(ErrorCode.Failed, "the window refused the close request");
         for (var waited = 0; waited < 3000; waited += 50)

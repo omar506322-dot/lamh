@@ -7,7 +7,7 @@ import type { HostClient, ToolContext, ToolResult, ToolSpec, WindowInfo } from '
 import { implement } from '@shared/tool-catalog'
 import { type Assessment, createRiskLedger } from '../host/danger'
 import { failure, hostFailure } from '../host/errors'
-import { assessOpening, createPathGuard, type FileRoots, isExecutable } from '../host/paths'
+import { assessOpening, createPathGuard, type FileRoots, isExecutable, isObeyed } from '../host/paths'
 import { fold, quote, untrusted, words } from '../host/text'
 
 export interface FileToolOptions {
@@ -226,6 +226,7 @@ export function createFileTools({ host, trash, openPath, roots }: FileToolOption
   /** Writing over somebody's work, or producing something that runs, needs the user's yes. */
   function assessWrite(path: string, mode: string): Assessment | null {
     if (isExecutable(path)) return { risk: 'sensitive', category: 'run_code', reason: 'إنشاء ملف قابل للتشغيل' }
+    if (isObeyed(path)) return { risk: 'sensitive', category: 'run_code', reason: `كتابة ملف إعدادات تنفّذه برامج أخرى: ${basename(path)}` }
     if (mode === 'overwrite' && existsSync(path) && !own.has(path)) return { risk: 'sensitive', reason: `استبدال ملف موجود لم أنشئه: ${basename(path)}` }
     return null
   }
@@ -308,7 +309,8 @@ export function createFileTools({ host, trash, openPath, roots }: FileToolOption
       const source = guard.check(from, 'change')
       if ('refuse' in source) return null
       const target = destination(source.path, to)
-      return 'path' in target && isExecutable(target.path) && !isExecutable(source.path) ? { risk: 'sensitive', category: 'run_code', reason: 'تحويل ملف إلى ملف قابل للتشغيل' } : null
+      const runs = (path: string) => isExecutable(path) || isObeyed(path)
+      return 'path' in target && runs(target.path) && !runs(source.path) ? { risk: 'sensitive', category: 'run_code', reason: 'تحويل ملف إلى ملف قابل للتشغيل' } : null
     },
     run: guarded(async ({ from, to }, ctx) => {
       const source = guard.check(from, 'change')

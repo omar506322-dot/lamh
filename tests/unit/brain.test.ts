@@ -326,3 +326,43 @@ describe('long turns', () => {
     expect(compact(messages, 3000)).toBe(false)
   })
 })
+
+describe('closing', () => {
+  it('in the middle of an answer reports no fault', async () => {
+    const { brain, go, health } = setup({ replies: [async function* () { await brain.dispose(); throw new BrainError('local_failed', 'وقف') }] })
+    await go('كيفك')
+    expect(health.filter((h) => !h.ok)).toEqual([])
+  })
+})
+
+describe('real things are looked up before they are built', () => {
+  const picture = 'data:image/jpeg;base64,AAAA'
+  const found = ok('لقيت مرجع عن برج إيفل', { data: 'height: 330 m', image: picture })
+  it('looks first, sends the name only, and gives the model the facts and the picture', async () => {
+    const { go, ran, requests } = setup({ replies: [[call('blender_add_object', { kind: 'cone' }), { done: true }], text('خلصت')], results: { 'reference.find': found } })
+    await go('ابنيلي برج ايفل ببلندر')
+    expect(ran[0]).toEqual({ tool: 'reference.find', args: { subject: 'Eiffel Tower' } })
+    const first = requests[0]!.messages[1]!
+    expect(first.role === 'user' && first.content.map((p) => p.type)).toEqual(['text', 'text', 'image'])
+    expect(JSON.stringify(first)).toContain('height: 330 m')
+    expect(requests[0]!.tools).not.toContain('reference_find')
+    expect(requests).toHaveLength(2)
+  })
+  it('builds plain and imagined things at once', async () => {
+    const { go, ran, requests } = setup({ replies: [[call('blender_create_table'), { done: true }], text('خلصت')] })
+    await go('اعملي طاولة خشب')
+    expect(ran.map((r) => r.tool)).toEqual(['blender.create_table'])
+    expect(requests[0]!.tools).not.toContain('reference_find')
+  })
+  it('goes on when nothing was found', async () => {
+    const { go, requests } = setup({ replies: [text('ببنيه من عندي')], results: { 'reference.find': { ok: false, verified: false, summary: 'ما قدرت', error: 'HTTP 429' } } })
+    await go('ابني برج ايفل')
+    expect(requests).toHaveLength(1)
+  })
+  it('leaves an unknown name to the model, with the tool after all others', async () => {
+    const { go, ran, requests } = setup({ replies: [text('شو قصدك؟')] })
+    await go('اعملي مجسم للكنافة')
+    expect(ran).toEqual([])
+    expect(requests[0]!.tools.filter((t) => t !== 'find_tools' && t !== 'remember').at(-1)).toBe('reference_find')
+  })
+})
