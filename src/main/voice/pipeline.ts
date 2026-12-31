@@ -103,8 +103,19 @@ export class VoicePipeline {
     for (const e of this.seg.push(w, speech)) this.segment(e)
     if (!this.turn || !this.seg.active) return
     if (speech) this.voicedUntil = this.seg.turnMs
+    this.askAhead()
+  }
+
+  /** Asks for the next partial as soon as there is something new to hear and the engine is free. */
+  private askAhead(): void {
+    if (!this.turn || !this.seg.active || this.seg.silenceMs || this.job || this.latency >= TOO_SLOW_FOR_PARTIALS_MS) return
     const due = this.lastRequestAt ? this.now() - this.lastRequestAt >= PARTIAL_EVERY_MS : this.seg.turnMs - this.turn.openedMs >= PARTIAL_FIRST_MS
-    if (speech && due && !this.job && this.latency < TOO_SLOW_FOR_PARTIALS_MS) this.transcribe(this.turn)
+    if (due) this.transcribe(this.turn)
+  }
+
+  /** Another engine or device answers from now on: how long the old one took says nothing about it. */
+  recogniserChanged(): void {
+    this.latency = 0
   }
 
   private segment(e: SegmentEvent): void {
@@ -158,6 +169,7 @@ export class VoicePipeline {
           const v = judge(result.segments, { voicedMs, rms: 1 })
           if (v.ok) {
             this.seg.openEnded = looksUnfinished(v.text)
+            this.seg.settled = this.covers(pcm.length)
             const text = midWord ? this.withoutCutWord(turn, v.text, result.segments.at(-1)?.lastWordProb ?? 1) : v.text
             turn.heard = words(v.text)
             // Holding a word back must not take back one that was already reported.
@@ -175,7 +187,9 @@ export class VoicePipeline {
         return null
       })
       .finally(() => {
-        if (this.job === job) this.job = null
+        if (this.job !== job) return
+        this.job = null
+        this.askAhead()
       })
     const job: Job = { turn, samples: pcm.length, controller, done }
     this.job = job

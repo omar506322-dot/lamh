@@ -81,7 +81,7 @@ const vram = (): number => {
 }
 
 async function compareVoices(tts: SherpaTts): Promise<void> {
-  const whisper = new WhisperServer(runtimeDir, { backend: (b, r) => console.log('whisper backend:', b, r ?? ''), pid: () => undefined })
+  const whisper = new WhisperServer(runtimeDir, { backend: (b, r) => console.log('whisper backend:', b, r ?? ''), pids: () => undefined })
   await whisper.ready()
   const rows = []
   for (const voice of ['supertonic:0', 'supertonic:5', 'kareem']) {
@@ -241,7 +241,7 @@ const isAlive = (pid: number): boolean => { try { process.kill(pid, 0); return t
 
 /** Sounds that are not speech must not come back as sentences. */
 async function hallucinations(): Promise<void> {
-  const whisper = new WhisperServer(runtimeDir, { backend: () => undefined, pid: () => undefined })
+  const whisper = new WhisperServer(runtimeDir, { backend: () => undefined, pids: () => undefined })
   const rows = []
   for (const [name, pcm] of [['silence', new Float32Array(32000)], ['noise', noise(32000, 0.02, 5)], ['hum', new Float32Array(32000).map((_, i) => 0.03 * Math.sin((2 * Math.PI * 100 * i) / 16000))]] as const) {
     const r = await whisper.transcribe(pcm, { language: 'ar', prompt: '', signal: new AbortController().signal })

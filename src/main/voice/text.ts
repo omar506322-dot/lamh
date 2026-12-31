@@ -110,10 +110,15 @@ const OPEN_ENDINGS = new Set(
   'و ثم او في من الي علي عن مع لون عشان علشان لان لانه اللي الي يعني بس لو اذا كان ان انه اه ام امم اممم ايه طيب هذا هذي ذي the a and to of with then um uh in on for'.split(' ')
 )
 
+/** Commands and wishes that ask "what?" when nothing follows: "افتح…". Words such as "كبر" or "وقف" can stand alone. */
+const OPEN_VERBS = new Set(
+  'افتح افتحلي شغل شغلي احذف اعمل اعملي سوي سويلي ضيف اضف حط حطلي خلي خليها خليه ابحث دور اكتب اكتبلي غير انقل انسخ ارسل ابعت بدي ابغي ابي اريد عايز ممكن لازم open make add create put write search'.split(' ')
+)
+
 /** True when the words so far cannot end a sentence, e.g. "افتح بلندر و…", so the pause is hesitation. */
 export function looksUnfinished(text: string): boolean {
   const last = words(text).at(-1)
-  return last !== undefined && OPEN_ENDINGS.has(last)
+  return last !== undefined && (OPEN_ENDINGS.has(last) || OPEN_VERBS.has(last))
 }
 
 const STOP_WORDS = new Set('وقف اوقف توقف قف استني انتظر لحظه خلاص بس الغي الغ كنسل لا اسكت stop wait cancel no pause'.split(' '))

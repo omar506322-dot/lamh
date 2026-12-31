@@ -14,8 +14,12 @@ export interface SegmenterOptions {
   minSpeechPlayingMs: number
   /** Silence that ends a turn. */
   hangoverMs: number
+  /** The same once the words are known and can end a sentence. */
+  hangoverSettledMs: number
   /** Silence allowed when the words so far cannot end a sentence ("افتح بلندر و…"). */
   hangoverOpenMs: number
+  /** Silence after which it is worth transcribing ahead. */
+  pauseMs: number
   maxTurnMs: number
 }
 
@@ -24,7 +28,9 @@ export const SEGMENTER_DEFAULTS: SegmenterOptions = {
   minSpeechMs: 64,
   minSpeechPlayingMs: 160,
   hangoverMs: 640,
+  hangoverSettledMs: 480,
   hangoverOpenMs: 1400,
+  pauseMs: 96,
   maxTurnMs: 28000
 }
 
@@ -54,8 +60,10 @@ export class Segmenter {
   private playing = false
   /** Level of our own voice that survives echo cancellation. */
   private echoFloor = 0.003
-  /** Set by the pipeline from the latest partial transcript. */
+  /** Set by the owner from the latest partial transcript. */
   openEnded = false
+  /** Set by the owner when everything said so far has been transcribed; more speech clears it. */
+  settled = false
 
   constructor(options: Partial<SegmenterOptions> = {}) {
     this.o = { ...SEGMENTER_DEFAULTS, ...options }
@@ -108,6 +116,7 @@ export class Segmenter {
     this.silence = 0
     this.paused = false
     this.openEnded = false
+    this.settled = false
     const start: SegmentEvent = { type: 'start', bargeIn: this.playing, onsetMsAgo: this.run * WINDOW_MS }
     this.run = 0
     return [start]
@@ -121,10 +130,11 @@ export class Segmenter {
       this.voicedEnergy += level * level
       this.silence = 0
       this.paused = false
+      this.settled = false
     } else this.silence++
     if (this.turnMs >= this.o.maxTurnMs) return [this.finish('length')]
-    if (this.silenceMs >= (this.openEnded ? this.o.hangoverOpenMs : this.o.hangoverMs)) return [this.finish('silence')]
-    if (!this.paused && this.silenceMs >= 160) {
+    if (this.silenceMs >= (this.openEnded ? this.o.hangoverOpenMs : this.settled ? this.o.hangoverSettledMs : this.o.hangoverMs)) return [this.finish('silence')]
+    if (!this.paused && this.silenceMs >= this.o.pauseMs) {
       this.paused = true
       return [{ type: 'pause' }]
     }

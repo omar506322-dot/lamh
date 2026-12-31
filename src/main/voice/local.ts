@@ -61,7 +61,7 @@ export function engineConfig(s: Settings, vocabulary: string[]): EngineConfig {
 export function createLocalVoice(o: LocalVoiceOptions): LocalVoice {
   let proc: Proc | null = null
   let running = false
-  let whisperPid: number | null = null
+  let whisperPids: number[] = []
   let sent = ''
   let frames = 0
   let counter = 0
@@ -84,13 +84,13 @@ export function createLocalVoice(o: LocalVoiceOptions): LocalVoice {
     if (m.t === 'event') o.emit(m.e)
     else if (m.t === 'play') o.play(m.chunk)
     else if (m.t === 'flush') o.flush()
-    else if (m.t === 'whisper') whisperPid = m.pid
+    else if (m.t === 'whisper') whisperPids = m.pids
     else if (m.t === 'said') {
       said.get(m.id)?.({ interrupted: m.interrupted })
       said.delete(m.id)
     } else if (m.t === 'backend') {
       if (m.backend === 'cpu' && m.reason) {
-        o.emit({ type: 'error', message: `كرت الشاشة غير متاح لفهم الكلام، فأنا أعمل على المعالج والرد سيكون أبطأ بكثير. (${m.reason})`, fatal: false, at: Date.now() })
+        o.emit({ type: 'error', message: `كرت الشاشة مش متاح هلأ، فعم بفهمك على المعالج وردّي أبطأ. برجع له لحالي أول ما يفضى. (${m.reason})`, fatal: false, at: Date.now() })
       }
     } else if (m.t === 'ready') {
       o.emit({ type: 'connected', provider: 'local', at: Date.now() })
@@ -108,10 +108,10 @@ export function createLocalVoice(o: LocalVoiceOptions): LocalVoice {
 
   const cleanUp = (): void => {
     proc = null
-    if (whisperPid !== null) {
-      try { process.kill(whisperPid) } catch { /* it already exited with its parent */ }
-      whisperPid = null
+    for (const pid of whisperPids) {
+      try { process.kill(pid) } catch { /* it already exited with its parent */ }
     }
+    whisperPids = []
     for (const done of said.values()) done({ interrupted: true })
     said.clear()
   }

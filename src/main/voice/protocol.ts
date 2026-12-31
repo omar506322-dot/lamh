@@ -27,5 +27,5 @@ export type FromEngine =
   | { t: 'flush' }
   | { t: 'said'; id: number; interrupted: boolean }
   | { t: 'backend'; backend: SttBackend; reason?: string }
-  /** Lets the parent stop whisper-server if this process dies without cleaning up. */
-  | { t: 'whisper'; pid: number | null }
+  /** Lets the parent stop every whisper-server if this process dies without cleaning up. */
+  | { t: 'whisper'; pids: number[] }

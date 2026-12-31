@@ -1,11 +1,12 @@
 /** whisper.cpp as a private child process on the loopback interface. */
 import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
+import { Worker } from 'node:worker_threads'
 import { RATE } from './segmenter'
 import type { SttSegment } from './text'
 import { normalize } from './text'
@@ -117,7 +118,11 @@ export function findCuda(runtimeDir: string, appData = join(process.env['LOCALAP
   // Windows looks next to the program first, so it must not start beside whisper's own incomplete ggml.
   const dir = join(runtimeDir, '.run/whisper-cuda')
   mkdirSync(dir, { recursive: true })
-  for (const f of ['whisper-server.exe', 'whisper.dll']) copyFileSync(join(own, f), join(dir, f))
+  for (const f of ['whisper-server.exe', 'whisper.dll']) {
+    const [from, to] = [statSync(join(own, f)), statSync(join(dir, f), { throwIfNoEntry: false })]
+    // Windows checks a program again after every copy, which would delay each start.
+    if (to?.size !== from.size || to.mtimeMs < from.mtimeMs) copyFileSync(join(own, f), join(dir, f))
+  }
   return { exe: join(dir, 'whisper-server.exe'), libraries }
 }
 
@@ -133,15 +138,42 @@ const alive = (pid: number): boolean => {
 /**
  * Windows does not end children with their parent. If the whole app was killed, its whisper-server still holds the
  * video memory: stop it, but only when its owner is really gone and the process id still belongs to whisper-server.
+ * Each server has a note named after its process id that holds its owner's.
  */
-async function reapOrphan(note: string): Promise<void> {
-  if (!existsSync(note)) return
-  const [pid, owner] = readFileSync(note, 'utf8').split(' ').map(Number)
-  if (!pid || !owner || alive(owner)) return
-  rmSync(note, { force: true })
-  if (!alive(pid)) return
-  const { stdout } = await promisify(execFile)('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { windowsHide: true })
-  if (/^"whisper-server\.exe"/i.test(stdout.trim())) process.kill(pid)
+async function reapOrphans(notes: string): Promise<void> {
+  for (const file of existsSync(notes) ? readdirSync(notes) : []) {
+    const pid = Number(/^whisper-(\d+)\.pid$/.exec(file)?.[1])
+    if (!pid || alive(Number(readFileSync(join(notes, file), 'utf8')))) continue
+    rmSync(join(notes, file), { force: true })
+    if (!alive(pid)) continue
+    const { stdout } = await promisify(execFile)('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { windowsHide: true })
+    if (/^"whisper-server\.exe"/i.test(stdout.trim())) process.kill(pid)
+  }
+}
+
+/** Free video memory in MB, or null when the driver does not say. */
+export async function freeVideoMemory(): Promise<number | null> {
+  try {
+    const { stdout } = await promisify(execFile)('nvidia-smi', ['--query-gpu=memory.free', '--format=csv,noheader,nounits'], { windowsHide: true, timeout: 5000 })
+    const free = Number(stdout.trim().split('\n')[0])
+    return Number.isFinite(free) && stdout.trim() ? free : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Reads the model once from start to end so that Windows has it in memory by the time whisper-server, which first spends
+ * a second on the graphics driver, asks for it. In a thread of its own: loading the voice detector blocks this one.
+ */
+function readAhead(file: string): Worker {
+  const code = `const { openSync, readSync } = require('node:fs')
+const fd = openSync(require('node:worker_threads').workerData, 'r')
+const block = Buffer.allocUnsafeSlow(8 << 20)
+while (readSync(fd, block, 0, block.length, null) > 0);`
+  const w = new Worker(code, { eval: true, workerData: file })
+  w.on('error', () => undefined).unref()
+  return w
 }
 
 function withPath(folder: string): NodeJS.ProcessEnv {
@@ -149,96 +181,166 @@ function withPath(folder: string): NodeJS.ProcessEnv {
   return { ...rest, PATH: `${folder};${PATH ?? Path ?? ''}` }
 }
 
-export class WhisperServer implements Stt {
-  backend: SttBackend | null = null
-  private child: ChildProcess | null = null
-  private url = ''
-  private starting: Promise<void> | null = null
-  private cudaFailed = false
+interface Server {
+  child: ChildProcess
+  url: string
+  device: SttBackend | null
+  requests: number
+  /** Another server has taken over; this one leaves with its last answer. */
+  retired: boolean
+}
 
-  constructor(
-    private readonly runtimeDir: string,
-    private readonly on: { backend(b: SttBackend, reason?: string): void; pid(pid: number | null): void }
-  ) {}
+/** The model, its buffers, and some air for what else is on the screen. */
+export const VIDEO_MEMORY_MB = 1500
+/** How long to wait before trying the graphics card again; the last value repeats. */
+const RETRY_MS = [15_000, 30_000, 60_000, 120_000]
+
+export interface WhisperEvents {
+  /** `reason` says why the graphics card is not used. */
+  backend(b: SttBackend, reason?: string): void
+  /** Every process that is running now, so that they can be stopped if this one dies. */
+  pids(pids: number[]): void
+}
+
+export class WhisperServer implements Stt {
+  private server: Server | null = null
+  private readonly children = new Set<ChildProcess>()
+  private starting: Promise<void> | null = null
+  /** Raised by stop(): whatever was being started before belongs to nobody. */
+  private generation = 0
+  private retry: ReturnType<typeof setTimeout> | undefined
+  private retries = 0
+  /** The server on the graphics card died in the middle of a request, so the next one does not start there. */
+  private crashed = false
+
+  constructor(private readonly runtimeDir: string, private readonly on: WhisperEvents) {}
+
+  get backend(): SttBackend | null { return this.server?.device ?? null }
 
   ready(): Promise<void> {
-    if (this.child && !this.starting) return Promise.resolve()
-    this.starting ??= this.start().finally(() => { this.starting = null })
+    if (this.server) return Promise.resolve()
+    if (!this.starting) {
+      const mine: Promise<void> = this.start().finally(() => { if (this.starting === mine) this.starting = null })
+      this.starting = mine
+    }
     return this.starting
   }
 
+  private get model(): string { return join(this.runtimeDir, 'models/ggml-large-v3-turbo-q5_0.bin') }
+
   private async start(): Promise<void> {
-    const model = join(this.runtimeDir, 'models/ggml-large-v3-turbo-q5_0.bin')
-    if (!existsSync(model)) throw new Error('whisper model is not installed')
-    const own = join(this.runtimeDir, 'whisper/Release/whisper-server.exe')
-    // PCs with an NVIDIA card may only have the CUDA build installed; it runs on the processor too.
-    const cpu = [join(this.runtimeDir, 'whisper-cpu/Release/whisper-server.exe'), own].find((f) => existsSync(f))
-    let reason: string | undefined
-    if (!this.cudaFailed && existsSync(own)) {
-      try {
-        const build = findCuda(this.runtimeDir)
-        if (!build) reason = 'cuBLAS is missing'
-        else if ((await this.launch(build.exe, model, build.libraries)) === 'cuda') {
-          this.backend = 'cuda'
-          this.on.backend('cuda')
-          this.warmUp()
-          return
-        } else reason = 'no usable GPU found (driver missing or too old)'
-      } catch (e) {
-        reason = e instanceof Error ? e.message : String(e)
+    if (!existsSync(this.model)) throw new Error('whisper model is not installed')
+    const { generation } = this
+    const reader = readAhead(this.model)
+    try {
+      await reapOrphans(join(this.runtimeDir, '.run')).catch(() => undefined)
+      const own = join(this.runtimeDir, 'whisper/Release/whisper-server.exe')
+      let reason: string | undefined
+      if (existsSync(own)) {
+        const next = this.crashed ? 'the graphics card stopped answering' : await this.onGraphicsCard(generation).catch((e: unknown) => (e instanceof Error ? e.message : String(e)))
+        if (this.generation !== generation) throw new Error('stopped')
+        if (typeof next !== 'string') return this.use(next)
+        reason = next
       }
-      this.stop()
-      this.cudaFailed = true
+      // PCs with an NVIDIA card may only have the CUDA build installed; it runs on the processor too.
+      const cpu = [join(this.runtimeDir, 'whisper-cpu/Release/whisper-server.exe'), own].find((f) => existsSync(f))
+      if (!cpu) throw new Error('whisper-server is not installed')
+      const server = await this.launch(cpu, generation)
+      server.device = 'cpu'
+      this.use(server, reason)
+      if (reason) this.tryAgainLater()
+    } finally {
+      void reader.terminate()
     }
-    if (!cpu) throw new Error('whisper-server is not installed')
-    await this.launch(cpu, model)
-    this.backend = 'cpu'
-    this.on.backend('cpu', reason)
   }
 
-  /** The first request on a fresh server takes three times as long; the person has not finished a word by then. */
-  private warmUp(): void {
-    this.request(new Float32Array(RATE), { language: 'ar', prompt: '', signal: new AbortController().signal }, 0).catch(() => undefined)
+  private async onGraphicsCard(generation: number): Promise<Server> {
+    const build = findCuda(this.runtimeDir)
+    if (!build) throw new Error('cuBLAS is missing')
+    const server = await this.launch(build.exe, generation, build.libraries)
+    if (server.device === 'cuda') return server
+    server.child.kill()
+    throw new Error('no usable GPU found')
   }
 
-  private async launch(exe: string, model: string, libraries?: string): Promise<SttBackend | null> {
-    const note = join(this.runtimeDir, '.run/whisper.pid')
-    await reapOrphan(note).catch(() => undefined)
+  private use(server: Server, reason?: string): void {
+    const old = this.server
+    this.server = server
+    if (old) this.retire(old)
+    this.on.backend(server.device ?? 'cpu', reason)
+    // The first request on a fresh server takes three times as long; the person has not finished a word by then.
+    if (server.device === 'cuda') this.request(server, new Float32Array(RATE), { language: 'ar', prompt: '', signal: new AbortController().signal }, 0).catch(() => undefined)
+  }
+
+  /** What kept the graphics card away, such as another model being loaded or a full video memory, usually passes. */
+  private tryAgainLater(): void {
+    clearTimeout(this.retry)
+    this.retry = setTimeout(() => void this.upgrade(), RETRY_MS[Math.min(this.retries++, RETRY_MS.length - 1)]).unref()
+  }
+
+  private async upgrade(): Promise<void> {
+    const { generation } = this
+    const wanted = (): boolean => this.generation === generation && this.server?.device === 'cpu'
+    if (!wanted()) return
+    try {
+      // An attempt reads half a gigabyte, so it is not made while it cannot succeed.
+      if (((await freeVideoMemory()) ?? VIDEO_MEMORY_MB) < VIDEO_MEMORY_MB || !wanted()) throw new Error('video memory is full')
+      const server = await this.onGraphicsCard(generation)
+      if (!wanted()) return void server.child.kill()
+      this.retries = 0
+      this.crashed = false
+      this.use(server)
+    } catch {
+      if (wanted()) this.tryAgainLater()
+    }
+  }
+
+  private retire(server: Server): void {
+    server.retired = true
+    if (!server.requests) server.child.kill()
+  }
+
+  private async launch(exe: string, generation: number, libraries?: string): Promise<Server> {
     const port = await freePort()
+    if (this.generation !== generation) throw new Error('stopped')
     // The random path keeps web pages and other local programs from posting audio to the server.
     const path = `/${randomBytes(16).toString('hex')}`
-    const child = spawn(exe, ['-m', model, '--host', '127.0.0.1', '--port', String(port), '--request-path', path, '-t', '6', '-nt'], {
+    const child = spawn(exe, ['-m', this.model, '--host', '127.0.0.1', '--port', String(port), '--request-path', path, '-t', '6', '-nt'], {
       stdio: ['ignore', 'ignore', 'pipe'],
       windowsHide: true,
       // ggml looks for its backends in the working folder, and Windows for their dependencies on the path.
       ...(libraries && { cwd: libraries, env: withPath(libraries) })
     })
-    this.child = child
-    this.on.pid(child.pid ?? null)
-    mkdirSync(join(this.runtimeDir, '.run'), { recursive: true })
-    writeFileSync(note, `${child.pid} ${process.pid}`)
+    const server: Server = { child, url: `http://127.0.0.1:${port}${path}`, device: null, requests: 0, retired: false }
+    const note = join(this.runtimeDir, `.run/whisper-${child.pid}.pid`)
+    const report = (): void => this.on.pids([...this.children].flatMap((c) => c.pid ?? []))
     let log = ''
     let gone: string | null = null
     child.stderr.setEncoding('utf8').on('data', (d: string) => { if (log.length < 20000) log += d })
     child.once('error', (e) => { gone = e.message })
     child.once('exit', (code) => {
       gone ??= `whisper-server exited with code ${code}`
-      if (this.child === child) {
-        this.child = null
-        this.on.pid(null)
-      }
+      this.children.delete(child)
+      rmSync(note, { force: true })
+      if (this.server === server) this.server = null
+      report()
     })
-    const url = `http://127.0.0.1:${port}${path}`
-    // The model sits on a hard disk: the first load after a reboot can take a while.
+    if (child.pid !== undefined) {
+      this.children.add(child)
+      report()
+      mkdirSync(join(this.runtimeDir, '.run'), { recursive: true })
+      writeFileSync(note, String(process.pid))
+    }
+    // The model may sit on a hard disk: the first load after a reboot can take a while.
     for (const deadline = Date.now() + 120_000; Date.now() < deadline; ) {
       if (gone) throw new Error(gone)
       try {
-        const r = await fetch(`${url}/`, { signal: AbortSignal.timeout(1000) })
+        const r = await fetch(`${server.url}/`, { signal: AbortSignal.timeout(1000) })
         await r.arrayBuffer()
-        this.url = url
         // The log line was written before the port opened, but it may still be in the pipe.
         for (let i = 0; i < 20 && !deviceFromLog(log); i++) await new Promise((ok) => setTimeout(ok, 25))
-        return deviceFromLog(log)
+        server.device = deviceFromLog(log)
+        return server
       } catch {
         await new Promise((ok) => setTimeout(ok, 25))
       }
@@ -250,18 +352,21 @@ export class WhisperServer implements Stt {
   async transcribe(pcm: Float32Array, o: { language: string; prompt: string; signal: AbortSignal }): Promise<SttResult> {
     await this.ready()
     const t0 = performance.now()
+    const first = this.server
     try {
-      return await this.request(pcm, o, t0)
+      if (!first) throw new Error('whisper-server stopped')
+      return await this.request(first, pcm, o, t0)
     } catch (e) {
-      // A server that died mid-request gets one retry; after a GPU crash (out of memory, driver reset) on the CPU.
-      if (o.signal.aborted || this.child) throw e
-      if (this.backend === 'cuda') this.cudaFailed = true
+      // A server that died in the middle of a request, for example after a driver reset, gets one more try.
+      if (o.signal.aborted || (this.server && this.server === first)) throw e
+      if (first?.device === 'cuda' && !this.server) this.crashed = true
       await this.ready()
-      return await this.request(pcm, o, t0)
+      if (!this.server) throw e
+      return await this.request(this.server, pcm, o, t0)
     }
   }
 
-  private async request(pcm: Float32Array, o: { language: string; prompt: string; signal: AbortSignal }, t0: number): Promise<SttResult> {
+  private async request(server: Server, pcm: Float32Array, o: { language: string; prompt: string; signal: AbortSignal }, t0: number): Promise<SttResult> {
     const form = new FormData()
     form.append('file', new Blob([encodeWav(pcm)]), 'a.wav')
     form.append('response_format', 'verbose_json')
@@ -273,22 +378,26 @@ export class WhisperServer implements Stt {
     // Otherwise the server runs the encoder a second time, only to report how sure it is of the language.
     form.append('no_language_probabilities', 'true')
     form.append('audio_ctx', String(audioContextFor(pcm.length)))
-    const res = await fetch(`${this.url}/inference`, { method: 'POST', body: form, signal: AbortSignal.any([o.signal, AbortSignal.timeout(90_000)]) })
-    const json = (await res.json()) as VerboseJson
-    if (!res.ok || json.error) throw new Error(json.error ?? `whisper-server HTTP ${res.status}`)
-    const segments = (json.segments ?? []).map((s) => ({ text: s.text, noSpeechProb: s.no_speech_prob ?? 0, avgLogprob: s.avg_logprob ?? 0, lastWordProb: lastWordProb(s.words ?? []) }))
-    return { segments, ms: performance.now() - t0 }
+    server.requests++
+    try {
+      const res = await fetch(`${server.url}/inference`, { method: 'POST', body: form, signal: AbortSignal.any([o.signal, AbortSignal.timeout(90_000)]) })
+      const json = (await res.json()) as VerboseJson
+      if (!res.ok || json.error) throw new Error(json.error ?? `whisper-server HTTP ${res.status}`)
+      const segments = (json.segments ?? []).map((s) => ({ text: s.text, noSpeechProb: s.no_speech_prob ?? 0, avgLogprob: s.avg_logprob ?? 0, lastWordProb: lastWordProb(s.words ?? []) }))
+      return { segments, ms: performance.now() - t0 }
+    } finally {
+      server.requests--
+      if (server.retired) this.retire(server)
+    }
   }
 
   stop(): void {
-    // Video memory that was full then may be free at the next start.
-    this.cudaFailed = false
-    const child = this.child
-    this.child = null
-    this.backend = null
-    if (child) {
-      child.kill()
-      this.on.pid(null)
-    }
+    this.generation++
+    clearTimeout(this.retry)
+    this.retries = 0
+    this.crashed = false
+    this.server = null
+    this.starting = null
+    for (const child of this.children) child.kill()
   }
 }

@@ -7,10 +7,13 @@ import { join } from 'node:path'
 import { VoicePipeline } from './pipeline'
 import type { EngineConfig, FromEngine, ToEngine } from './protocol'
 import { RATE, WINDOW } from './segmenter'
-import { WhisperServer } from './stt'
+import { freeVideoMemory, VIDEO_MEMORY_MB, WhisperServer } from './stt'
 import { loadSherpa, type SherpaModule, SherpaTts } from './tts'
 
-/** Whisper holds over 1 GB of video memory, which Blender and Unreal need more when nobody is talking. */
+/**
+ * Whisper holds over 1 GB of video memory. When nobody has talked for this long and a game, Blender or Unreal has filled
+ * the card, they get it back; otherwise the model stays, because loading it again is what the first sentence waits for.
+ */
 const UNLOAD_AFTER_MS = 5 * 60_000
 
 interface ParentPort { postMessage(m: unknown): void; on(name: 'message', fn: (e: { data: unknown }) => void): void }
@@ -43,19 +46,14 @@ class Engine {
   private readonly texts = new Map<number, { push(d: string): void; end(): void }>()
   private lastUse = Date.now()
   private detect: (w: Float32Array) => boolean
-  readonly whisper: WhisperServer
   readonly pipeline: VoicePipeline
   readonly tts: SherpaTts
 
-  constructor(private readonly runtimeDir: string, private config: EngineConfig) {
+  constructor(private readonly runtimeDir: string, private config: EngineConfig, readonly whisper: WhisperServer) {
     const sherpa = loadSherpa()
     this.sherpa = sherpa
     this.detect = createDetector(sherpa, this.vadModel, config.sensitivity)
     this.tts = new SherpaTts(runtimeDir, sherpa)
-    this.whisper = new WhisperServer(runtimeDir, {
-      backend: (backend, reason) => send({ t: 'backend', backend, ...(reason ? { reason } : {}) }),
-      pid: (pid) => send({ t: 'whisper', pid })
-    })
     this.pipeline = new VoicePipeline({
       detect: (w) => this.detect(w),
       stt: this.whisper,
@@ -68,9 +66,12 @@ class Engine {
       flush: () => send({ t: 'flush' }),
       config: () => this.config
     })
-    setInterval(() => {
-      if (this.whisper.backend && Date.now() - this.lastUse > UNLOAD_AFTER_MS) this.whisper.stop()
-    }, 15_000).unref()
+    setInterval(() => void this.makeRoom(), 60_000).unref()
+  }
+
+  private async makeRoom(): Promise<void> {
+    const idle = (): boolean => this.whisper.backend === 'cuda' && Date.now() - this.lastUse > UNLOAD_AFTER_MS
+    if (idle() && ((await freeVideoMemory()) ?? 0) < VIDEO_MEMORY_MB && idle()) this.whisper.stop()
   }
   private readonly sherpa: SherpaModule
 
@@ -82,7 +83,7 @@ class Engine {
 
   configure(config: EngineConfig): void {
     if (config.sensitivity !== this.config.sensitivity) this.detect = createDetector(this.sherpa, this.vadModel, config.sensitivity)
-    if (config.speakReplies && config.voice !== this.config.voice) this.tts.warm(config.voice).catch(() => undefined)
+    if (config.speakReplies && (!this.config.speakReplies || config.voice !== this.config.voice)) this.tts.warm(config.voice).catch(() => undefined)
     this.config = config
   }
 
@@ -112,14 +113,33 @@ class Engine {
 }
 
 let engine: Engine | null = null
+let whisper: WhisperServer | null = null
+/** What arrived before the engine was there to take it: the first words are said while everything still loads. */
+const early: ToEngine[] = []
 
 async function handle(m: ToEngine): Promise<void> {
   if (m.t === 'init') {
     try {
-      engine = new Engine(m.runtimeDir, m.config)
+      let spawned = (): void => undefined
+      const running = new Promise<void>((ok) => { spawned = ok })
+      whisper = new WhisperServer(m.runtimeDir, {
+        backend(backend, reason) {
+          engine?.pipeline.recogniserChanged()
+          send({ t: 'backend', backend, ...(reason ? { reason } : {}) })
+        },
+        pids(pids) {
+          send({ t: 'whisper', pids })
+          spawned()
+        }
+      })
+      // The slowest part goes first. Loading the detector's native library then blocks only this process.
+      const ready = whisper.ready()
+      await Promise.race([running, ready])
+      engine = new Engine(m.runtimeDir, m.config, whisper)
+      for (const waiting of early.splice(0)) await handle(waiting)
       if (m.config.speakReplies) engine.tts.warm(m.config.voice).catch(() => undefined)
-      await engine.whisper.ready()
-      send({ t: 'ready', backend: engine.whisper.backend ?? 'cpu' })
+      await ready
+      send({ t: 'ready', backend: whisper.backend ?? 'cpu' })
     } catch (e) {
       send({ t: 'failed', message: e instanceof Error ? e.message : String(e) })
     }
@@ -127,7 +147,7 @@ async function handle(m: ToEngine): Promise<void> {
   }
   // Leaving through exit() lets the exit hook stop whisper-server; a kill from outside would orphan it.
   if (m.t === 'shutdown') process.exit(0)
-  if (!engine) return
+  if (!engine) return void early.push(m)
   if (m.t === 'mic') engine.pipeline.pushMic(m.frame)
   else if (m.t === 'config') engine.configure(m.config)
   else if (m.t === 'say') engine.say(m.id, m.delta, m.end)
@@ -141,4 +161,4 @@ else if (process.send) {
   process.on('message', (m) => void handle(m as ToEngine))
   process.on('disconnect', () => process.exit(0))
 }
-process.on('exit', () => engine?.whisper.stop())
+process.on('exit', () => whisper?.stop())
