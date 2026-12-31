@@ -367,6 +367,13 @@ export const settingsSchema = z.object({
   voice: z
     .object({
       provider: z.enum(['local', 'openai-realtime', 'gemini-live']).default('local'),
+      /**
+       * Who writes down what was said, for the local voice. 'auto': this PC while the user talks, and Gemini for the exact
+       * words of the finished sentence when the user saved a key. 'local': nothing leaves the PC.
+       */
+      hearing: z.enum(['auto', 'local', 'gemini']).default('auto'),
+      /** What the PC itself plays (a video, music, a game) is not listened to. */
+      ignorePcSound: z.boolean().default(true),
       inputDeviceId: z.string().default('default'),
       outputDeviceId: z.string().default('default'),
       /** 0..1; higher hears quieter speech. */
