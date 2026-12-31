@@ -1,0 +1,21 @@
+appId: ai.nexora.lamh
+productName: LAMH
+directories: { output: release, buildResources: build }
+files: [out/**, package.json, "!**/*.map"]
+asarUnpack: ["**/*.node", "**/sherpa-onnx-*/**", "**/out/main/**/*worker*"]
+extraResources:
+  - { from: runtime/host-dist, to: host }
+  - { from: build/icon.png, to: icon.png }
+  - { from: integrations/blender, to: blender, filter: ["**/*.py"] }
+win:
+  target: [nsis]
+  icon: build/icon.ico
+  artifactName: LAMH-Setup-${version}.exe
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: LAMH
+  deleteAppDataOnUninstall: false
+publish: null

@@ -1,0 +1,253 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { Check, Hand, Keyboard, LoaderCircle, Mic, MicOff, Play, RotateCcw, SendHorizontal, Settings2, Square, X } from 'lucide-react'
+import '@fontsource/ibm-plex-sans-arabic/400.css'
+import '@fontsource/ibm-plex-sans-arabic/600.css'
+import '@fontsource-variable/inter/index.css'
+import '../styles.css'
+import './notch.css'
+import type { ApprovalRequest, AssistantState, RuntimeGroup, Task, TaskStep } from '@shared/contracts'
+import { act, api, connect, set, useStore, useT, type UiState } from '../store'
+import { NotchShape } from './shape'
+import { understood, type Understood } from './understood'
+
+type Mode = 'rest' | 'ready' | 'preparing' | 'notice' | 'hearing' | 'working' | 'speaking' | 'asking' | 'open'
+const WIDTH: Record<Mode, number> = { rest: 132, ready: 230, preparing: 400, notice: 480, hearing: 520, working: 400, speaking: 520, asking: 540, open: 560 }
+const TINT: Record<AssistantState, string> = { idle: '#35506f', listening: '#dcebff', analyzing: '#4d8dff', thinking: '#4d8dff', executing: '#4d8dff', speaking: '#4d8dff', awaiting_approval: '#f2c14e', stopped: '#f4503a', error: '#f4503a' }
+
+function Notch() {
+  const t = useT()
+  const lang = useStore((s) => s.settings.uiLanguage)
+  const state = useStore((s) => s.state)
+  const session = useStore((s) => s.session)
+  const partial = useStore((s) => s.partial)
+  const approval = useStore((s) => s.approvals[0])
+  const task = useStore((s) => s.tasks.find((x) => x.status === 'active' || x.status === 'paused'))
+  const offline = useStore((s) => s.offline)
+  const install = useStore((s) => s.install)
+  const notice = useStore((s) => s.notice)
+  const reply = useStore((s) => s.messages.findLast((m) => m.who === 'assistant'))
+  const [hover, setHover] = useState(false)
+  const [typing, setTyping] = useState(false)
+  const [cards, setCards] = useState<Understood[]>([])
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const body = useRef<HTMLDivElement>(null)
+  const content = useRef<HTMLDivElement>(null)
+  const shape = useRef<NotchShape>(null)
+
+  const running = task?.steps.find((s) => s.status === 'running')
+  // Replies are silent unless the user turned the voice on, so they stay long enough to be read; so do finished steps.
+  const lastTask = useStore((s) => s.tasks.reduce<Task | undefined>((a, x) => (!a || x.updatedAt > a.updatedAt ? x : a), undefined))
+  const reading = useFresh(reply && `${reply.id}:${reply.text}`, reply ? Math.min(9000, 1800 + reply.text.length * 55) : 0)
+  const showing = useFresh(lastTask && `${lastTask.id}:${lastTask.updatedAt}`, 2200)
+  const warned = useFresh(notice ?? undefined, 9000)
+  const shown = task ?? (showing ? lastTask : undefined)
+  const mode: Mode = approval ? 'asking' : hover || typing ? 'open' : notice && warned ? 'notice' : partial ? 'hearing' : task || state === 'executing' || state === 'thinking' ? 'working' : reply && (state === 'speaking' || reading) ? 'speaking' : showing && lastTask?.steps.length ? 'working' : session.starting ? 'preparing' : session.active ? 'ready' : 'rest'
+
+  useEffect(() => {
+    document.documentElement.lang = lang
+    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr'
+  }, [lang])
+
+  // A layout effect, declared before the one that fits the shape: the first state may already be an approval.
+  useLayoutEffect(() => {
+    const s = (shape.current = new NotchShape(canvas.current!, body.current!, { width: WIDTH.rest, height: 30, radius: 14 }))
+    const offLevel = api.on('level', (l) => s.voice(l))
+    // Mouse moves are forwarded even while clicks pass through, so the shape itself decides when it is touched.
+    let inside = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const touch = (now: boolean) => {
+      if (now === inside) return
+      inside = now
+      api.notch.interactive(now)
+      clearTimeout(timer)
+      timer = setTimeout(() => setHover(now), now ? 110 : 260)
+    }
+    const move = (e: MouseEvent) => touch(s.contains(e.clientX, e.clientY))
+    const leave = () => touch(false)
+    window.addEventListener('mousemove', move)
+    document.documentElement.addEventListener('mouseleave', leave)
+    return () => {
+      offLevel()
+      clearTimeout(timer)
+      window.removeEventListener('mousemove', move)
+      document.documentElement.removeEventListener('mouseleave', leave)
+      s.dispose()
+    }
+  }, [])
+
+  useEffect(() => {
+    let utterance = ''
+    const offIntent = api.on('intent', (i) => {
+      if (i.kind === 'interrupt') return setCards([])
+      const card = understood(i, lang)
+      if (!card) return
+      const fresh = 'utteranceId' in i && i.utteranceId !== utterance
+      if (fresh) utterance = i.utteranceId
+      setCards((c) => [...(fresh ? [] : c.filter((x) => x.key !== card.key)), card].slice(-5))
+    })
+    return offIntent
+  }, [lang])
+
+  useEffect(() => shape.current?.tint(TINT[state]), [state])
+
+  // The content decides the height; the spring takes the body there.
+  useLayoutEffect(() => {
+    const el = content.current!
+    const fit = () => shape.current?.to({ width: WIDTH[mode], height: Math.max(30, el.offsetHeight), radius: mode === 'rest' || mode === 'ready' ? 14 : 24 })
+    const ro = new ResizeObserver(fit)
+    ro.observe(el)
+    fit()
+    return () => ro.disconnect()
+  }, [mode])
+
+  const setKeyboard = (on: boolean) => {
+    setTyping(on)
+    api.notch.focus(on)
+  }
+
+  return (
+    <>
+      <canvas ref={canvas} aria-hidden />
+      <div ref={body} className="body" data-state={state}>
+        <div ref={content} key={mode} className={`content ${mode}`} style={{ width: WIDTH[mode] }}>
+          {(mode === 'rest' || mode === 'ready') && <Head label={mode === 'ready' ? (offline ? t.offline : session.muted ? t.muted : t.states[state]) : ''} />}
+          {mode === 'preparing' && <Preparing install={install} />}
+          {mode === 'notice' && <p className="reply" role="alert" dir="auto">{notice}</p>}
+          {mode === 'hearing' && <><p className="said" dir="auto" aria-live="polite">{partial}</p><Cards cards={cards} />{running && <Steps steps={[running]} />}</>}
+          {mode === 'working' && <div className="work">{shown?.steps.length ? <Steps steps={shown.steps.slice(-4)} /> : <p><LoaderCircle className="turn" />{t.states[state]}</p>}<Stop /></div>}
+          {mode === 'speaking' && <p className="reply" dir="auto">{reply!.text}</p>}
+          {mode === 'asking' && (
+            <>
+              <small>{t.approvalTitle}</small>
+              <h2 dir="auto">{approval!.summary}</h2>
+              <Details a={approval!} />
+              <div className="buttons">
+                <button className="yes" onClick={() => act(api.approve(approval!.id, true))}>{t.approve}</button>
+                <button onClick={() => act(api.approve(approval!.id, false))}>{t.reject}</button>
+                <Stop />
+              </div>
+            </>
+          )}
+          {mode === 'open' && (
+            <>
+              <Head label={offline ? t.offline : t.states[state]} />
+              {partial ? <p className="said" dir="auto">{partial}</p> : reply ? <p className="reply" dir="auto">{reply.text}</p> : notice ? <p className="reply" dir="auto">{notice}</p> : session.starting ? null : <p className="reply">{session.active ? t.hearing : t.asleep}</p>}
+              {(session.starting || fetching(install, 'speech') || fetching(install, 'brain')) && <Preparing install={install} />}
+              <Cards cards={cards} />
+              {shown && <Steps steps={shown.steps.slice(-4)} />}
+              {typing && <Type onDone={() => setKeyboard(false)} />}
+              <div className="buttons">
+                {session.active ? (
+                  <button className="icon" onClick={() => act(api.setMuted(!session.muted))} aria-label={session.muted ? t.unmute : t.mute} title={session.muted ? t.unmute : t.mute}>{session.muted ? <MicOff /> : <Mic />}</button>
+                ) : !session.starting && (
+                  <button className="yes" onClick={() => (set({ notice: null }), act(api.session.start()))}><Mic />{t.start}</button>
+                )}
+                <button className="icon" aria-pressed={typing} onClick={() => setKeyboard(!typing)} aria-label={t.type} title={t.type}><Keyboard /></button>
+                {task?.status === 'paused' ? <button onClick={() => act(api.interrupt('resume'))}><Play className="flip" />{t.resume}</button> : task && <button onClick={() => act(api.interrupt('takeover'))}><Hand />{t.takeover}</button>}
+                <button className="icon" onClick={() => (set({ messages: [], partial: '' }), act(api.session.reset()))} aria-label={t.newSession} title={t.newSession}><RotateCcw /></button>
+                <button className="icon" onClick={() => act(api.window.showSettings())} aria-label={t.settings} title={t.settings}><Settings2 /></button>
+                <Stop />
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </>
+  )
+}
+
+function Head({ label }: { label: string }) {
+  return (
+    <div className="head">
+      <svg viewBox="0 0 64 64" width="20" height="20" aria-hidden><path d="M7 33C19 12 45 12 57 33" fill="none" stroke="#eef3fa" strokeWidth="6" strokeLinecap="round" /><path d="M16 42c10 9.500 22 9.500 32 0" fill="none" stroke="#4d8dff" strokeWidth="5.500" strokeLinecap="round" /><path d="M32 21c1 8 3 10 11 11-8 1-10 3-11 11-1-8-3-10-11-11 8-1 10-3 11-11z" fill="#eef3fa" /></svg>
+      {label && <b>{label}</b>}
+      <i className="dot" />
+    </div>
+  )
+}
+
+/** Progress of one group of engines, or null when nothing of it is being fetched. */
+function fetching(install: UiState['install'], group: RuntimeGroup): { got: number; total: number; unpacking: boolean } | null {
+  const all = Object.values(install).filter((i) => i.group === group && i.phase !== 'failed')
+  if (!all.some((i) => i.phase !== 'done')) return null
+  return { got: all.reduce((n, i) => n + i.received, 0), total: all.reduce((n, i) => n + i.total, 0), unpacking: all.every((i) => i.phase !== 'download') }
+}
+
+function Preparing({ install }: { install: UiState['install'] }) {
+  const t = useT()
+  const group = (['hearing', 'speech', 'brain'] as const).find((g) => fetching(install, g))
+  const p = group && fetching(install, group)
+  if (!p) return <p className="loading"><LoaderCircle className="turn" />{t.warming}</p>
+  return (
+    <div className="fetch">
+      <p><span>{t.fetching[group]}</span><b dir="ltr">{p.unpacking ? '' : `${(p.got / 1e9).toFixed(2)} / ${(p.total / 1e9).toFixed(2)} GB`}</b></p>
+      <progress aria-label={t.fetching[group]} {...(p.unpacking ? {} : { value: p.got, max: p.total || 1 })} />
+    </div>
+  )
+}
+
+/** What exactly would run: an approval never hides the path, the address or the code behind its summary. */
+function Details({ a }: { a: ApprovalRequest }) {
+  const t = useT()
+  const [left, setLeft] = useState(() => a.expiresAt - Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setLeft(a.expiresAt - Date.now()), 500)
+    return () => clearInterval(timer)
+  }, [a.expiresAt])
+  return (
+    <>
+      <dl>{Object.entries(a.details).map(([k, v]) => <div key={k}><dt dir="ltr">{k}</dt><dd><pre dir="auto">{typeof v === 'string' ? v : JSON.stringify(v, null, 1)}</pre></dd></div>)}</dl>
+      <small className="left">{t.expires} <b dir="ltr">{Math.max(0, Math.ceil(left / 1000))}</b> {t.seconds}</small>
+    </>
+  )
+}
+
+/** True for `ms` after `key` changes. */
+function useFresh(key: string | undefined, ms: number): boolean {
+  const [stale, setStale] = useState(key)
+  useEffect(() => {
+    const timer = setTimeout(() => setStale(key), ms)
+    return () => clearTimeout(timer)
+  }, [key, ms])
+  return key !== undefined && key !== stale
+}
+
+function Steps({ steps }: { steps: TaskStep[] }) {
+  return (
+    <ul>
+      {steps.map((s) => (
+        <li key={s.id} data-status={s.status}>
+          {s.status === 'done' ? <Check /> : s.status === 'running' ? <LoaderCircle className="turn" /> : s.status === 'failed' ? <X /> : <i />}
+          <span dir="auto">{s.status === 'done' || s.status === 'failed' ? s.result?.summary || s.title : s.title}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function Stop() {
+  const t = useT()
+  return <button className="icon stop" onClick={() => act(api.interrupt('stop'))} aria-label={t.stop} title={t.stopHint}><Square fill="currentColor" /></button>
+}
+
+function Cards({ cards }: { cards: Understood[] }) {
+  if (!cards.length) return null
+  return <div className="cards">{cards.map((c) => <span key={c.key} data-stable={c.stable}>{c.colour && <i style={{ background: c.colour }} />}<bdi>{c.text}</bdi></span>)}</div>
+}
+
+function Type({ onDone }: { onDone: () => void }) {
+  const t = useT()
+  const [text, setText] = useState('')
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) void act(api.sendText(text.trim())); onDone() }} onKeyDown={(e) => e.key === 'Escape' && onDone()}>
+      <input id="notch-command" autoFocus dir="auto" autoComplete="off" placeholder={t.type} value={text} onChange={(e) => setText(e.target.value)} />
+      <button className="icon" aria-label={t.send}><SendHorizontal className="flip" /></button>
+    </form>
+  )
+}
+
+await connect()
+createRoot(document.getElementById('root')!).render(<Notch />)
+// After the first paint: the notch is on screen before the audio code is even read.
+void import('../voice').then((v) => v.startVoiceBridge())

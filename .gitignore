@@ -1,0 +1,13 @@
+node_modules/
+out/
+release/
+runtime/
+**/bin/
+**/obj/
+*.log
+.env*
+test-results/
+__pycache__/
+.claude/
+*.gguf
+*.onnx

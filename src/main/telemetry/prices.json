@@ -1,0 +1,24 @@
+{
+  "asOf": "2026-12-30",
+  "note": "USD per 1M tokens, except perMinute (USD per audio minute). A period applies through the end of its `until` day (local time). A missing price is unknown, never zero.",
+  "freeTier": {
+    "asOf": "2026-12-30",
+    "source": "https://aistudio.google.com/docs/pricing",
+    "note": "Text and Live models listed there as free of charge for input and output. Free only for a key whose Google project has no billing account; Google may use free-tier content to improve its products. A model missing here is refused while freeOnly is on.",
+    "provider": "gemini",
+    "models": ["gemini-4-live", "gemini-live-1", "gemini-3.8-live", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3-flash-preview", "gemini-2.5-flash-lite", "gemini-4-hydrogen", "gemini-helium", "gemini-transcribe-1", "gemini-transcribe-live-1"]
+  },
+  "models": {
+    "gpt-realtime-2.1": { "provider": "openai", "periods": [{ "text": { "in": 4, "cached": 0.4, "out": 24 }, "audio": { "in": 32, "cached": 0.4, "out": 64 }, "image": { "in": 5, "cached": 0.5 } }] },
+    "gpt-realtime-2.1-mini": { "provider": "openai", "periods": [{ "text": { "in": 0.6, "cached": 0.06, "out": 2.4 }, "audio": { "in": 10, "cached": 0.3, "out": 20 }, "image": { "in": 0.8, "cached": 0.08 } }] },
+    "gpt-6-luna": { "provider": "openai", "periods": [{ "text": { "in": 0.1, "cached": 0.01, "out": 0.5 } }] },
+    "gpt-6.1-terra": { "provider": "openai", "periods": [{ "text": { "in": 1, "cached": 0.05, "out": 5 } }] },
+    "gpt-6.2-sol": { "provider": "openai", "periods": [{ "text": { "in": 2, "cached": 0.1, "out": 10 } }] },
+    "gpt-6.3-astra": { "provider": "openai", "periods": [{ "text": { "in": 8, "cached": 0.4, "out": 40 } }] },
+    "gpt-live-transcribe": { "provider": "openai", "periods": [{ "perMinute": 0.017 }] },
+    "gemini-4-live": { "provider": "gemini", "periods": [{ "text": { "in": 0.75, "out": 4.5 }, "audio": { "in": 3, "out": 12 } }] },
+    "gemini-live-1": { "provider": "gemini", "periods": [{ "text": { "in": 0.75, "out": 4.5 }, "audio": { "in": 3, "out": 12 } }] },
+    "gemini-3.8-flash": { "provider": "gemini", "periods": [{ "until": "2026-12-31", "text": { "in": 0.75, "out": 3.75 } }, { "text": { "in": 1.5, "out": 7.5 } }] },
+    "gemini-4-carbon": { "provider": "gemini", "periods": [{ "text": { "in": 4, "out": 20 } }] }
+  }
+}

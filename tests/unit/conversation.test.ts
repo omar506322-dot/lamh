@@ -1,0 +1,182 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { settingsSchema, type HostNotification, type ToolContext, type ToolResult, type VoiceEvent } from '@shared/contracts'
+import { implement, type ToolName } from '@shared/tool-catalog'
+import { createBus } from '../../src/main/bus'
+import { createConversation, type BrainPort } from '../../src/main/conversation'
+import { createStore } from '../../src/main/memory/store'
+import { createLiveIntentEngine } from '../../src/main/nlu'
+import { createOrchestrator } from '../../src/main/orchestrator'
+import { createPolicyEngine } from '../../src/main/policy'
+import { createStateMachine } from '../../src/main/state'
+import { createRegistry } from '../../src/main/tools/registry'
+
+beforeEach(() => { vi.useFakeTimers() })
+afterEach(() => { vi.useRealTimers() })
+const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
+
+/** Everything real except Windows, Blender, the model and the voice. */
+function setup(options: { brain?: BrainPort['run']; provider?: 'local' | 'gemini-live' } = {}) {
+  const now = () => Date.now()
+  const bus = createBus((_, e) => { throw e })
+  const store = createStore({ path: ':memory:' })
+  const registry = createRegistry()
+  const calls: { tool: string; args: unknown; signal: AbortSignal }[] = []
+  const slow = new Map<string, number>()
+  const add = (name: ToolName, summary: string) => registry.register(implement(name, {
+    run: (args: unknown, ctx: ToolContext) => {
+      calls.push({ tool: name, args, signal: ctx.signal })
+      const result: ToolResult = { ok: true, verified: true, summary }
+      return new Promise((r) => { const t = setTimeout(() => r(result), slow.get(name) ?? 5); ctx.signal.addEventListener('abort', () => (clearTimeout(t), r({ ...result, ok: false }))) })
+    }
+  } as never))
+  add('app.open', 'فتحت البرنامج.')
+  add('blender.open', 'فتحت بلندر.')
+  add('blender.create_table', 'عملت الطاولة.')
+  add('blender.set_look', 'غيّرت اللون.')
+  add('blender.lighting', 'غيّرت الإضاءة.')
+  add('blender.undo', 'رجعت خطوة.')
+  add('file.trash', 'نقلته للسلة.')
+  const notify: ((n: HostNotification) => void)[] = []
+  const host = { connected: true, call: vi.fn(async () => ({})), onNotification: (fn: (n: HostNotification) => void) => { notify.push(fn); return () => {} } }
+  const policy = createPolicyEngine({ store: store.audit, now })
+  let conversation!: ReturnType<typeof createConversation>
+  const orchestrator = createOrchestrator({ registry, policy, host: host as never, bus, store, now, onEpoch: () => conversation.halted() })
+  const machine = createStateMachine({ bus, now })
+  const said: string[] = []
+  const speaker = { say: vi.fn(async (t: string | AsyncIterable<string>) => { if (typeof t === 'string') said.push(t); else { let all = ''; for await (const d of t) all += d; said.push(all) } }), stop: vi.fn() }
+  const steer = vi.fn()
+  const run = vi.fn<BrainPort['run']>(options.brain ?? (async ({ onText }) => onText('تمام.')))
+  const toolResult = vi.fn()
+  conversation = createConversation({
+    bus, registry, orchestrator, speaker, toolResult, now,
+    engine: createLiveIntentEngine({ now, hasTool: (n) => !!registry.get(n) }),
+    brain: { run, steer },
+    getSettings: () => settingsSchema.parse({ voice: { provider: options.provider ?? 'local' } })
+  })
+  let n = 0
+  const voice = (e: Record<string, unknown>) => bus.emit('voice', { at: now(), ...e } as VoiceEvent)
+  /** Speaks word by word, 250 ms apart, like a recogniser that revises its partial. */
+  const speak = async (sentence: string, opts: { finish?: boolean } = {}) => {
+    const utteranceId = `u${++n}`
+    voice({ type: 'speech_start', utteranceId })
+    const words = sentence.split(' ')
+    for (let i = 1; i <= words.length; i++) { voice({ type: 'partial', utteranceId, text: words.slice(0, i).join(' ') }); await tick(250) }
+    if (opts.finish !== false) { voice({ type: 'speech_end', utteranceId }); voice({ type: 'final', utteranceId, text: sentence }); await tick(1) }
+    return utteranceId
+  }
+  return { bus, calls, slow, said, speaker, run, steer, orchestrator, conversation, machine, speak, voice, notify, toolResult, names: () => calls.map((c) => c.tool) }
+}
+
+describe('conversation', () => {
+  it('works while the user is still talking and tells once what was done', async () => {
+    const t = setup()
+    const hear = async (text: string) => { t.voice({ type: 'partial', utteranceId: 'u', text }); await tick(20) }
+    t.voice({ type: 'speech_start', utteranceId: 'u' })
+    await hear('افتح')
+    expect(t.names()).toEqual([])
+    await hear('افتح بلندر')
+    expect(t.names()).toEqual(['blender.open'])
+    await hear('افتح بلندر واعمل طاولة')
+    expect(t.names()).toEqual(['blender.open', 'blender.create_table'])
+    await hear('افتح بلندر واعمل طاولة خشب')
+    expect(t.calls.at(-1)).toMatchObject({ tool: 'blender.set_look', args: { target: 'last', material: 'wood' } })
+    expect(t.said).toEqual([])
+    t.voice({ type: 'speech_end', utteranceId: 'u' })
+    t.voice({ type: 'final', utteranceId: 'u', text: 'افتح بلندر واعمل طاولة خشب' })
+    await tick(100)
+    expect(t.calls).toHaveLength(3)
+    expect(t.said).toHaveLength(1)
+  })
+  it('plays the specification’s scenario: table, dark brown, black legs, stop', async () => {
+    const t = setup()
+    t.slow.set('blender.create_table', 3000)
+    await t.speak('افتح Blender واعمل طاولة خشب')
+    await t.speak('خليها باللون البني الغامق')
+    await t.speak('لا، خلي الأرجل سوداء')
+    await tick(4000)
+    const looks = t.calls.filter((c) => c.tool === 'blender.set_look').map((c) => c.args as { target: string; color?: string })
+    const colours = looks.filter((l) => l.color)
+    // Brown at once, dark brown a word later, and the legs last.
+    expect(colours.map((l) => l.target)).toEqual(['last', 'last', 'legs'])
+    expect(new Set(colours.map((l) => l.color)).size).toBe(3)
+    expect(t.names().filter((n) => n === 'blender.create_table')).toHaveLength(1)
+    t.slow.set('blender.lighting', 5000)
+    await t.speak('خلي الإضاءة غروب')
+    await tick(50)
+    const before = t.calls.length
+    await t.speak('وقف، بدي أشوف')
+    await tick(8000)
+    expect(t.calls.length).toBe(before)
+    expect(t.calls.at(-1)!.signal.aborted).toBe(true)
+    expect(t.speaker.stop).toHaveBeenCalled()
+    expect(t.run).not.toHaveBeenCalled()
+    expect(t.machine.state).toBe('stopped')
+  })
+  it('sends other requests to the brain once and runs its tools through the orchestrator', async () => {
+    const t = setup({ brain: async ({ runTool, onText }) => { const r = await runTool('app.open', { name: 'Chrome' }); onText(r.summary) } })
+    t.conversation.text('شو رأيك نشتغل على موقع جديد؟')
+    await tick(100)
+    expect(t.run).toHaveBeenCalledOnce()
+    expect(t.names()).toEqual(['app.open'])
+    // Told by the brain, not a second time by the announcer.
+    expect(t.said).toEqual(['فتحت البرنامج.'])
+    expect(t.orchestrator.tasks()[0]).toMatchObject({ status: 'done', origin: 'text' })
+  })
+  it('stops the brain at once and lets it run nothing afterwards', async () => {
+    let tool!: Parameters<BrainPort['run']>[0]['runTool']
+    let signal!: AbortSignal
+    const t = setup({ brain: (o) => { tool = o.runTool; signal = o.signal; return new Promise(() => {}) } })
+    t.conversation.text('شو رأيك نشتغل على موقع جديد؟')
+    await tick(1)
+    t.orchestrator.interrupt('stop')
+    expect(signal.aborted).toBe(true)
+    expect(await tool('app.open', { name: 'Chrome' })).toMatchObject({ ok: false, error: 'cancelled' })
+    expect(t.calls).toEqual([])
+  })
+  it('steers a running brain turn instead of starting a second one', async () => {
+    const t = setup({ brain: () => new Promise(() => {}) })
+    t.conversation.text('شو رأيك نشتغل على موقع جديد؟')
+    t.conversation.text('كيف نخلي ألوانه أهدى؟')
+    await tick(1)
+    expect(t.run).toHaveBeenCalledOnce()
+    expect(t.steer).toHaveBeenCalledOnce()
+  })
+  it('asks before deleting, and a spoken yes is not enough', async () => {
+    const t = setup()
+    const result = t.orchestrator.run({ tool: 'file.trash', args: { path: 'C:\\x.txt' }, origin: 'voice' })
+    await tick(1)
+    expect(t.said[0]).toMatch(/^بدي موافقتك/)
+    await t.speak('نعم')
+    expect(t.calls).toEqual([])
+    expect(t.said.at(-1)).toContain('بالزر')
+    await t.speak('لا')
+    expect(await result).toMatchObject({ ok: false })
+    expect(t.calls).toEqual([])
+  })
+  it('does not talk over the user', async () => {
+    const t = setup()
+    t.slow.set('app.open', 400)
+    t.conversation.text('افتح كروم')
+    t.voice({ type: 'speech_start', utteranceId: 'x' })
+    await tick(1000)
+    expect(t.said).toEqual([])
+    t.voice({ type: 'final', utteranceId: 'x', text: '' })
+    expect(t.speaker.say).toHaveBeenCalledOnce()
+  })
+  it('leaves commands to a cloud voice model but keeps the reflexes', async () => {
+    const t = setup({ provider: 'gemini-live' })
+    await t.speak('افتح بلندر')
+    expect(t.calls).toEqual([])
+    t.voice({ type: 'tool_call', callId: 'c1', name: 'app.open', args: { name: 'Blender' } })
+    await tick(50)
+    expect(t.toolResult).toHaveBeenCalledWith(expect.objectContaining({ callId: 'c1', name: 'app.open' }))
+    await t.speak('توقف')
+    expect(t.machine.state).toBe('stopped')
+  })
+  it('says a refusal of the free-only rule in Arabic', async () => {
+    const t = setup({ brain: async () => { throw new Error('هذا النموذج مدفوع، ووضع المجاني فقط شغّال.') } })
+    t.conversation.text('شو رأيك نشتغل على موقع جديد؟')
+    await tick(5)
+    expect(t.said).toEqual(['هذا النموذج مدفوع، ووضع المجاني فقط شغّال.'])
+  })
+})

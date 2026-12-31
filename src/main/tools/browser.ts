@@ -1,0 +1,418 @@
+/** The assistant's own browser window: installed Chrome or Edge with a separate profile, so the user's accounts stay out of reach. */
+import { mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import type { BrowserContext, Locator, Page } from 'playwright-core'
+import type { Bus, HostClient, ToolContext, ToolResult, ToolSpec } from '@shared/contracts'
+import { implement } from '@shared/tool-catalog'
+import { type Assessment, assessLabel, createRiskLedger } from '../host/danger'
+import { failure } from '../host/errors'
+import { fold, quote, untrusted } from '../host/text'
+import { type AriaNode, ariaNodes, assessElement, assessUrl, type FieldFacts, INPUT_ROLES, isHumanCheck, isProtectedField, renderPage, searchUrl, toPageKey, toWebUrl } from '../host/web'
+
+export interface BrowserToolOptions {
+  userDataDir: string
+  bus: Bus
+  /** Brings the browser window to the front when it is hidden behind others. */
+  host?: HostClient
+  /**
+   * Opens a link in the user's usual browser (Electron's shell.openExternal). Search engines may turn a driven browser
+   * away; the same search then opens where the user searches anyway. Only search addresses built here are passed.
+   */
+  openExternal?: (url: string) => Promise<void>
+  /** Tried in order. */
+  channels?: ('chrome' | 'msedge')[]
+  /** For tests only: the product always shows what it does. */
+  headless?: boolean
+}
+
+export interface BrowserTools {
+  tools: ToolSpec[]
+  /** Closes the assistant's browser window. */
+  dispose(): Promise<void>
+}
+
+interface KnownElement { role: string; name: string; url?: string; protected: boolean; danger: Assessment | null }
+
+const ACT_MS = 5_000
+const LOAD_MS = 30_000
+const done = (summary: string, verified: boolean, data?: unknown): ToolResult => ({ ok: true, verified, summary, ...(data !== undefined && { data }) })
+const STOPPED = 'توقفت عن التنفيذ.'
+const PROTECTED = 'هذا حقل كلمة مرور أو بطاقة أو رمز تحقق. اكتبه أنت، أنا لا ألمسه.'
+const NO_PAGE = 'لا توجد صفحة مفتوحة في متصفح LAMH.'
+
+const LOAD_ERRORS: [RegExp, string][] = [
+  [/ERR_INTERNET_DISCONNECTED|ERR_NETWORK_CHANGED|ERR_PROXY/, 'لا يوجد اتصال بالإنترنت الآن.'],
+  [/ERR_NAME_NOT_RESOLVED|ERR_ADDRESS/, 'لم أجد موقعاً بهذا العنوان.'],
+  [/ERR_CONNECTION|ERR_EMPTY_RESPONSE|ERR_TIMED_OUT/, 'الموقع لا يستجيب الآن.'],
+  [/ERR_CERT|ERR_SSL/, 'شهادة أمان الموقع غير سليمة، فلم أفتحه.'],
+  [/ERR_ABORTED/, 'توقف فتح الصفحة قبل أن يكتمل.'],
+  [/Timeout/, 'أخذت الصفحة وقتاً أطول من اللازم.']
+]
+
+/** Runs inside the page, so it may use nothing from outside itself. */
+function readField(el: Element): FieldFacts {
+  const names = (e: Element) =>
+    [e.getAttribute('name'), e.id, e.getAttribute('placeholder'), e.getAttribute('aria-label'), ...[...((e as HTMLInputElement).labels ?? [])].map((l) => l.textContent), ...(e.getAttribute('aria-labelledby') ?? '').split(/\s+/).map((id) => (id ? document.getElementById(id)?.textContent : null))]
+      .filter((s): s is string => !!s)
+      .map((s) => s.trim().slice(0, 200))
+  const tag = el.tagName.toLowerCase()
+  const input = el as HTMLInputElement
+  const type = tag === 'input' || tag === 'button' ? (input.type || '').toLowerCase() : ''
+  const form = input.form ?? el.closest('form')
+  const contentEditable = (el as HTMLElement).isContentEditable
+  const typed = tag === 'input' && !/^(button|submit|reset|checkbox|radio|file|image|color|range|hidden)$/.test(type)
+  return {
+    tag,
+    type,
+    autocomplete: (el.getAttribute('autocomplete') ?? '').toLowerCase(),
+    names: names(el),
+    maxLength: Number(el.getAttribute('maxlength') ?? -1),
+    inputMode: (el.getAttribute('inputmode') ?? '').toLowerCase(),
+    editable: typed || tag === 'textarea' || contentEditable,
+    multiline: tag === 'textarea' || contentEditable,
+    submits: /^(submit|image|button)$/.test(type) || tag === 'button' || el.getAttribute('role') === 'button',
+    host: location.hostname,
+    framed: window !== window.top,
+    form: form && {
+      method: (form.getAttribute('method') ?? 'get').toLowerCase(),
+      search: form.getAttribute('role') === 'search' || !!form.closest('[role=search],search') || type === 'search',
+      fields: [...form.elements].filter((f) => /^(INPUT|SELECT)$/.test(f.tagName)).slice(0, 80).map((f) => ({ type: ((f as HTMLInputElement).type || '').toLowerCase(), autocomplete: (f.getAttribute('autocomplete') ?? '').toLowerCase(), names: names(f) }))
+    }
+  }
+}
+
+export function createBrowserTools({ userDataDir, bus, host, openExternal, channels = ['chrome', 'msedge'], headless = false }: BrowserToolOptions): BrowserTools {
+  const ledger = createRiskLedger()
+  let opening: Promise<BrowserContext> | null = null
+  let context: BrowserContext | null = null
+  let browserPid: number | null = null
+  let page: Page | null = null
+  let disposed = false
+  /** Elements of the last browser.read. Emptied by every navigation: an old ref must never hit an element of another page. */
+  const known = new Map<string, KnownElement>()
+  /** Things a page did on its own since the last action. */
+  let events: { download?: string; dialog?: string } = {}
+
+  function follow(p: Page) {
+    page = p
+    known.clear()
+    p.on('framenavigated', (frame) => {
+      if (p === page && frame === p.mainFrame()) known.clear()
+    })
+    p.on('download', (d) => (events.download = d.suggestedFilename()))
+    p.on('dialog', (d) => {
+      events.dialog = d.message()
+      // Never confirmed for the user; an unanswered dialog would freeze the page.
+      d.dismiss().catch(() => undefined)
+    })
+    p.on('close', () => {
+      if (p !== page) return
+      page = context?.pages().at(-1) ?? null
+      known.clear()
+    })
+  }
+
+  async function launch(): Promise<BrowserContext> {
+    // Large, and most sessions never browse.
+    const { chromium } = await import('playwright-core')
+    let lastError: unknown
+    for (const channel of channels) {
+      // One profile per browser: Chrome and Edge do not share a profile format.
+      const profile = join(userDataDir, channel)
+      await mkdir(profile, { recursive: true })
+      try {
+        const c = await chromium.launchPersistentContext(profile, {
+          channel,
+          headless,
+          viewport: null,
+          acceptDownloads: false,
+          // Playwright turns these protections off for tests; this window visits the real web.
+          chromiumSandbox: true,
+          ignoreDefaultArgs: ['--disable-popup-blocking', '--disable-client-side-phishing-detection']
+        })
+        c.setDefaultTimeout(ACT_MS)
+        c.setDefaultNavigationTimeout(LOAD_MS)
+        context = c
+        for (const p of c.pages()) follow(p)
+        c.on('page', follow)
+        c.on('close', () => {
+          if (context !== c) return
+          context = page = opening = browserPid = null
+          known.clear()
+        })
+        return c
+      } catch (e) {
+        lastError = e
+        // Only "not installed" is a reason to try the next one.
+        if (!/is not found|isn't found|not installed|install chrome|install msedge/i.test(String(e))) throw e
+      }
+    }
+    throw lastError
+  }
+
+  const ensure = async () => {
+    if (disposed) throw new Error('the browser tools were disposed')
+    opening ??= launch()
+    try {
+      return await opening
+    } catch (e) {
+      opening = null
+      throw e
+    }
+  }
+
+  async function toFront(p: Page, ctx: ToolContext) {
+    await p.bringToFront().catch(() => undefined)
+    if (!host?.connected || headless) return
+    try {
+      if (!browserPid) {
+        const session = await p.context().browser()?.newBrowserCDPSession()
+        const { processInfo } = (await session?.send('SystemInfo.getProcessInfo')) ?? { processInfo: [] }
+        browserPid = processInfo.find((i) => i.type === 'browser')?.id ?? null
+        await session?.detach()
+      }
+      const { windows } = await host.call('windows.list', {}, { signal: ctx.signal })
+      const window = windows.find((w) => w.pid === browserPid)
+      if (window && !window.active) await host.call('windows.focus', { epoch: ctx.epoch, windowId: window.windowId }, { signal: ctx.signal })
+    } catch (e) {
+      ctx.log('the browser window could not be brought to the front', String(e))
+    }
+  }
+
+  const guarded =
+    <A>(run: (args: A, ctx: ToolContext) => Promise<ToolResult>) =>
+    async (args: A, ctx: ToolContext): Promise<ToolResult> => {
+      if (ctx.signal.aborted) return failure(STOPPED, 'aborted')
+      try {
+        return await run(args, ctx)
+      } catch (e) {
+        const message = e instanceof Error ? e.message.split('\n')[0]! : String(e)
+        ctx.log('browser step failed', e instanceof Error ? e.message : e)
+        if (ctx.signal.aborted) return failure(STOPPED, 'aborted')
+        if (/is not found|isn't found|not installed/i.test(message)) return failure('أحتاج متصفح Chrome أو Edge، ولم أجد أياً منهما على الجهاز.', message)
+        if (/has been closed|Target closed|browser has disconnected/i.test(message)) return failure('أُغلقت نافذة المتصفح قبل أن أكمل.', message)
+        if (/ProcessSingleton|existing browser session|already in use|Failed to launch/i.test(message)) return failure('لم يفتح متصفح LAMH. قد تكون نافذته القديمة ما زالت تعمل، أغلقها ثم جرّب من جديد.', message)
+        return failure(LOAD_ERRORS.find(([re]) => re.test(message))?.[1] ?? 'لم تنجح هذه الخطوة في المتصفح.', message)
+      }
+    }
+
+  /** A blank tab is used; a page the user may still want is left alone. */
+  async function visit(url: string, ctx: ToolContext) {
+    const c = await ensure()
+    ctx.signal.throwIfAborted()
+    const reuse = page && !page.isClosed() && /^(about:blank|edge:|chrome:)/.test(page.url())
+    const target = reuse ? page! : await c.newPage()
+    page = target
+    events = {}
+    await toFront(target, ctx)
+    const response = await target.goto(url, { waitUntil: 'domcontentloaded', signal: ctx.signal })
+    return { target, status: response?.status() ?? 200 }
+  }
+
+  const describe = async (p: Page) => ({ title: await p.title().catch(() => ''), url: p.url() })
+  /** For the model: a title is written by the page, so it travels in the envelope as well. */
+  const report = (at: { title: string; url: string }) => ({ url: at.url.slice(0, 500), title: untrusted('page title', at.title.slice(0, 300)) })
+
+  /** What the page did by itself, in words. */
+  const sideEffects = () => {
+    const { download, dialog } = events
+    events = {}
+    return {
+      text: `${download ? ` أرادت الصفحة تنزيل ${quote(download)}، ولم أسمح بذلك.` : ''}${dialog ? ' سألت الصفحة سؤال تأكيد، ولم أوافق نيابةً عنك.' : ''}`,
+      data: dialog ? { pageAsked: untrusted('page dialog', dialog) } : {},
+      any: !!(download || dialog)
+    }
+  }
+
+  const open = implement('browser.open', {
+    assess: ({ url }) => {
+      const parsed = toWebUrl(url)
+      return parsed ? assessUrl(parsed) : null
+    },
+    run: guarded(async ({ url }, ctx) => {
+      const parsed = toWebUrl(url)
+      if (!parsed) return failure('هذا ليس عنوان موقع أستطيع فتحه. أفتح روابط http و https فقط.', 'not an http(s) URL')
+      const { target, status } = await visit(parsed.href, ctx)
+      const at = await describe(target)
+      const name = at.title || parsed.hostname
+      if (status >= 400) return { ...failure(`فتحت ${quote(parsed.hostname)}، لكن الموقع ردّ بالخطأ ${status}.`, `HTTP ${status}`, report(at)), verified: true }
+      return done(`فتحت ${quote(name)}.`, true, report(at))
+    })
+  })
+
+  /** Sites that turned the driven browser away since the start; asking them again would only annoy them. */
+  const turnedAway = new Set<string>()
+
+  async function searchOutside(url: string, query: string, where: string, ctx: ToolContext): Promise<ToolResult> {
+    const wanted = fold(query)
+    // Our own window may show the same words, and so may a page that was open before.
+    const showing = async () =>
+      host?.connected ? (await host.call('windows.list', {}, { signal: ctx.signal })).windows.filter((w) => w.pid !== browserPid && fold(w.title).includes(wanted)).map((w) => `${w.windowId} ${w.title}`) : []
+    const before = new Set(await showing())
+    await openExternal!(url)
+    for (const until = Date.now() + 6_000; host?.connected && Date.now() < until && !ctx.signal.aborted; ) {
+      await new Promise((r) => setTimeout(r, 250))
+      if ((await showing()).some((w) => !before.has(w))) return done(`فتحت نتائج ${quote(query)} في متصفحك المعتاد، لأن ${where} لا يقبل البحث من متصفح LAMH.`, true, { url, note: 'opened in the user browser: browser.read cannot see it, ui.read and screen.look can' })
+    }
+    return done(`طلبت فتح نتائج ${quote(query)} في متصفحك المعتاد، ولم أرَ نافذتها بعد.`, false, { url })
+  }
+
+  const search = implement('browser.search', {
+    run: guarded(async ({ query, site }, ctx) => {
+      if (!query.trim()) return failure('عن ماذا أبحث؟', 'empty query')
+      const url = searchUrl(query, site)
+      const where = site === 'youtube' ? 'يوتيوب' : 'غوغل'
+      if (openExternal && turnedAway.has(where)) return searchOutside(url, query, where, ctx)
+      const { target, status } = await visit(url, ctx)
+      const at = await describe(target)
+      if (isHumanCheck(at.url, status)) {
+        if (openExternal) {
+          turnedAway.add(where)
+          await target.close().catch(() => undefined)
+          return searchOutside(url, query, where, ctx)
+        }
+        return { ...failure(`يطلب ${where} التأكد أنك لست روبوتاً. أكمل التحقق في نافذة المتصفح، ثم تظهر النتائج.`, 'human check', report(at)), verified: true }
+      }
+      if (status >= 400) return failure(`ردّ ${where} بالخطأ ${status}.`, `HTTP ${status}`, report(at))
+      if (!/^\/(search|results)/.test(new URL(at.url).pathname)) return done(`فتحت ${where}، لكنه يعرض صفحة أخرى قبل النتائج. انظر إلى نافذة المتصفح.`, false, report(at))
+      return done(`هذه نتائج ${quote(query)} في ${where}.`, true, report(at))
+    })
+  })
+
+  const factsOf = (locator: Locator, signal: AbortSignal, timeout = 1_500) => locator.evaluate(readField, undefined, { timeout, signal })
+
+  const read = implement('browser.read', {
+    run: guarded(async (_args, ctx) => {
+      const p = page
+      if (!p) return failure(NO_PAGE, 'no page')
+      await p.waitForLoadState('domcontentloaded', { timeout: 10_000, signal: ctx.signal })
+      const tree = (await p.ariaSnapshotJSON({ mode: 'ai', timeout: 10_000, signal: ctx.signal })) as unknown as AriaNode[]
+      const nodes = [...ariaNodes(tree)].filter((n) => n.ref)
+      const hidden = new Set<string>()
+      // The snapshot carries what is typed into fields, passwords included. A field that cannot be checked stays hidden.
+      await Promise.all(
+        nodes
+          .filter((n) => INPUT_ROLES.has(n.role))
+          .map(async (n) => {
+            const facts = await factsOf(p.getByRef(n.ref!), ctx.signal).catch(() => null)
+            if (!facts || isProtectedField(facts)) hidden.add(n.ref!)
+          })
+      )
+      ctx.signal.throwIfAborted()
+      known.clear()
+      for (const n of nodes) known.set(n.ref!, { role: n.role, name: n.name ?? n.text ?? '', url: n.url, protected: hidden.has(n.ref!), danger: null })
+      const { text, truncated } = renderPage(tree, hidden)
+      const at = await describe(p)
+      return done(`قرأت صفحة ${quote(at.title || new URL(at.url).hostname || 'فارغة')}${truncated ? '، والجزء الأول منها فقط لأنها طويلة' : ''}.`, true, { truncated, page: untrusted(`web page: ${at.url.slice(0, 180)}`, `${at.title}\n${text}`) })
+    })
+  })
+
+  const linkOf = (url: string | undefined): URL | null => (url && page && URL.canParse(url, page.url()) ? new URL(url, page.url()) : null)
+
+  /** From the last read; run() repeats this with the element as it is at that moment. */
+  function assessAct(a: { ref: string; action: 'click' | 'fill' | 'press'; value?: string; label: string }, facts?: FieldFacts): Assessment | null {
+    const element = known.get(a.ref)
+    if (a.action === 'fill') return null
+    if (facts) {
+      const found = assessElement(facts, a.action, a.value)
+      if (found) return found
+    }
+    if (element?.danger) return element.danger
+    const activates = a.action === 'click' || /enter|space|^ $/i.test(a.value ?? '')
+    if (!activates || (a.action === 'press' && element && INPUT_ROLES.has(element.role))) return null
+    const link = element?.role === 'link' ? linkOf(element.url) : null
+    const found = assessLabel(a.label) ?? (element ? assessLabel(element.name, element.role) : null)
+    if (found) return element && element.name && element.name !== a.label ? { ...found, reason: `${found.reason}: ${quote(element.name)}` } : found
+    return link && /^https?:$/.test(link.protocol) ? assessUrl(link) : null
+  }
+
+  /** Takes the real mouse to the element, so the user sees where the page is being used. */
+  async function point(p: Page, locator: Locator, action: 'click' | 'type', ctx: ToolContext) {
+    try {
+      await locator.scrollIntoViewIfNeeded({ timeout: 1_500 })
+      const box = await locator.boundingBox({ timeout: 500 })
+      const w = await p.evaluate(() => ({ x: screenX + (outerWidth - innerWidth) / 2, y: screenY + outerHeight - innerHeight - (outerWidth - innerWidth) / 2, scale: devicePixelRatio }))
+      if (!box) return
+      const at = { x: Math.round((w.x + box.x + box.width / 2) * w.scale), y: Math.round((w.y + box.y + box.height / 2) * w.scale) }
+      if (host?.connected && !headless) await host.call('input.move', { epoch: ctx.epoch, ...at }, { signal: ctx.signal })
+      bus.emit('pointer', { ...at, action })
+    } catch {
+      // Only the on-screen marker; the action itself reports what is wrong with the element.
+    }
+  }
+
+  const act = implement('browser.act', {
+    assess: (a) => ledger.record('browser.act', a, assessAct(a)),
+    run: guarded(async (a, ctx) => {
+      const p = page
+      if (!p) return failure(NO_PAGE, 'no page')
+      const element = known.get(a.ref)
+      if (!element) return failure('تغيّرت الصفحة. أحتاج أقرأها من جديد أولاً.', 'unknown ref: call browser.read first')
+      const locator = p.getByRef(a.ref)
+      const facts = await factsOf(locator, ctx.signal).catch((e) => {
+        if (ctx.signal.aborted) throw e
+        return null
+      })
+      if (!facts) return failure('ما عاد هذا العنصر في الصفحة. أحتاج أقرأها من جديد.', 'the element is gone: call browser.read again')
+      if (a.action !== 'click' && isProtectedField(facts)) return failure(PROTECTED, 'protected field')
+      if (facts.type === 'file') return failure('اختيار ملف لرفعه خطوة تفعلها أنت.', 'file upload')
+      const link = element.role === 'link' ? linkOf(element.url) : null
+      if (a.action === 'click' && link && !/^(https?|javascript|blob):$/.test(link.protocol)) return failure('هذا الرابط يفتح برنامجاً خارج المتصفح، ولا أفتحه.', `link protocol ${link.protocol}`)
+      const fresh = assessAct(a, facts)
+      if (ledger.isNewDanger('browser.act', a, fresh)) {
+        element.danger = fresh // The next request for the same thing asks the user first.
+        return failure('هذه الخطوة حساسة، وأحتاج موافقتك عليها أولاً.', 'needs approval: request the same action again')
+      }
+      const label = quote(element.name || a.label)
+      events = {}
+
+      if (a.action === 'fill') {
+        if (a.value === undefined) return failure('ماذا أكتب في الحقل؟', 'value is required')
+        await point(p, locator, 'type', ctx)
+        ctx.signal.throwIfAborted()
+        if (facts.tag === 'select') {
+          const chosen = await locator.selectOption({ label: a.value }, { signal: ctx.signal })
+          return chosen.length ? done(`اخترت ${quote(a.value)} في ${label}.`, true) : failure(`لا يوجد خيار ${quote(a.value)}.`)
+        }
+        if (!facts.editable) return failure(`${label} ليس حقل كتابة.`, 'not editable')
+        await locator.fill(a.value, { signal: ctx.signal })
+        const now = await locator.evaluate((e) => ('value' in e ? String(e.value) : ((e as HTMLElement).innerText ?? '')), undefined, { signal: ctx.signal })
+        const same = (s: string) => s.replace(/\s+/g, ' ').trim()
+        return same(now) === same(a.value) ? done(`كتبت في ${label}.`, true) : failure(`كتبت في ${label}، لكن الصفحة غيّرت النص.`, 'value read back is different', { now: untrusted('field', now.slice(0, 500)) })
+      }
+
+      const key = a.action === 'press' ? toPageKey(a.value ?? '') : null
+      if (a.action === 'press' && !key) return failure('لا أعرف هذا المفتاح.', `unknown key ${JSON.stringify(a.value)}`)
+      const pages = p.context().pages().length
+      const url = p.url()
+      // The same mode as browser.read: refs resolve against the latest snapshot, and an element keeps its ref between them.
+      // Which element has the focus is left out; it changes with every click.
+      const look = () => p.ariaSnapshot({ mode: 'ai', timeout: 2_000, signal: ctx.signal }).then((s) => s.replaceAll(' [active]', ''), () => null)
+      const before = await look()
+      await point(p, locator, 'click', ctx)
+      ctx.signal.throwIfAborted()
+      if (key) await locator.press(key, { signal: ctx.signal })
+      else await locator.click({ signal: ctx.signal })
+
+      let changed = false
+      for (const until = Date.now() + 2_500; Date.now() < until && !changed && !ctx.signal.aborted; ) {
+        await new Promise((r) => setTimeout(r, 120))
+        const now = await look()
+        changed = p.isClosed() || p.url() !== url || p.context().pages().length !== pages || events.download !== undefined || events.dialog !== undefined || (now !== null && now !== before)
+      }
+      const extra = sideEffects()
+      const verb = key ? `ضغطت ${a.value} على` : 'ضغطت'
+      const at = page && !page.isClosed() ? await describe(page) : undefined
+      return done(`${verb} ${label}${changed ? '.' : '، ولم ألاحظ تغيّراً في الصفحة.'}${extra.text}`, changed && !extra.any, { ...(at && report(at)), ...extra.data })
+    })
+  })
+
+  return {
+    tools: [open, search, read, act],
+    async dispose() {
+      disposed = true
+      const c = context ?? (await opening?.catch(() => null))
+      await c?.close().catch(() => undefined)
+    }
+  }
+}

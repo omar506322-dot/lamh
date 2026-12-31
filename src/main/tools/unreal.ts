@@ -1,0 +1,128 @@
+/**
+ * Unreal: finds projects and engines and opens a project. The level itself is edited through Unreal's own MCP server
+ * (plugin ModelContextProtocol, UE 5.8), which is switched on for that launch only: the .uproject is never changed.
+ */
+import { type SpawnOptions, spawn } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
+import { readdir, readFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, dirname, extname, isAbsolute, join } from 'node:path'
+import type { HostClient, ToolResult, ToolSpec } from '@shared/contracts'
+import { implement } from '@shared/tool-catalog'
+
+export const UNREAL_MCP_PORT = 8000
+const SKIP = new Set(['node_modules', '$recycle.bin', 'system volume information', 'windows', 'program files', 'program files (x86)', 'programdata', 'appdata', 'intermediate', 'saved', 'deriveddatacache', 'binaries', 'content', 'engine', '.git'])
+
+export interface UnrealProject { name: string; path: string; engine: string }
+export interface UnrealEngine { version: string; root: string; editor: string; mcp: boolean }
+export interface UnrealOptions {
+  host: Pick<HostClient, 'call'>
+  /** Called once the editor window is there, so that the hub starts looking for its MCP server. */
+  onOpened?: () => void
+  searchRoots?: string[]
+  engines?: () => UnrealEngine[]
+  start?: (exe: string, args: string[], options: SpawnOptions) => { pid?: number | undefined; unref(): void; once(event: 'error', fn: (e: Error) => void): unknown }
+}
+
+const failed = (summary: string, error: string, data?: unknown): ToolResult => ({ ok: false, verified: false, summary, error, ...(data !== undefined && { data }) })
+const plain = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+
+/** Breadth-first and bounded: a project folder is never searched further. */
+export async function findProjects(roots: string[], { depth = 4, maxFolders = 4000 } = {}): Promise<UnrealProject[]> {
+  const found = new Map<string, UnrealProject>()
+  let level = roots.filter((r) => existsSync(r))
+  let visited = 0
+  for (let d = 0; d <= depth && level.length; d++) {
+    const next: string[] = []
+    for (const dir of level) {
+      if (++visited > maxFolders) return [...found.values()]
+      const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
+      const project = entries.find((e) => e.isFile() && extname(e.name).toLowerCase() === '.uproject')
+      if (project) {
+        const path = join(dir, project.name)
+        const json = await readFile(path, 'utf8').then((t) => JSON.parse(t.replace(/^\uFEFF/, '')) as { EngineAssociation?: unknown }, () => ({}) as { EngineAssociation?: unknown })
+        found.set(path.toLowerCase(), { name: basename(path, extname(path)), path, engine: String(json.EngineAssociation ?? '') })
+        continue
+      }
+      // Links are not followed: they could lead out of the searched folders or in circles.
+      for (const e of entries) if (e.isDirectory() && !SKIP.has(e.name.toLowerCase())) next.push(join(dir, e.name))
+    }
+    level = next
+  }
+  return [...found.values()]
+}
+
+/** Engines the Epic launcher installed and that still contain an editor. */
+export function installedEngines(programData = process.env.ProgramData ?? 'C:\\ProgramData'): UnrealEngine[] {
+  let list: { AppName?: string; InstallLocation?: string }[] = []
+  try {
+    list = (JSON.parse(readFileSync(join(programData, 'Epic', 'UnrealEngineLauncher', 'LauncherInstalled.dat'), 'utf8')) as { InstallationList?: typeof list }).InstallationList ?? []
+  } catch { /* no launcher, no engines */ }
+  return list.flatMap(({ AppName, InstallLocation: root }) => {
+    const version = AppName?.match(/^UE_(\d+\.\d+)$/)?.[1]
+    if (!version || !root) return []
+    const editor = join(root, 'Engine', 'Binaries', 'Win64', 'UnrealEditor.exe')
+    return existsSync(editor) ? [{ version, root, editor, mcp: existsSync(join(root, 'Engine', 'Plugins', 'Experimental', 'ModelContextProtocol', 'ModelContextProtocol.uplugin')) }] : []
+  })
+}
+
+const defaultRoots = (): string[] => {
+  const home = homedir()
+  return [join(home, 'Documents', 'Unreal Projects'), join(home, 'OneDrive', 'Documents', 'Unreal Projects'), join(home, 'Desktop'), join(home, 'OneDrive', 'Desktop'), ...'DEFGH'.split('').map((l) => `${l}:\\`)]
+}
+
+export function createUnrealTools({ host, onOpened, searchRoots = defaultRoots(), engines = installedEngines, start = spawn }: UnrealOptions): ToolSpec[] {
+  const projects = (): Promise<UnrealProject[]> => findProjects(searchRoots)
+  return [
+    implement('unreal.projects', {
+      async run() {
+        const all = await projects()
+        return { ok: true, verified: true, summary: all.length ? `لقيت ${all.length === 1 ? 'مشروع واحد' : `${all.length} مشاريع`}: ${all.slice(0, 5).map((p) => p.name).join('، ')}.` : 'ما لقيت مشاريع Unreal على الجهاز.', data: { projects: all, engines: engines().map(({ version, mcp }) => ({ version, mcp })) } }
+      }
+    }),
+    implement('unreal.open', {
+      async run({ project }, ctx) {
+        let chosen: UnrealProject | undefined
+        const all = await projects()
+        if (project && isAbsolute(project)) chosen = all.find((p) => p.path.toLowerCase() === project.toLowerCase())
+        else {
+          const wanted = plain(project ?? '')
+          const close = wanted ? all.filter((p) => plain(p.name) === wanted) : all
+          const matches = close.length ? close : all.filter((p) => plain(p.name).includes(wanted))
+          if (matches.length > 1) return failed(`في أكثر من مشروع: ${matches.slice(0, 5).map((p) => p.name).join('، ')}. أي واحد؟`, 'several projects match', { projects: matches })
+          chosen = matches[0]
+        }
+        if (!chosen) return failed(project ? `ما لقيت مشروع Unreal باسم «${project}».` : 'ما لقيت مشاريع Unreal على الجهاز.', 'project not found', { projects: all })
+        const title = basename(dirname(chosen.path)) === chosen.name ? chosen.name : basename(chosen.path, '.uproject')
+        const { windows } = await host.call('windows.list', {}, { signal: ctx.signal })
+        const already = windows.find((w) => /^UnrealEditor/i.test(w.processName) && w.title.includes(title))
+        if (already) {
+          await host.call('windows.focus', { epoch: ctx.epoch, windowId: already.windowId }, { signal: ctx.signal })
+          onOpened?.()
+          return { ok: true, verified: true, summary: `مشروع ${chosen.name} مفتوح أصلاً، وجبته قدامك.`, data: { ...chosen, windowId: already.windowId } }
+        }
+        const engine = engines().find((e) => e.version === chosen.engine)
+        if (!engine) return failed(`المشروع بيحتاج Unreal ${chosen.engine || 'بنسخة خاصة'}، ومش مثبتة على الجهاز.`, 'engine not installed')
+        if (ctx.signal.aborted) return failed('توقفت قبل فتح Unreal.', 'cancelled')
+        // Command-line switches of UE 5.8 (ModelContextProtocolSettings.cpp, PluginManager.cpp). The server listens on this PC only.
+        const args = [chosen.path, ...(engine.mcp ? ['-EnablePlugins=ModelContextProtocol,EditorToolset', '-ModelContextProtocolStartServer', `-ModelContextProtocolPort=${UNREAL_MCP_PORT}`] : [])]
+        const child = start(engine.editor, args, { detached: true, stdio: 'ignore', cwd: dirname(engine.editor) })
+        const error = await new Promise<Error | null>((resolve) => { child.once('error', resolve); setTimeout(() => resolve(null), 300) })
+        if (error) return failed('ما قدرت أشغّل Unreal.', error.message)
+        child.unref()
+        ctx.log(`تشغيل Unreal ${engine.version}`, { project: chosen.path })
+        // The editor compiles shaders on the way; waiting in short rounds keeps a stop instant.
+        const deadline = Date.now() + 240_000
+        while (Date.now() < deadline) {
+          if (ctx.signal.aborted) return failed('توقفت. Unreal نفسه لسا عم يفتح.', 'cancelled')
+          const { window } = await host.call('windows.waitFor', { processName: 'UnrealEditor', titleContains: title, timeoutMs: 5000 }, { signal: ctx.signal })
+          if (window) {
+            onOpened?.()
+            return { ok: true, verified: true, summary: `فتحت مشروع ${chosen.name} على Unreal ${engine.version}.`, data: { ...chosen, windowId: window.windowId, mcp: engine.mcp } }
+          }
+        }
+        return failed('شغّلت Unreal، بس نافذة المشروع ما ظهرت خلال 4 دقائق.', 'window did not appear')
+      }
+    })
+  ]
+}

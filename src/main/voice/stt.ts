@@ -1,0 +1,294 @@
+/** whisper.cpp as a private child process on the loopback interface. */
+import { type ChildProcess, execFile, spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { promisify } from 'node:util'
+import { RATE } from './segmenter'
+import type { SttSegment } from './text'
+import { normalize } from './text'
+
+export type SttBackend = 'cuda' | 'cpu'
+export interface SttResult { segments: SttSegment[]; ms: number }
+export interface Stt {
+  readonly backend: SttBackend | null
+  /** Starts the engine if needed. Safe to call repeatedly. */
+  ready(): Promise<void>
+  transcribe(pcm: Float32Array, o: { language: string; prompt: string; signal: AbortSignal }): Promise<SttResult>
+  stop(): void
+}
+
+/**
+ * Whisper pads every request to 30 s. Encoding less of the padding is much cheaper, but not every length is safe:
+ * on this model 512 and 768 matched the full context on our clips, while 256 looped and 300-384 produced garbage
+ * (see AUDIO-ENGINE.md). One second of audio is 50 context frames; 0 means the full context.
+ */
+export function audioContextFor(samples: number): number {
+  const seconds = samples / RATE
+  if (seconds <= 9) return 512
+  if (seconds <= 14) return 768
+  return 0
+}
+
+/** Whisper reads at most 224 prompt tokens; Arabic runs at roughly two characters a token. */
+export function buildPrompt(vocabulary: string[], language: string): string {
+  const intro = language === 'en' ? 'Commands for a computer assistant:' : 'أوامر لمساعد الكمبيوتر:'
+  const seen = new Set<string>()
+  let out = intro
+  for (const raw of vocabulary) {
+    const w = raw.replace(/\s+/g, ' ').trim()
+    if (!w || seen.has(w.toLowerCase())) continue
+    if (out.length + w.length + 2 > 380) break
+    seen.add(w.toLowerCase())
+    out += `${out === intro ? ' ' : '، '}${w}`
+  }
+  return `${out}.`
+}
+
+export function encodeWav(pcm: Float32Array): Uint8Array<ArrayBuffer> {
+  const bytes = new Uint8Array(44 + pcm.length * 2)
+  const v = new DataView(bytes.buffer)
+  const ascii = (o: number, s: string): void => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)) }
+  ascii(0, 'RIFF'); v.setUint32(4, 36 + pcm.length * 2, true); ascii(8, 'WAVEfmt ')
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, RATE, true)
+  v.setUint32(28, RATE * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); ascii(36, 'data'); v.setUint32(40, pcm.length * 2, true)
+  for (let i = 0; i < pcm.length; i++) v.setInt16(44 + i * 2, Math.round(Math.max(-1, Math.min(1, pcm[i]!)) * 32767), true)
+  return bytes
+}
+
+interface Piece { word: string; probability?: number }
+interface VerboseJson { segments?: { text: string; no_speech_prob?: number; avg_logprob?: number; words?: Piece[] }[]; error?: string }
+
+/** Whisper reports pieces of words; a piece that starts with a space starts a word. The weakest piece decides. */
+export function lastWordProb(pieces: readonly Piece[]): number {
+  let least = 1
+  let seen = false
+  for (const { word, probability = 1 } of [...pieces].reverse()) {
+    // Closing punctuation says nothing about the word. A letter split over two pieces decodes to U+FFFD.
+    if (!normalize(word) && !word.includes('\ufffd')) {
+      if (seen) break
+      continue
+    }
+    seen = true
+    least = Math.min(least, probability)
+    if (/^\s/.test(word)) break
+  }
+  return least
+}
+
+async function freePort(): Promise<number> {
+  const s = createServer()
+  await new Promise<void>((ok, fail) => s.once('error', fail).listen(0, '127.0.0.1', ok))
+  const { port } = s.address() as { port: number }
+  await new Promise((ok) => s.close(ok))
+  return port
+}
+
+/** Which device the server really runs on. The CUDA build starts without complaint on the CPU when a DLL is missing. */
+export function deviceFromLog(log: string): SttBackend | null {
+  if (/no GPU found/i.test(log)) return 'cpu'
+  if (/whisper_backend_init_gpu: using CUDA/i.test(log)) return 'cuda'
+  return null
+}
+
+interface CudaBuild { exe: string; /** Folder of the graphics libraries, when they are not next to the program. */ libraries?: string }
+
+/**
+ * The graphics build of whisper.cpp, or null when no copy of its libraries is on this PC. The published CUDA 11.8
+ * archive leaves out NVIDIA's cuBLAS, and without it the program silently runs on the processor, 35 times slower. The
+ * language model engine brings the same ggml library with cuBLAS, so its copy is used when whisper's is incomplete.
+ */
+export function findCuda(runtimeDir: string, appData = join(process.env['LOCALAPPDATA'] ?? join(homedir(), 'AppData/Local'), 'NEXORA')): CudaBuild | null {
+  const own = join(runtimeDir, 'whisper/Release')
+  if (!existsSync(join(own, 'whisper-server.exe'))) return null
+  const complete = (dir: string): boolean => {
+    const files = existsSync(dir) ? readdirSync(dir).map((f) => f.toLowerCase()) : []
+    return ['ggml.dll', 'ggml-base.dll', 'ggml-cuda.dll'].every((f) => files.includes(f)) && [/^cublas64_\d+\.dll$/, /^cublaslt64_\d+\.dll$/, /^cudart64_\d+\.dll$/].every((re) => files.some((f) => re.test(f)))
+  }
+  if (complete(own)) return { exe: join(own, 'whisper-server.exe') }
+  const engines = [join(runtimeDir, 'brain/engine')]
+  try {
+    engines.push(dirname((JSON.parse(readFileSync(join(appData, 'engine/current.json'), 'utf8')) as { exe: string }).exe))
+  } catch { /* no language model engine there */ }
+  const libraries = engines.find(complete)
+  if (!libraries) return null
+  // Windows looks next to the program first, so it must not start beside whisper's own incomplete ggml.
+  const dir = join(runtimeDir, '.run/whisper-cuda')
+  mkdirSync(dir, { recursive: true })
+  for (const f of ['whisper-server.exe', 'whisper.dll']) copyFileSync(join(own, f), join(dir, f))
+  return { exe: join(dir, 'whisper-server.exe'), libraries }
+}
+
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Windows does not end children with their parent. If the whole app was killed, its whisper-server still holds the
+ * video memory: stop it, but only when its owner is really gone and the process id still belongs to whisper-server.
+ */
+async function reapOrphan(note: string): Promise<void> {
+  if (!existsSync(note)) return
+  const [pid, owner] = readFileSync(note, 'utf8').split(' ').map(Number)
+  if (!pid || !owner || alive(owner)) return
+  rmSync(note, { force: true })
+  if (!alive(pid)) return
+  const { stdout } = await promisify(execFile)('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { windowsHide: true })
+  if (/^"whisper-server\.exe"/i.test(stdout.trim())) process.kill(pid)
+}
+
+function withPath(folder: string): NodeJS.ProcessEnv {
+  const { PATH, Path, ...rest } = process.env
+  return { ...rest, PATH: `${folder};${PATH ?? Path ?? ''}` }
+}
+
+export class WhisperServer implements Stt {
+  backend: SttBackend | null = null
+  private child: ChildProcess | null = null
+  private url = ''
+  private starting: Promise<void> | null = null
+  private cudaFailed = false
+
+  constructor(
+    private readonly runtimeDir: string,
+    private readonly on: { backend(b: SttBackend, reason?: string): void; pid(pid: number | null): void }
+  ) {}
+
+  ready(): Promise<void> {
+    if (this.child && !this.starting) return Promise.resolve()
+    this.starting ??= this.start().finally(() => { this.starting = null })
+    return this.starting
+  }
+
+  private async start(): Promise<void> {
+    const model = join(this.runtimeDir, 'models/ggml-large-v3-turbo-q5_0.bin')
+    if (!existsSync(model)) throw new Error('whisper model is not installed')
+    const own = join(this.runtimeDir, 'whisper/Release/whisper-server.exe')
+    // PCs with an NVIDIA card may only have the CUDA build installed; it runs on the processor too.
+    const cpu = [join(this.runtimeDir, 'whisper-cpu/Release/whisper-server.exe'), own].find((f) => existsSync(f))
+    let reason: string | undefined
+    if (!this.cudaFailed && existsSync(own)) {
+      try {
+        const build = findCuda(this.runtimeDir)
+        if (!build) reason = 'cuBLAS is missing'
+        else if ((await this.launch(build.exe, model, build.libraries)) === 'cuda') {
+          this.backend = 'cuda'
+          this.on.backend('cuda')
+          this.warmUp()
+          return
+        } else reason = 'no usable GPU found (driver missing or too old)'
+      } catch (e) {
+        reason = e instanceof Error ? e.message : String(e)
+      }
+      this.stop()
+      this.cudaFailed = true
+    }
+    if (!cpu) throw new Error('whisper-server is not installed')
+    await this.launch(cpu, model)
+    this.backend = 'cpu'
+    this.on.backend('cpu', reason)
+  }
+
+  /** The first request on a fresh server takes three times as long; the person has not finished a word by then. */
+  private warmUp(): void {
+    this.request(new Float32Array(RATE), { language: 'ar', prompt: '', signal: new AbortController().signal }, 0).catch(() => undefined)
+  }
+
+  private async launch(exe: string, model: string, libraries?: string): Promise<SttBackend | null> {
+    const note = join(this.runtimeDir, '.run/whisper.pid')
+    await reapOrphan(note).catch(() => undefined)
+    const port = await freePort()
+    // The random path keeps web pages and other local programs from posting audio to the server.
+    const path = `/${randomBytes(16).toString('hex')}`
+    const child = spawn(exe, ['-m', model, '--host', '127.0.0.1', '--port', String(port), '--request-path', path, '-t', '6', '-nt'], {
+      stdio: ['ignore', 'ignore', 'pipe'],
+      windowsHide: true,
+      // ggml looks for its backends in the working folder, and Windows for their dependencies on the path.
+      ...(libraries && { cwd: libraries, env: withPath(libraries) })
+    })
+    this.child = child
+    this.on.pid(child.pid ?? null)
+    mkdirSync(join(this.runtimeDir, '.run'), { recursive: true })
+    writeFileSync(note, `${child.pid} ${process.pid}`)
+    let log = ''
+    let gone: string | null = null
+    child.stderr.setEncoding('utf8').on('data', (d: string) => { if (log.length < 20000) log += d })
+    child.once('error', (e) => { gone = e.message })
+    child.once('exit', (code) => {
+      gone ??= `whisper-server exited with code ${code}`
+      if (this.child === child) {
+        this.child = null
+        this.on.pid(null)
+      }
+    })
+    const url = `http://127.0.0.1:${port}${path}`
+    // The model sits on a hard disk: the first load after a reboot can take a while.
+    for (const deadline = Date.now() + 120_000; Date.now() < deadline; ) {
+      if (gone) throw new Error(gone)
+      try {
+        const r = await fetch(`${url}/`, { signal: AbortSignal.timeout(1000) })
+        await r.arrayBuffer()
+        this.url = url
+        // The log line was written before the port opened, but it may still be in the pipe.
+        for (let i = 0; i < 20 && !deviceFromLog(log); i++) await new Promise((ok) => setTimeout(ok, 25))
+        return deviceFromLog(log)
+      } catch {
+        await new Promise((ok) => setTimeout(ok, 25))
+      }
+    }
+    child.kill()
+    throw new Error('whisper-server did not become ready')
+  }
+
+  async transcribe(pcm: Float32Array, o: { language: string; prompt: string; signal: AbortSignal }): Promise<SttResult> {
+    await this.ready()
+    const t0 = performance.now()
+    try {
+      return await this.request(pcm, o, t0)
+    } catch (e) {
+      // A server that died mid-request gets one retry; after a GPU crash (out of memory, driver reset) on the CPU.
+      if (o.signal.aborted || this.child) throw e
+      if (this.backend === 'cuda') this.cudaFailed = true
+      await this.ready()
+      return await this.request(pcm, o, t0)
+    }
+  }
+
+  private async request(pcm: Float32Array, o: { language: string; prompt: string; signal: AbortSignal }, t0: number): Promise<SttResult> {
+    const form = new FormData()
+    form.append('file', new Blob([encodeWav(pcm)]), 'a.wav')
+    form.append('response_format', 'verbose_json')
+    form.append('language', o.language)
+    form.append('prompt', o.prompt)
+    form.append('temperature', '0')
+    form.append('temperature_inc', '0')
+    form.append('no_timestamps', 'true')
+    // Otherwise the server runs the encoder a second time, only to report how sure it is of the language.
+    form.append('no_language_probabilities', 'true')
+    form.append('audio_ctx', String(audioContextFor(pcm.length)))
+    const res = await fetch(`${this.url}/inference`, { method: 'POST', body: form, signal: AbortSignal.any([o.signal, AbortSignal.timeout(90_000)]) })
+    const json = (await res.json()) as VerboseJson
+    if (!res.ok || json.error) throw new Error(json.error ?? `whisper-server HTTP ${res.status}`)
+    const segments = (json.segments ?? []).map((s) => ({ text: s.text, noSpeechProb: s.no_speech_prob ?? 0, avgLogprob: s.avg_logprob ?? 0, lastWordProb: lastWordProb(s.words ?? []) }))
+    return { segments, ms: performance.now() - t0 }
+  }
+
+  stop(): void {
+    // Video memory that was full then may be free at the next start.
+    this.cudaFailed = false
+    const child = this.child
+    this.child = null
+    this.backend = null
+    if (child) {
+      child.kill()
+      this.on.pid(null)
+    }
+  }
+}
