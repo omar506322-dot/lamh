@@ -406,6 +406,8 @@ export const settingsSchema = z.object({
    * Every other cloud request is refused before it is sent, even when a key is saved.
    */
   freeOnly: z.boolean().default(true),
+  /** Looks for a new version by itself and fetches it; installing always waits for the user or for the app to be closed. */
+  autoUpdate: z.boolean().default(true),
   budgetMonthlyUsd: z.number().positive().nullable().default(5),
   debug: z.boolean().default(false),
   mcpServers: z
@@ -438,6 +440,8 @@ export interface BusEvents {
   settings: Settings
   /** starting: the engines are being fetched or loaded; speech is understood once it is false. */
   session: { active: boolean; muted: boolean; starting: boolean }
+  /** off: run from the source folder. ready: fetched, checked and waiting to be installed. */
+  update: { phase: 'off' | 'idle' | 'checking' | 'latest' | 'downloading' | 'ready' | 'failed'; current: string; version?: string; percent?: number; error?: string }
   runtimeInstall: { id: string; group: RuntimeGroup; received: number; total: number; phase: 'download' | 'extract' | 'done' | 'failed'; error?: string }
   health: { component: 'host' | 'voice' | 'brain' | 'blender' | 'mcp'; ok: boolean; message: string }
 }
@@ -451,13 +455,14 @@ export interface Bus {
 /** Exposed as window.nexora by the preload script. No API key ever crosses this bridge towards the renderer. */
 export interface NexoraApi {
   on<K extends keyof BusEvents>(name: K, fn: (payload: BusEvents[K]) => void): () => void
-  snapshot(): Promise<{ state: AssistantState; tasks: Task[]; log: ActionLogEntry[]; approvals: ApprovalRequest[]; settings: Settings; cost: CostSummary; keys: Record<BrainProviderId, boolean>; runtimeReady: boolean; session: BusEvents['session'] }>
+  snapshot(): Promise<{ state: AssistantState; tasks: Task[]; log: ActionLogEntry[]; approvals: ApprovalRequest[]; settings: Settings; cost: CostSummary; keys: Record<BrainProviderId, boolean>; runtimeReady: boolean; session: BusEvents['session']; update: BusEvents['update']; updatedTo: string | null }>
   session: { start(): Promise<void>; stop(): Promise<void>; reset(): Promise<void> }
   sendText(text: string): Promise<void>
   setMuted(muted: boolean): Promise<void>
   reportLevel(level: { mic: number; out: number }): void
   /** Fetches whatever is missing and starts listening; progress arrives as runtimeInstall events. */
   installRuntime(): Promise<void>
+  updates: { check(): Promise<void>; install(): Promise<void>; notes(): Promise<void> }
   diagnostics(): Promise<{ metrics: { name: MetricName; count: number; p50: number; p95: number; last: number }[]; system: SystemSample | null; auditOk: boolean; versions: Record<string, string>; health: BusEvents['health'][] }>
   /** Settings, tasks and the action log. The app itself is the notch. */
   window: { showSettings(): Promise<void> }

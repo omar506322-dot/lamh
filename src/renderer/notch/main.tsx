@@ -11,8 +11,8 @@ import { act, api, connect, set, useStore, useT, type UiState } from '../store'
 import { NotchShape } from './shape'
 import { withIntent, type Understood } from './understood'
 
-type Mode = 'rest' | 'ready' | 'preparing' | 'notice' | 'hearing' | 'working' | 'speaking' | 'asking' | 'open'
-const WIDTH: Record<Mode, number> = { rest: 132, ready: 230, preparing: 400, notice: 480, hearing: 520, working: 400, speaking: 520, asking: 540, open: 560 }
+type Mode = 'rest' | 'ready' | 'preparing' | 'notice' | 'update' | 'hearing' | 'working' | 'speaking' | 'asking' | 'open'
+const WIDTH: Record<Mode, number> = { rest: 132, ready: 230, preparing: 400, notice: 480, update: 440, hearing: 520, working: 400, speaking: 520, asking: 540, open: 560 }
 const TINT: Record<AssistantState, string> = { idle: '#35506f', listening: '#dcebff', analyzing: '#4d8dff', thinking: '#4d8dff', executing: '#4d8dff', speaking: '#4d8dff', awaiting_approval: '#f2c14e', stopped: '#f4503a', error: '#f4503a' }
 
 function Notch() {
@@ -29,6 +29,9 @@ function Notch() {
   const notice = useStore((s) => s.notice)
   const noticeAt = useStore((s) => s.noticeAt)
   const reply = useStore((s) => s.messages.findLast((m) => m.who === 'assistant'))
+  const update = useStore((s) => s.update)
+  const updatedTo = useStore((s) => s.updatedTo)
+  const [later, setLater] = useState<string>()
   const [hover, setHover] = useState(false)
   const [typing, setTyping] = useState(false)
   const [cards, setCards] = useState<Understood[]>([])
@@ -43,8 +46,10 @@ function Notch() {
   const reading = useFresh(reply && `${reply.id}:${reply.text}`, reply ? Math.min(9000, 1800 + reply.text.length * 55) : 0)
   const showing = useFresh(lastTask && `${lastTask.id}:${lastTask.updatedAt}`, 2200)
   const warned = useFresh(notice ? String(noticeAt) : undefined, 9000)
+  const offered = useFresh(update.phase === 'ready' ? update.version : undefined, 20_000) && later !== update.version
+  const welcomed = useFresh(updatedTo ?? undefined, 9000)
   const shown = task ?? (showing ? lastTask : undefined)
-  const mode: Mode = approval ? 'asking' : hover || typing ? 'open' : notice && warned ? 'notice' : partial ? 'hearing' : running || state === 'executing' || state === 'thinking' ? 'working' : reply && (state === 'speaking' || reading) ? 'speaking' : task ? 'working' : showing && lastTask?.steps.length ? 'working' : session.starting ? 'preparing' : session.active ? 'ready' : 'rest'
+  const mode: Mode = approval ? 'asking' : hover || typing ? 'open' : notice && warned ? 'notice' : partial ? 'hearing' : running || state === 'executing' || state === 'thinking' ? 'working' : reply && (state === 'speaking' || reading) ? 'speaking' : task ? 'working' : showing && lastTask?.steps.length ? 'working' : offered || welcomed ? 'update' : session.starting ? 'preparing' : session.active ? 'ready' : 'rest'
 
   useEffect(() => {
     document.documentElement.lang = lang
@@ -119,6 +124,7 @@ function Notch() {
           {(mode === 'rest' || mode === 'ready') && <Head label={mode === 'ready' ? (offline ? t.offline : session.muted ? t.muted : t.states[state]) : ''} />}
           {mode === 'preparing' && <Preparing install={install} />}
           {mode === 'notice' && <p className="reply" role="alert" dir="auto">{notice}</p>}
+          {mode === 'update' && (offered ? <Update onLater={() => setLater(update.version)} /> : <p className="reply">{t.updated} <bdi>{updatedTo}</bdi></p>)}
           {mode === 'hearing' && <><p className="said" dir="auto" aria-live="polite">{partial}</p><Cards cards={cards} />{running && <Steps steps={[running]} />}</>}
           {mode === 'working' && <div className="work">{shown?.steps.length ? <Steps steps={shown.steps.slice(-4)} /> : <p><LoaderCircle className="turn" />{t.states[state]}</p>}<Stop /></div>}
           {mode === 'speaking' && <p className="reply" dir="auto">{reply!.text}</p>}
@@ -141,6 +147,7 @@ function Notch() {
               {(session.starting || fetching(install, 'speech') || fetching(install, 'brain')) && <Preparing install={install} />}
               <Cards cards={cards} />
               {shown && <Steps steps={shown.steps.slice(-4)} />}
+              {update.phase === 'ready' && <Update />}
               {typing && <Type onDone={() => setKeyboard(false)} />}
               <div className="buttons">
                 {session.active ? (
@@ -188,6 +195,19 @@ function Preparing({ install }: { install: UiState['install'] }) {
     <div className="fetch">
       <p><span>{t.fetching[group]}</span><b dir="ltr">{p.unpacking ? '' : `${(p.got / 1e9).toFixed(2)} / ${(p.total / 1e9).toFixed(2)} GB`}</b></p>
       <progress aria-label={t.fetching[group]} {...(p.unpacking ? {} : { value: p.got, max: p.total || 1 })} />
+    </div>
+  )
+}
+
+/** A new version waits here until the user has a moment for it. */
+function Update({ onLater }: { onLater?: () => void }) {
+  const t = useT()
+  const version = useStore((s) => s.update.version)
+  return (
+    <div className="update">
+      <p><b>{t.updateReady} <bdi>{version}</bdi></b><small>{t.updateReadyHint}</small></p>
+      <button className="yes" onClick={() => act(api.updates.install())}>{t.updateNow}</button>
+      {onLater && <button onClick={onLater}>{t.updateLater}</button>}
     </div>
   )
 }

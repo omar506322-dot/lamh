@@ -1,5 +1,5 @@
 /** Starts everything and connects it. No logic of its own beyond the session and the bridge to the windows. */
-import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { app, ipcMain, Menu, nativeImage, safeStorage, screen, shell, Tray, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
@@ -26,6 +26,7 @@ import { createRegistry } from './tools/registry'
 import { createReferenceTools } from './tools/reference'
 import { createUnrealTools } from './tools/unreal'
 import { createWindowsTools } from './tools/windows'
+import { createUpdater, type Engine } from './updates'
 import { createLocalVoice } from './voice/local'
 import { createWindows, type Windows } from './windows'
 
@@ -224,7 +225,18 @@ async function start(): Promise<void> {
   // Opened again while it is still closing: it starts anew right after.
   app.on('second-instance', () => { if (quitting) again = true; else void wake() })
 
-  const forwarded: (keyof BusEvents)[] = ['state', 'voice', 'intent', 'task', 'approval', 'approvalResolved', 'log', 'metric', 'cost', 'system', 'level', 'settings', 'session', 'runtimeInstall', 'health']
+  // ── New versions ──
+  const versionFile = join(data, 'version')
+  const lastVersion = existsSync(versionFile) ? readFileSync(versionFile, 'utf8') : ''
+  const updatedTo = app.isPackaged && lastVersion && lastVersion !== app.getVersion() ? app.getVersion() : null
+  if (app.isPackaged && lastVersion !== app.getVersion()) writeFileSync(versionFile, app.getVersion())
+  const updates = createUpdater({
+    load: app.isPackaged ? async () => new (await import('electron-updater')).NsisUpdater() as Engine : null,
+    bus, current: app.getVersion(), auto: () => settings().autoUpdate, busy: () => covered, quit,
+    log: (m, d) => trace('update', m, d)
+  })
+
+  const forwarded: (keyof BusEvents)[] = ['state', 'voice', 'intent', 'task', 'approval', 'approvalResolved', 'log', 'metric', 'cost', 'system', 'level', 'settings', 'session', 'runtimeInstall', 'update', 'health']
   for (const name of forwarded) bus.on(name, (payload) => windows.broadcast(`bus:${name}`, payload))
   bus.on('pointer', (p) => windows.pointer(p))
   let ownClickAt = 0
@@ -305,7 +317,7 @@ async function start(): Promise<void> {
   const interrupts = z.enum(['stop', 'pause', 'cancel', 'undo', 'takeover', 'replan', 'resume'])
   const providers = z.enum(['openai', 'gemini', 'anthropic', 'openrouter'])
 
-  handle('snapshot', [], () => ({ state: machine.state, tasks: orchestrator.tasks(), log: policy.audit.list(200).reverse(), approvals: policy.pending(), settings: settings(), cost: cost.summary(), keys: vault.status(), runtimeReady: runtime.ready('hearing'), session }))
+  handle('snapshot', [], () => ({ state: machine.state, tasks: orchestrator.tasks(), log: policy.audit.list(200).reverse(), approvals: policy.pending(), settings: settings(), cost: cost.summary(), keys: vault.status(), runtimeReady: runtime.ready('hearing'), session, update: updates.status, updatedTo }))
   handle('session.start', [], () => startSession().then(() => void complete().catch(complain)))
   handle('session.stop', [], stopSession)
   handle('session.reset', [], () => {
@@ -317,6 +329,9 @@ async function start(): Promise<void> {
   handle('sendText', [z.string().max(4000)], (text) => conversation.text(text))
   handle('setMuted', [z.boolean()], (muted) => { if (session.active) { if (muted) voice.stopListening(); setSession({ muted }) } })
   handle('installRuntime', [], () => runtime.install('hearing').then(complete))
+  handle('updates.check', [], () => updates.check())
+  handle('updates.install', [], () => updates.install())
+  handle('updates.notes', [], () => shell.openExternal('https://github.com/omar506322-dot/lamh/releases'))
   handle('interrupt', [interrupts], (kind) => orchestrator.interrupt(kind))
   handle('approve', [z.string(), z.boolean()], (id, approved) => {
     // The host never clicks on this app. Should a click of ours slip onto the button all the same, it is not the user's yes.
@@ -357,7 +372,9 @@ async function start(): Promise<void> {
     quitting = true
     const bye = Promise.allSettled([voice.stop(), blender.dispose(), browser.dispose(), mcp.dispose(), host.dispose(), brain.dispose()])
     void Promise.race([bye, new Promise((r) => setTimeout(r, 4000))]).finally(() => {
-      conversation.dispose(); orchestrator.dispose(); store.close(); if (again) app.relaunch(); app.exit(0)
+      conversation.dispose(); orchestrator.dispose(); store.close()
+      if (!updates.finish(again) && again) app.relaunch()
+      app.exit(0)
     })
   })
 
@@ -369,5 +386,6 @@ async function start(): Promise<void> {
   host.start().catch((e: Error) => trace('host', 'did not start', e))
   void mcp.sync()
   void wake()
+  updates.start()
   void registry.get('unreal.projects')!.run({}, { taskId: '', stepId: '', epoch: 0, signal: new AbortController().signal, log: () => {} }).then((r) => { projects = ((r.data as { projects?: { name: string }[] })?.projects ?? []).map((p) => p.name) }, () => {})
 }

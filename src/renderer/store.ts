@@ -25,12 +25,15 @@ export interface UiState {
   cost: CostSummary | null
   screen: BusEvents['screen'] | null
   offline: boolean
+  update: BusEvents['update']
+  /** The version this start is the first of, after an update. */
+  updatedTo: string | null
   notice: string | null
   /** The same words a second time are news again. */
   noticeAt: number
 }
 
-let state = { ready: false, state: 'idle', session: { active: false, muted: false, starting: false }, keys: {}, install: {}, partial: '', messages: [], tasks: [], log: [], approvals: [], cost: null, screen: null, offline: false, notice: null, noticeAt: 0, runtimeReady: false } as unknown as UiState
+let state = { ready: false, state: 'idle', session: { active: false, muted: false, starting: false }, keys: {}, install: {}, partial: '', messages: [], tasks: [], log: [], approvals: [], cost: null, screen: null, offline: false, update: { phase: 'off', current: '' }, updatedTo: null, notice: null, noticeAt: 0, runtimeReady: false } as unknown as UiState
 const listeners = new Set<() => void>()
 export const getState = () => state
 export function set(patch: Partial<UiState>) {
@@ -66,6 +69,7 @@ export async function connect() {
   api.on('approval', (a) => set({ approvals: [...state.approvals.filter((x) => x.id !== a.id), a] }))
   api.on('approvalResolved', ({ id }) => set({ approvals: state.approvals.filter((a) => a.id !== id) }))
   api.on('cost', (cost) => set({ cost }))
+  api.on('update', (update) => set({ update }))
   api.on('screen', (screen) => set({ screen }))
   api.on('runtimeInstall', (e) => {
     // One file that failed ends its whole group; the others would look as if they were still coming.
@@ -93,7 +97,7 @@ export async function connect() {
 
 export async function refresh() {
   const s = await api.snapshot()
-  set({ state: s.state, tasks: newest(s.tasks), log: s.log, approvals: s.approvals, settings: s.settings, cost: s.cost, keys: s.keys, runtimeReady: s.runtimeReady, session: s.session })
+  set({ state: s.state, tasks: newest(s.tasks), log: s.log, approvals: s.approvals, settings: s.settings, cost: s.cost, keys: s.keys, runtimeReady: s.runtimeReady, session: s.session, update: s.update, updatedTo: s.updatedTo })
 }
 
 /** Runs a bridge call and shows its failure instead of swallowing it. */

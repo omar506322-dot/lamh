@@ -15,10 +15,11 @@
     "host:build": "dotnet publish native/NexoraHost/NexoraHost.csproj -c Release -r win-x64 --self-contained false -o runtime/host",
     "runtime:fetch": "node scripts/fetch-runtime.mjs",
     "host:dist": "dotnet publish native/NexoraHost/NexoraHost.csproj -c Release -r win-x64 --self-contained true -o runtime/host-dist",
-    "dist": "npm run host:dist && npm run build && electron-builder --win nsis"
+    "dist": "npm run host:dist && npm run build && electron-builder --win nsis --publish never"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
+    "electron-updater": "^6.8.11",
     "playwright-core": "^1.66.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

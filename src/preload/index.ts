@@ -16,6 +16,7 @@ const api: NexoraApi = {
   setMuted: (muted) => call('setMuted', muted),
   reportLevel: (level) => ipcRenderer.send('nexora:level', level),
   installRuntime: () => call('installRuntime'),
+  updates: { check: () => call('updates.check'), install: () => call('updates.install'), notes: () => call('updates.notes') },
   diagnostics: () => call('diagnostics'),
   window: { showSettings: () => call('window.showSettings') },
   notch: { interactive: (on) => ipcRenderer.send('nexora:notch.interactive', on), focus: (on) => ipcRenderer.send('nexora:notch.focus', on) },

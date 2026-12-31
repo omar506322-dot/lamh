@@ -5,7 +5,7 @@ import { act, api, refresh, useStore, useT } from '../store'
 import { providerNames } from '../i18n'
 import { Activity } from './Activity'
 
-type Section = 'activity' | 'voice' | 'brain' | 'keys' | 'privacy' | 'memory' | 'cost' | 'tools' | 'debug'
+type Section = 'activity' | 'voice' | 'brain' | 'keys' | 'privacy' | 'memory' | 'cost' | 'tools' | 'updates' | 'debug'
 const patch = (p: Partial<Settings>) => act(api.settings.update(p))
 
 export function SettingsPanel() {
@@ -103,6 +103,11 @@ function Voice() {
       {missing && <p className="hint bad">{t.keyMissing}</p>}
       {v.provider === 'gemini-live' && <p className="hint">{t.geminiFreeNote}</p>}
       {v.provider === 'local' && <Runtime />}
+      {v.provider === 'local' && (
+        <Row label={t.hearingBy} hint={t.hearingHint}>
+          <select value={v.hearing} onChange={(e) => set({ hearing: e.target.value as Settings['voice']['hearing'] })}>{(['auto', 'gemini', 'local'] as const).map((h) => <option key={h} value={h} disabled={h === 'gemini' && !keys.gemini}>{t.hearings[h]}</option>)}</select>
+        </Row>
+      )}
       <Row label={t.voice}>
         <select value={v.voiceId[v.provider]} onChange={(e) => set({ voiceId: { ...v.voiceId, [v.provider]: e.target.value } })}>{VOICES[v.provider].map((x) => <option key={x}>{x}</option>)}</select>
       </Row>
@@ -115,6 +120,7 @@ function Voice() {
         <select value={v.outputDeviceId} onChange={(e) => set({ outputDeviceId: e.target.value })}><option value="default">{t.systemDefault}</option>{options('audiooutput').map((d) => <option key={d.deviceId} value={d.deviceId}>{d.label}</option>)}</select>
       </Row>
       <Slider label={t.sensitivity} hint={t.sensitivityHint} value={v.sensitivity} min={0} max={1} step={0.05} onCommit={(sensitivity) => set({ sensitivity })} />
+      <Toggle label={t.ignorePc} hint={t.ignorePcHint} value={v.ignorePcSound} onChange={(ignorePcSound) => set({ ignorePcSound })} />
       <Toggle label={t.noise} value={v.noiseSuppression} onChange={(noiseSuppression) => set({ noiseSuppression })} />
       <Toggle label={t.echo} value={v.echoCancellation} onChange={(echoCancellation) => set({ echoCancellation })} />
       <Row label={t.language}><select value={s.uiLanguage} onChange={(e) => patch({ uiLanguage: e.target.value as Settings['uiLanguage'] })}><option value="ar">العربية</option><option value="en">English</option></select></Row>
@@ -261,6 +267,25 @@ function Tools() {
   )
 }
 
+function Updates() {
+  const t = useT()
+  const u = useStore((s) => s.update)
+  const auto = useStore((s) => s.settings.autoUpdate)
+  const working = u.phase === 'checking' || u.phase === 'downloading'
+  return (
+    <>
+      <Row label={t.version}><b dir="ltr">{u.current}</b></Row>
+      <Toggle label={t.updateAuto} hint={t.updateAutoHint} value={auto} onChange={(autoUpdate) => patch({ autoUpdate })} />
+      <p className={`hint ${u.phase === 'failed' ? 'bad' : u.phase === 'latest' || u.phase === 'ready' ? 'ok' : ''}`} role="status">{u.error ?? t.updatePhases[u.phase]} {u.version && <bdi>{u.version}</bdi>}</p>
+      {u.phase === 'downloading' && <progress aria-label={t.updatePhases.downloading} value={u.percent} max={100} />}
+      <div className="row">
+        {u.phase === 'ready' ? <button className="yes" onClick={() => act(api.updates.install())}>{t.updateNow}</button> : <button disabled={working || u.phase === 'off'} onClick={() => act(api.updates.check())}>{t.updateCheck}</button>}
+        <button onClick={() => act(api.updates.notes())}>{t.whatsNew}</button>
+      </div>
+    </>
+  )
+}
+
 function Debug() {
   const t = useT()
   const debug = useStore((s) => s.settings.debug)
@@ -288,4 +313,4 @@ function Debug() {
   )
 }
 
-const views: Record<Section, () => ReactNode> = { activity: Activity, voice: Voice, brain: Brain, keys: Keys, privacy: Privacy, memory: Memory, cost: Cost, tools: Tools, debug: Debug }
+const views: Record<Section, () => ReactNode> = { activity: Activity, voice: Voice, brain: Brain, keys: Keys, privacy: Privacy, memory: Memory, cost: Cost, tools: Tools, updates: Updates, debug: Debug }

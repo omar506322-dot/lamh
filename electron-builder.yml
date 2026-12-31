@@ -18,4 +18,5 @@ nsis:
   createDesktopShortcut: true
   shortcutName: LAMH
   deleteAppDataOnUninstall: false
-publish: null
+# Written into the app, so that it knows where to look for new versions. Uploading stays a step of its own.
+publish: { provider: github, owner: omar506322-dot, repo: lamh }
