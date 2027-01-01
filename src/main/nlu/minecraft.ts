@@ -129,6 +129,59 @@ export function minecraft(t: readonly Token[], from: number, end: number, head: 
   return world(w, head, verb, own) ?? play(w, head, verb, named, inGame, own) ?? sky(w, head, own) ?? goOn(w, own) ?? take(w, head) ?? change(w, head, own, t, from) ?? build(w, head, verb)
 }
 
+const UNREAL: Partial<Record<MinecraftCommand['tool'], [tool: 'unreal.build' | 'unreal.rebuild' | 'unreal.undo', allowed: RegExp]>> = {
+  'minecraft.build': ['unreal.build', /^(design|size|floors|walls|roof|trim|floor|base|accent)$/],
+  // "كبّره" may mean any object of the level, so only what a building alone has is settled here.
+  'minecraft.change': ['unreal.rebuild', /^(floors|addFloors|walls|roof|trim|floor|base|accent)$/],
+  'minecraft.undo': ['unreal.undo', /^$/]
+}
+export interface UnrealCommand { tool: 'unreal.build' | 'unreal.rebuild' | 'unreal.undo' | 'unreal.import'; args: Record<string, unknown>; lemma: Lemma; openEnded?: boolean }
+/** The same buildings, put up in an open Unreal level: "ابنِ قلعة" in front of the editor, or "… في Unreal" anywhere. */
+export function unrealBuilding(t: readonly Token[], from: number, end: number, head: MinecraftHead, text: string, inFront: boolean): UnrealCommand[] | null {
+  const words: Token[] = t.slice(0, from)
+  let named = false
+  for (let i = from; i < end; i++) {
+    const app = t[i]!.quoted ? null : L.APPS.match(t, i, end)
+    if (app?.value !== 'Unreal') { words.push(t[i]!); continue }
+    if (words.length > from && /^(في|علي|ع|جوا|داخل|in|on)$/.test(words.at(-1)!.n)) words.pop()
+    named = true
+    i += app.len - 1
+  }
+  if (!named && !inFront) return null
+  const found = minecraft(words, from, words.length, head, text, true)
+  const out = found?.map(({ tool, args, ...rest }): UnrealCommand | null => {
+    const [to, allowed] = UNREAL[tool] ?? []
+    return to && Object.keys(args).every((k) => allowed!.test(k)) && (to !== 'unreal.build' || (args.design && args.design !== 'pixel_art')) ? { ...rest, tool: to, args } : null
+  })
+  return out?.every((c) => c !== null) ? (out as UnrealCommand[]) : null
+}
+
+const BRING = /^(?:و|ف)?(?:استورد|انقل|نقل|صدر|ودي|حول|دخل|ارسل|ابعث|جيب|هات|import|bring|send|export|move)(ه|ها|هم|لي|لي?ه|لي?ها)?$/
+const MODEL = /^(?:ال)?(?:مجسم|موديل|نموذج|تصميم|شكل|مشهد|شغل|it|this|model)$/
+/** "… وانقلها إلى أنريل" begins something new, although "move" alone is no verb of the grammar. */
+export const startsBringing = (t: readonly Token[], i: number, end: number): boolean => {
+  if (!BRING.test(t[i]?.n ?? '') || t[i]!.quoted) return false
+  for (let j = i + 1; j < Math.min(end, i + 7); j++) if (L.APPS.match(t, j, end)?.value === 'Unreal') return true
+  return false
+}
+/** "انقله إلى أنريل": what is open in Blender goes into the level. A file or a folder that is named goes the usual way. */
+export function bringing(t: readonly Token[], from: number, end: number, fromBlender: boolean): UnrealCommand[] | null {
+  const verb = BRING.exec(t[from]?.n ?? '')
+  if (!verb) return null
+  let object = !!verb[1]?.match(/(?:ه|ها|هم)$/)
+  let blender = false
+  let to = false
+  for (let i = from + 1; i < end; i++) {
+    const app = t[i]!.quoted ? null : L.APPS.match(t, i, end)
+    if (app?.value === 'Unreal') { to = true; i += app.len - 1 }
+    else if (app?.value === 'Blender') { blender = true; i += app.len - 1 }
+    else if (MODEL.test(t[i]!.n) && !object) object = true
+    else if (!/^(?:من|الي|ل|في|علي|ع|جوا|داخل|هذا|هاد|هاي|هذه|اللي|الذي|from|to|into|in|the)$/.test(t[i]!.n)) return null
+  }
+  // Without Blender in front or in the sentence, "انقله" may be about anything.
+  return to && (blender || (object && fromBlender)) ? [{ tool: 'unreal.import', args: {}, lemma: 'make' }] : null
+}
+
 /** A cursor that gives up on the first word nobody asked for. */
 class Words {
   i = 0

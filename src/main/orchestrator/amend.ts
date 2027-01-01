@@ -18,6 +18,7 @@ export const createsObject = (tool: string): boolean => Object.hasOwn(SLOTS, too
 /** Blender changes that blender.undo takes back. Nothing else has an undo tool. */
 export const undoCall = (tool: string): Call | null =>
   tool === 'minecraft.build' || tool === 'minecraft.change' ? { tool: 'minecraft.undo', args: {} } :
+  ['unreal.add', 'unreal.build', 'unreal.rebuild', 'unreal.change', 'unreal.remove', 'unreal.light', 'unreal.import'].includes(tool) ? { tool: 'unreal.undo', args: {} } :
   createsObject(tool) || ['blender.set_look', 'blender.transform', 'blender.lighting', 'blender.camera'].includes(tool) ? { tool: 'blender.undo', args: {} } : null
 
 const scaleSize = (size: unknown, by: unknown): unknown =>
@@ -58,6 +59,8 @@ export function followUps(target: string, patch: Args): Call[] {
 
 /** The recogniser changed its mind about the arguments of a step that already ran: the calls that correct the outcome. */
 export function correctRun(tool: string, args: Args, patch: Args): Call[] {
+  // "ابنِ قلعة… بسقف أزرق": the castle that stands is changed, not joined by a second one.
+  if (tool === 'unreal.build') return 'design' in patch || 'beside' in patch || 'side' in patch ? [{ tool: 'unreal.undo', args: {} }, { tool, args: { ...args, ...patch } }] : [{ tool: 'unreal.rebuild', args: patch }]
   const slots = SLOTS[tool]
   if (!slots) return [{ tool, args: { ...args, ...patch } }]
   const direct = slots.all!.includes('')

@@ -24,6 +24,8 @@ export interface McpHub {
   sync(): Promise<void>
   /** Tries a server now instead of at its next retry, e.g. when Unreal has just opened. */
   poke(id: string): void
+  /** For LAMH's own tools, which judge and word what they do themselves. Waits a moment for a server that is just starting. */
+  call(id: string, tool: string, args: Record<string, unknown>, signal: AbortSignal): Promise<{ text: string; image?: string; failed: boolean } | null>
   status(): { id: string; connected: boolean; tools: number; error?: string }[]
   dispose(): Promise<void>
 }
@@ -171,6 +173,15 @@ export function createMcpHub({ getSettings, registry, bus, retryMs = 15_000 }: {
         called.add(id)
         void hub.sync()
       }
+    },
+    async call(id, tool, args, signal) {
+      for (let i = 0; i < 20 && !links.get(id)?.client && !signal.aborted; i++) { if (i % 5 === 0) hub.poke(id); await new Promise((r) => setTimeout(r, 200)) }
+      const client = links.get(id)?.client
+      if (!client) return null
+      const raw = await client.callTool({ name: tool, arguments: args }, undefined, { signal, timeout: CALL_TIMEOUT })
+      const parts = raw.content as { type: string; text?: string; data?: string; mimeType?: string }[]
+      const image = parts.find((p) => p.type === 'image')
+      return { text: parts.map((p) => p.text ?? '').join('\n'), failed: !!raw.isError, ...(image && { image: `data:${image.mimeType};base64,${image.data}` }) }
     },
     status: () => [...links.values()].map((l) => ({ id: l.config.id, connected: !!l.client, tools: l.tools, ...(l.error !== undefined && { error: l.error }) })),
     async dispose() { await Promise.all([...links.values()].map(close)) }

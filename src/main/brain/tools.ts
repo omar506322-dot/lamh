@@ -75,6 +75,9 @@ function topicsOf(text: string, context: string): typeof TOPICS {
   const named = findPrograms(text, null)
   const inFront = findPrograms('', frontWindow(context))
   const byHand = named.some((p) => !TOOLED.has(p.id)) || (!named.length && inFront.some((p) => MODELLERS.has(p.id) || (!topics.length && !TOOLED.has(p.id))))
+  // "مكعب" in front of an open level is meant for the level.
+  const unreal = TOPICS.find((t) => t.prefixes.includes('unreal.'))!
+  if ((named.length ? named : inFront).some((p) => p.id === 'Unreal Engine') && !named.some((p) => p.id === 'Blender')) topics = [unreal, ...topics.filter((t) => t !== unreal && !t.prefixes.includes('blender.'))]
   if (byHand) {
     if (!named.some((p) => TOOLED.has(p.id))) topics = topics.filter((t) => !t.prefixes.includes('blender.') && !t.prefixes.includes('unreal.'))
     if (!topics.includes(BY_HAND)) topics.push(BY_HAND)
@@ -90,6 +93,8 @@ const OTHERWISE = ['window.list', 'window.state', 'ui.read', 'ui.act', 'input.ty
 
 /** A small model likes to finish with these although nobody asked. It is offered them only when the request speaks of them. */
 const ON_REQUEST: Record<string, RegExp> = {
+  'unreal.light': words('إضاءة|ضوء|ضو|نور|شمس|غروب|ليل|نهار|صباح|أجواء|light|sun|sunset|night|day|morning'),
+  'unreal.play': words('شغل|العب|لعب|جرب|ابدأ|اوقف|وقف|play|start|stop|run'),
   'blender.lighting': words('إضاءة|ضوء|ضو|نور|غروب|ليل|نهار|استوديو|درامي|أجواء|light|sunset|night|mood'),
   'blender.camera': words('كاميرا|كميرا|زاوية|تصوير|camera|angle'),
   'blender.render': words('رندر|ريندر|صورة|صور|render|image|picture|photo'),
@@ -115,7 +120,9 @@ export function selectTools(registry: ToolRegistry, text: string, context: strin
   const said = normalize(text)
   // For a small model every tool that was not asked for is a chance to pick the wrong one.
   const small = limit < 40
-  const all = registry.list().filter((s) => !small || ON_REQUEST[s.name]?.test(said) !== false)
+  // Unreal's own generic tools need long nested arguments; a small model gets LAMH's simple ones, and can still find the others.
+  const simple = small && !!registry.get('unreal.add')
+  const all = registry.list().filter((s) => (!small || ON_REQUEST[s.name]?.test(said) !== false) && !(simple && s.name.startsWith('mcp.unreal.')))
   // Tools that come and go stand last, so that the part before them stays the same and is not processed again.
   const steady = (a: ToolSpec, b: ToolSpec): number => rankOf(a) - rankOf(b)
   if (all.length <= limit) return all.sort(steady)

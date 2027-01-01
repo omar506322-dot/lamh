@@ -892,7 +892,7 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
       const extension = `.${args.format}`
       const output = destination(args.path, extension, stem())
       await mkdir(dirname(output), { recursive: true })
-      const data = await runJob({ job: 'export', format: args.format, output }, ctx, 10 * 60_000)
+      const data = await runJob({ job: 'export', format: args.format, output, ...('unreal' in args && { unreal: true }) }, ctx, 10 * 60_000)
       const written = await readFile(output)
       const glb = args.format === 'glb' ? inspectGlb(written) : null
       ownFiles.add(key(output))

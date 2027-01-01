@@ -126,8 +126,70 @@ export const catalog = {
   // ── References ──
   'reference.find': { title: { ar: 'البحث عن مراجع', en: 'Find references' }, description: 'Look up a real or well-known thing (building, vehicle, animal, character, style, product) before building it: what it looks like, real proportions, colours and a picture. Not for things the user imagined.', input: z.object({ subject: z.string().describe('its usual name, English when it has one'), want: z.string().optional().describe('what matters for the build, e.g. height and materials') }), risk: 'read' },
   // ── Unreal ──
-  'unreal.open': { title: { ar: 'فتح مشروع Unreal', en: 'Open Unreal project' }, description: 'Open a .uproject by name or path with its engine version. Editing the level goes through the Unreal MCP tools (mcp.unreal.*).', input: z.object({ project: z.string().optional() }), risk: 'reversible', resource: 'unreal' },
-  'unreal.projects': { title: { ar: 'مشاريع Unreal', en: 'Unreal projects' }, description: 'List the .uproject files found on this PC.', input: z.object({}), risk: 'read' }
+  'unreal.open': { title: { ar: 'فتح مشروع Unreal', en: 'Open Unreal project' }, description: 'Open a .uproject by name or path with its engine version. The other unreal.* tools work in the project opened this way.', input: z.object({ project: z.string().optional() }), risk: 'reversible', resource: 'unreal' },
+  'unreal.projects': { title: { ar: 'مشاريع Unreal', en: 'Unreal projects' }, description: 'List the .uproject files found on this PC.', input: z.object({}), risk: 'read' },
+  'unreal.add': {
+    title: { ar: 'إضافة إلى مشهد Unreal', en: 'Add to the Unreal level' },
+    description: 'Put shapes, lights or a camera into the open level, on the ground in front of the view. All lengths in metres; size = [width, depth, height]; at = [right, forward, height of its bottom above the ground]. ' +
+      'Many equal ones: one object with count, and gap = the free space between two neighbours. Something made of several shapes (table, lamp, tree, car): `group` is its name and each object is one of its parts.\n' +
+      'Three red balls: {"objects":[{"shape":"sphere","name":"كرة","color":"#c1121f","count":3}]}\n' +
+      'Wooden table: {"group":"طاولة","objects":[{"shape":"cube","size":[1.6,0.9,0.06],"at":[0,0,0.72],"color":"#7b4a24"},{"shape":"cube","size":[0.08,0.08,0.72],"at":[-0.7,-0.35,0],"color":"#7b4a24","count":2,"gap":1.32,"rows":2,"rowGap":0.62}]}',
+    input: z.object({
+      objects: z.array(z.object({
+        shape: z.enum(['cube', 'sphere', 'cylinder', 'cone', 'light', 'camera', 'player_start']),
+        name: z.string().min(1).max(40).optional().describe('Arabic, one or two words'),
+        size: z.tuple([z.number().positive().max(500), z.number().positive().max(500), z.number().positive().max(500)]).optional().describe('1 1 1 when not said'),
+        at: vec3.optional().describe('only when a place matters'),
+        color: color.optional(),
+        finish: z.enum(['matte', 'glossy', 'metal', 'glass', 'glow']).optional(),
+        turn: z.number().optional().describe('degrees'),
+        count: z.number().int().min(1).max(60).optional(),
+        gap: z.number().min(0).max(100).optional(),
+        rows: z.number().int().min(1).max(20).optional(),
+        rowGap: z.number().min(0).max(100).optional()
+      })).min(1).max(40),
+      group: z.string().min(1).max(40).optional(),
+      beside: z.string().max(60).optional().describe('name of an object in the level to place it by'),
+      side: z.enum(['left', 'right', 'front', 'behind', 'on']).optional()
+    }),
+    risk: 'reversible', resource: 'unreal'
+  },
+  'unreal.build': {
+    title: { ar: 'البناء في Unreal', en: 'Build in Unreal' },
+    description: 'Put up a ready building in the open level: house, castle, tower, bridge, mosque, ship, garden… Materials as colours or names.',
+    input: z.object({
+      design: minecraftDesign, size: minecraftSize.optional(), floors: z.number().int().min(1).max(8).optional(), ...minecraftLook,
+      beside: z.string().max(60).optional().describe('name of an object in the level to place it by'), side: z.enum(['left', 'right', 'front', 'behind']).optional()
+    }),
+    risk: 'reversible', resource: 'unreal'
+  },
+  'unreal.import': {
+    title: { ar: 'النقل من Blender إلى Unreal', en: 'Bring from Blender into Unreal' },
+    description: 'Bring the model that is open in Blender now into the open Unreal level, with its colours and textures, as one object. First build it with the blender.* tools. Or `file`: a model file (.fbx, .obj) on this PC.',
+    input: z.object({
+      name: z.string().min(1).max(40).optional().describe('Arabic, one or two words: what it is'),
+      file: z.string().max(400).optional(),
+      beside: z.string().max(60).optional().describe('name of an object in the level to place it by'), side: z.enum(['left', 'right', 'front', 'behind', 'on']).optional()
+    }),
+    risk: 'reversible', resource: 'unreal'
+  },
+  'unreal.rebuild': {
+    title: { ar: 'تعديل البناء في Unreal', en: 'Change the Unreal building' },
+    description: 'Change the last building of unreal.build: only what is named changes. scale and taller are factors (1.4 bigger, 0.7 smaller).',
+    input: z.object({ scale: z.number().min(0.4).max(3).optional(), taller: z.number().min(0.4).max(3).optional(), size: minecraftSize.optional(), floors: z.number().int().min(1).max(8).optional(), addFloors: z.number().int().min(-7).max(7).optional(), ...minecraftLook }),
+    risk: 'reversible', resource: 'unreal'
+  },
+  'unreal.change': {
+    title: { ar: 'تعديل في مشهد Unreal', en: 'Change Unreal objects' },
+    description: 'Move, turn, resize, recolour or rename objects of the level. Without names: the ones made or changed last. move = [right, forward, up] in metres, scale is a factor (2 = twice as big), turn in degrees.',
+    input: z.object({ names: z.array(z.string().min(1).max(60)).max(20).optional(), move: vec3.optional(), scale: z.number().min(0.01).max(100).optional(), turn: z.number().optional(), color: color.optional(), finish: z.enum(['matte', 'glossy', 'metal', 'glass', 'glow']).optional(), rename: z.string().min(1).max(60).optional() }),
+    risk: 'reversible', resource: 'unreal'
+  },
+  'unreal.remove': { title: { ar: 'حذف من مشهد Unreal', en: 'Remove Unreal objects' }, description: 'Remove objects from the level by name; without names, the ones made last. It can be undone.', input: z.object({ names: z.array(z.string().min(1).max(60)).max(20).optional() }), risk: 'reversible', resource: 'unreal' },
+  'unreal.undo': { title: { ar: 'تراجع في Unreal', en: 'Undo in Unreal' }, description: 'Take back the last LAMH change in Unreal.', input: z.object({}), risk: 'reversible', usesInput: true, resource: 'unreal' },
+  'unreal.light': { title: { ar: 'إضاءة مشهد Unreal', en: 'Light the Unreal level' }, description: 'Set the sun of the level: time of day.', input: z.object({ mood: z.enum(['morning', 'day', 'sunset', 'night']) }), risk: 'reversible', resource: 'unreal' },
+  'unreal.look': { title: { ar: 'النظر إلى مشهد Unreal', en: 'Look at the Unreal level' }, description: 'The names, places and sizes of what is in the open level, and a picture of the view.', input: z.object({ name: z.string().max(60).optional().describe('only objects with this in their name') }), risk: 'read', resource: 'unreal' },
+  'unreal.play': { title: { ar: 'تجربة اللعب في Unreal', en: 'Play in Unreal' }, description: 'Start playing the level inside the editor, or stop it.', input: z.object({ stop: z.boolean().optional() }), risk: 'reversible', resource: 'unreal' }
 } as const satisfies Record<string, Entry>
 
 export type ToolName = keyof typeof catalog

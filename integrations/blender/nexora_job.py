@@ -33,6 +33,7 @@ def cycles_device(scene):
                 device.use = device.type == kind
             scene.cycles.device = "GPU"
             return f"{kind} {cards[0].name}", kind
+    # These are a handful of flat images: on the processor they are done before the graphics card has loaded its kernels.
     scene.cycles.device = "CPU"
     return "CPU", None
 
@@ -125,7 +126,7 @@ def bake_textures(meshes, size):
     """
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
-    cycles_device(scene)
+    scene.cycles.device = "CPU"
     scene.cycles.samples = 4
     scene.cycles.use_denoising = False
     by_material = {}
@@ -255,7 +256,8 @@ def export(job):
     if kind == "glb":
         bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, export_apply=True, export_animations=False, export_cameras=False, export_lights=False, export_attributes=False)
     elif kind == "fbx":
-        bpy.ops.export_scene.fbx(filepath=path, use_selection=True, path_mode="COPY", embed_textures=True, apply_scale_options="FBX_SCALE_ALL", mesh_smooth_type="FACE", bake_anim=False, add_leaf_bones=False)
+        # Unreal reads the numbers of the file as centimetres and ignores the unit that is written in it.
+        bpy.ops.export_scene.fbx(filepath=path, use_selection=True, path_mode="COPY", embed_textures=True, apply_scale_options="FBX_SCALE_NONE" if job.get("unreal") else "FBX_SCALE_ALL", mesh_smooth_type="FACE", bake_anim=False, add_leaf_bones=False)
     elif kind == "obj":
         bpy.ops.wm.obj_export(filepath=path, export_selected_objects=True, export_materials=True, path_mode="COPY")
     elif kind == "stl":

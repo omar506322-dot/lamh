@@ -27,6 +27,7 @@ import { createMinecraftTools } from './tools/minecraft'
 import { createRegistry } from './tools/registry'
 import { createReferenceTools } from './tools/reference'
 import { createUnrealTools } from './tools/unreal'
+import { createUnrealSceneTools } from './tools/unreal-scene'
 import { createWindowsTools } from './tools/windows'
 import { createUpdater, type Engine } from './updates'
 import { createLocalVoice } from './voice/local'
@@ -92,6 +93,7 @@ async function start(): Promise<void> {
     ...createWindowsTools({ host, bus, roots }),
     ...createFileTools({ host, trash: (p) => shell.trashItem(p), openPath: (p) => shell.openPath(p), roots }),
     ...createUnrealTools({ host, folders: roots, onOpened: () => mcp.poke('unreal') }),
+    ...createUnrealSceneTools({ call: mcp.call, host, fromBlender: (ctx) => registry.get('blender.export')!.run({ format: 'fbx', unreal: true } as { format: 'fbx' }, ctx) }),
     ...blender.tools, ...minecraft.tools, ...browser.tools, ...createReferenceTools()
   ]) registry.register(tool)
 

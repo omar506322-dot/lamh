@@ -7,7 +7,7 @@ import type { ToolName } from '@shared/tool-catalog'
 import { KNOWN_APPS } from '../host/apps'
 import * as L from './lexicon'
 import { matchVerb, type Lemma, type Lexicon } from './lexicon'
-import { beforeBuild, finishesBuild, minecraft } from './minecraft'
+import { beforeBuild, bringing, finishesBuild, minecraft, startsBringing, unrealBuilding } from './minecraft'
 import { nounForms, normalize, parseNumber, tokenize, type Token } from './normalize'
 import { bestName, soundsLike, type NameCandidate } from './sounds'
 
@@ -769,7 +769,8 @@ function parseClause(t: readonly Token[], from: number, end: number, asked: bool
   const ctx: Ctx = { ...x, pronoun: h.pronoun, verb: h.lemma !== null }
   const cur = (i: number) => new Cur(t, i, end, text)
   const head = h.lemma || !h.correction ? h : { ...h, lemma: previous }
-  let commands: Out = minecraft(t, h.lemma ? h.i + 1 : h.i, end, head, text, x.domain === 'minecraft')?.map(({ tool, args, lemma, openEnded }) => ({ ...act(lemma, tool, args), ...(openEnded && { openEnded }) }) as Command) ?? null
+  const first = h.lemma ? h.i + 1 : h.i
+  let commands: Out = (minecraft(t, first, end, head, text, x.domain === 'minecraft') ?? unrealBuilding(t, first, end, head, text, x.domain === 'unreal') ?? bringing(t, h.lemma ? h.i : first, end, x.domain === 'blender' || x.object !== null))?.map(({ tool, args, lemma, openEnded }) => ({ ...act(lemma, tool, args), ...(openEnded && { openEnded }) }) as Command) ?? null
   if (commands) { /* said to the game */ }
   else if (h.lemma) commands = handle(h.lemma, cur(h.i + 1), ctx)
   else {
@@ -788,7 +789,7 @@ function startsClause(t: readonly Token[], i: number, end: number): boolean {
   if (i >= end || t[i]!.quoted) return false
   const next = L.NEXT.match(t, i, end)
   if (next && i + next.len < end) return startsClause(t, i + next.len, end)
-  if (matchVerb(t[i]) || L.INTERRUPTS.match(t, i, end) || L.REPLACE.match(t, i, end) || L.QUESTION.match(t, i, end)) return true
+  if (startsBringing(t, i, end) || matchVerb(t[i]) || L.INTERRUPTS.match(t, i, end) || L.REPLACE.match(t, i, end) || L.QUESTION.match(t, i, end)) return true
   if (L.NEGATION.match(t, i, end)) return true
   const preface = L.PREFACE.match(t, i, end)
   return preface ? i + preface.len >= end || startsClause(t, i + preface.len, end) : false
@@ -873,7 +874,7 @@ export function parse(text: string, env: GrammarEnv): Parsed {
       const next = L.NEXT.match(t, j, hard)
       if (next && startsClause(t, j + next.len, hard)) { end = j; break }
       const verb = matchVerb(tok)
-      if (verb?.conj) { end = j; break }
+      if (verb?.conj || startsBringing(t, j, hard)) { end = j; break }
       if (/^و(لا|بدون|بلاش)$/.test(tok.n)) { end = j; break }
       if (free) continue
       const stop = L.INTERRUPTS.match(t, j, hard)

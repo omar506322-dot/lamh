@@ -59,7 +59,7 @@ export interface OrchestratorOptions {
 /** How long a cancelled tool may keep its resource while it winds down. The epoch already keeps its commands out. */
 const WIND_DOWN_MS = 3000
 /** Repeating these after an interrupted attempt leaves the same result as running them once. */
-const REPEATABLE: ReadonlySet<string> = new Set(['app.open', 'window.focus', 'window.state', 'file.open', 'browser.open', 'browser.search', 'blender.open', 'blender.set_look', 'blender.lighting', 'blender.camera', 'unreal.open', 'minecraft.build', 'minecraft.change'])
+const REPEATABLE: ReadonlySet<string> = new Set(['app.open', 'window.focus', 'window.state', 'file.open', 'browser.open', 'browser.search', 'blender.open', 'blender.set_look', 'blender.lighting', 'blender.camera', 'unreal.open', 'unreal.build', 'unreal.light', 'minecraft.build', 'minecraft.change'])
 const INTERRUPTED = 'interrupted'
 /** "كمّل" means what was just paused; for anything older the user presses the button of the task they see. */
 const RESUME_MS = 10 * 60_000

@@ -8,14 +8,11 @@ import { createBuilder } from '../minecraft/builder'
 import type { Design } from '../minecraft/designs'
 import { gamePlaces, type GamePlaces } from '../minecraft/game'
 import type { Pace } from '../minecraft/hands'
+import { DESIGN_NAMES as NAMES } from '../minecraft/names'
 import { MODE_NAMES } from '../minecraft/menus'
 
 export interface MinecraftToolOptions { host: HostClient; bus: Bus; now?: () => number; /** Where games keep their files; tests give their own. */ places?: GamePlaces; pace?: Pace; tick?: number }
 
-const NAMES: Record<Design, string> = {
-  house: 'بيت حديث', cottage: 'بيت', castle: 'قلعة', tower: 'برج', bridge: 'جسر', pyramid: 'هرم', pagoda: 'معبد ياباني', mosque: 'مسجد', lighthouse: 'منارة', ship: 'سفينة', statue: 'تمثال', pixel_art: 'رسمة بكسل',
-  garden: 'حديقة', pool: 'مسبح', farm: 'مزرعة', fountain: 'نافورة', wall: 'سور'
-}
 const SIZE = { small: 'صغير', medium: '', large: 'كبير', huge: 'ضخم' } as const
 const FEMININE = new Set<Design>(['castle', 'lighthouse', 'ship', 'pixel_art', 'garden', 'farm', 'fountain'])
 const said = (m: string | undefined): string => (m ? findMaterial(m)?.ar ?? m : '')
