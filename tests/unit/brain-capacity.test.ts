@@ -18,6 +18,15 @@ describe('the model takes only what the PC can spare', () => {
     expect(plan({})).toMatchObject({ size: 'full', context: 12_288, eyes: true, ahead: true, keepVramMb: 1_536 })
     expect(plan({ blender: true })).toMatchObject({ size: 'full', keepVramMb: 512 })
   })
+  it('adds the helper only where it pushes nothing off the card', () => {
+    const helped = (r: Partial<Room>) => planFor(room(r), 2_900, 350, 420)
+    expect(helped({ freeVramMb: 7_600 })).toMatchObject({ size: 'full', draft: true, keepVramMb: 1_024 })
+    // With the large hearing model already there.
+    expect(helped({ freeVramMb: 5_900 })).toMatchObject({ draft: true })
+    expect(helped({ freeVramMb: 5_600 })).toMatchObject({ size: 'full', draft: false, keepVramMb: 1_536 })
+    expect(helped({ freeVramMb: 6_500, game: true })).toMatchObject({ draft: false, keepVramMb: 2_560 })
+    expect(plan({ freeVramMb: 7_600 })).toMatchObject({ draft: false })
+  })
   it('a crowded card gets the small setup', () => {
     expect(plan({ freeVramMb: 3_700 })).toMatchObject({ size: 'small', eyes: false, context: 8_192, ahead: false })
   })

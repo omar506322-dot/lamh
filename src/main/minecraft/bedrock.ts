@@ -187,14 +187,25 @@ export function createLinkConsole(link: GameLink, dialect: Dialect, paceMs: numb
   }
 }
 
+const CLOSING_MS = 450
+
 /** Typing without hearing: every command counts as sent, none as confirmed. */
 export function createTypedConsole(chat: Chat, dialect: Dialect): Console {
+  let sent = 0
   return {
     dialect,
     confirms: false,
     begin: (command, ctx) => chat.write(command, ctx),
-    async send(ctx) { await chat.send(ctx); await pause(70, ctx.signal) },
-    hear: async () => null
+    // Measured in 1.26.71: until the chat has faded away (between 350 and 450 ms) the key that opens it does nothing.
+    async send(ctx) { await chat.send(ctx); await pause(CLOSING_MS, ctx.signal) },
+    async reads(what, ctx) { await pause(150, ctx.signal); return (await chat.seen(ctx)).some((line) => what.test(line)) },
+    async hear(_, ctx) {
+      // The screen is all there is to hear with. Looking once in a while is enough to notice that nothing works.
+      if (++sent % 20 !== 3) return null
+      const wrong = (await chat.seen(ctx)).filter((line) => /no targets match|cheats aren.?t enabled|unknown command|syntax error/i.test(line))
+      if (wrong.length < 2) return null
+      throw /cheats/i.test(wrong[0]!) ? new Trouble(CHEATS_BEDROCK, 'cheats') : new Trouble(`ترفض ماينكرافت الأوامر: «${wrong.at(-1)!}». توقفت كي لا أملأ الدردشة.`, 'silent')
+    }
   }
 }
 
@@ -202,10 +213,22 @@ export function createTypedConsole(chat: Chat, dialect: Dialect): Console {
 export async function connectBedrock(link: GameLink, chat: Chat, ctx: ToolContext, tell: (text: string) => void, waitMs = 25_000): Promise<boolean> {
   if (!link.connected) {
     const address = await link.listen()
-    tell('ستسألك ماينكرافت إن كنت تثق بالاتصال: هذا أنا، من الجهاز نفسه، لأعرف نتيجة كل أمر. وافق عليه من داخل اللعبة.')
+    tell('اضغط «I trust this server» في اللعبة: هذا أنا، من جهازك نفسه. بهذا أبني أسرع بكثير وأعرف نتيجة كل أمر.')
     await chat.write(`connect ${address}`, ctx)
     await chat.send(ctx)
-    if (!(await link.arrived(waitMs, ctx.signal))) return false
+    let asked = false
+    for (const until = Date.now() + waitMs; !(await link.arrived(700, ctx.signal)); ) {
+      const lines = await chat.seen(ctx)
+      if (lines.some((line) => /cheats aren.?t enabled/i.test(line))) throw new Trouble(CHEATS_BEDROCK, 'cheats')
+      const open = lines.some((line) => /trust this server/i.test(line))
+      // Gone without a connection: the user said no.
+      if (asked && !open && !(await link.arrived(1500, ctx.signal))) return false
+      asked ||= open
+      if (Date.now() < until) continue
+      // Nobody answered. The next Enter must not press "I trust this server" in the user's name.
+      if (open) await chat.leave(ctx)
+      return false
+    }
   }
   const hello = await link.command('querytarget @s', ctx.signal, 3000)
   if (hello && !/encrypt/i.test(hello.statusMessage ?? '')) return true

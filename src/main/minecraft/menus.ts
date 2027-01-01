@@ -1,5 +1,5 @@
 /** Walks through the menus of the game as a player does: reads what is on the screen, presses, and looks what came of it. */
-import type { ToolContext } from '@shared/contracts'
+import type { Rect, ToolContext } from '@shared/contracts'
 import type { ToolArgs } from '@shared/tool-catalog'
 import { fold, quote } from '../host/text'
 import { pause, Trouble } from './hands'
@@ -230,24 +230,42 @@ export type Menus = ReturnType<typeof createMenus>
 
 // ───────────────────────────── Bedrock ─────────────────────────────
 
-const BEDROCK = { play: ['Play'], make: ['Create New World', 'Create New'], create: ['Create'], creative: ['Creative'], survival: ['Survival'], mode: ['Game Mode', 'Default Game Mode'], advanced: ['Advanced'], flat: ['Flat World'], name: ['World Name'], go: ['Continue', 'Proceed'], leave: ['Save & Quit', 'Save and Quit'], resume: ['Resume Game'], title: ['Marketplace', 'Dressing Room'] }
+const BEDROCK = {
+  play: ['Play'], make: ['Create New World', 'Create New'], create: ['Create'], creative: ['Creative'], survival: ['Survival'],
+  advanced: ['Advanced'], flat: ['Flat World'], flatSet: ['Flat world preset'], name: ['World Name'], cheats: ['Cheats'], go: ['Create anyway', 'Continue', 'Proceed'], close: ['Close'],
+  leave: ['Save & Quit', 'Save and Quit', 'Leave without saving'], resume: ['Resume Game'], title: ['Marketplace', 'Dressing Room']
+}
+/** The page of a new world has two columns; reading one of them takes half as long as reading the window. */
+type Part = 'left' | 'right'
 
 /** Bedrock writes nothing down, so all that is known afterwards is that the menus are gone. */
 export function createBedrockMenus({ sight, worlds, tick = 1 }: Pick<MenuOptions, 'sight' | 'worlds' | 'tick'>) {
   const wait = (ms: number, ctx: ToolContext): Promise<void> => pause(ms * tick, ctx.signal)
-  const shown = async (labels: string[], ctx: ToolContext, tries = 1): Promise<Found | undefined> => {
+  const area = (part?: Part): Rect | undefined => {
+    if (!part) return undefined
+    const { x, y, width, height } = sight.window.bounds
+    const split = Math.round(width * 0.333)
+    return part === 'left' ? { x, y, width: split, height } : { x: x + split, y, width: width - split, height }
+  }
+  const shown = async (labels: string[], ctx: ToolContext, tries = 1, part?: Part): Promise<Found | undefined> => {
     for (let i = 0; ; i++) {
-      const found = find(await sight.read(ctx), labels, labels.some((l) => l.includes(' ')))
+      const found = find(await sight.read(ctx, area(part)), labels, labels.some((l) => l.includes(' ')))
       if (found.length) return found.at(-1)
       if (i + 1 >= tries) return undefined
-      await wait(500, ctx)
+      await wait(250, ctx)
     }
   }
-  const press = async (labels: string[], ctx: ToolContext, tries = 12): Promise<void> => {
-    const found = await shown(labels, ctx, tries)
-    if (!found) throw new Trouble(`لم أجد زر ${quote(labels[0]!)} في قائمة ماينكرافت، فلم أضغط شيئاً آخر.`, 'menu')
-    await sight.click(found.at, ctx)
-    await wait(700, ctx)
+  const missing = (labels: string[]): Trouble => new Trouble(`لم أجد زر ${quote(labels[0]!)} في قائمة ماينكرافت، فلم أضغط شيئاً آخر.`, 'menu')
+  /** Presses, and looks whether the game went where the button leads; a game that is just waking up misses the first press. */
+  const press = async (labels: string[], ctx: ToolContext, o: { part?: Part; leads?: string[]; to?: Part } = {}): Promise<void> => {
+    for (let i = 0; i < 3; i++) {
+      const found = await shown(labels, ctx, i ? 1 : 16, o.part)
+      if (!found) { if (i && o.leads && (await shown(o.leads, ctx, 12, o.to))) return; throw missing(labels) }
+      await sight.click(found.at, ctx)
+      await wait(300, ctx)
+      if (!o.leads || (await shown(o.leads, ctx, 5, o.to))) return
+    }
+    throw missing(o.leads ?? labels)
   }
   async function toTitle(ctx: ToolContext): Promise<void> {
     for (let i = 0; i < 30; i++) {
@@ -256,9 +274,17 @@ export function createBedrockMenus({ sight, worlds, tick = 1 }: Pick<MenuOptions
       const leave = find(lines, BEDROCK.leave)[0]
       if (leave) await sight.click(leave.at, ctx)
       else await sight.press(['escape'], ctx)
-      await wait(1200, ctx)
+      await wait(1000, ctx)
     }
     throw new Trouble('لم أستطع الوصول إلى القائمة الرئيسية في ماينكرافت. عد إليها ثم أعد الطلب.', 'menu')
+  }
+  /** The switch of a setting stands at the right end of its row. */
+  const flip = async (labels: string[], ctx: ToolContext): Promise<void> => {
+    const row = await shown(labels, ctx, 4, 'right')
+    if (!row) throw missing(labels)
+    const { x, width } = sight.window.bounds
+    await sight.click({ x: Math.round(x + width * 0.925), y: row.at.y, width: Math.round(width * 0.04), height: row.at.height * 2 }, ctx)
+    await wait(400, ctx)
   }
   const inside = async (ctx: ToolContext): Promise<void> => {
     for (let i = 0, clear = 0; i < 120; i++) {
@@ -275,20 +301,40 @@ export function createBedrockMenus({ sight, worlds, tick = 1 }: Pick<MenuOptions
     async create(args: WorldArgs, ctx: ToolContext): Promise<Entered> {
       if (args.mode === 'hardcore') throw new Trouble('في نسخة بيدروك، اختر الهاردكور بنفسك من صفحة العالم الجديد.', 'other')
       await toTitle(ctx)
-      await press(BEDROCK.play, ctx)
-      await press(BEDROCK.make, ctx)
-      // Between the two there may be a page of ready worlds with the same words.
-      if (!(await shown(BEDROCK.mode, ctx, 4))) await press(BEDROCK.make, ctx)
-      if (args.name) { const title = await shown(BEDROCK.name, ctx, 4); if (title) { await sight.click({ ...title.at, y: title.at.y + title.at.height * 2 }, ctx); await sight.press(['ctrl', 'a'], ctx); await sight.type(args.name, ctx) } }
+      await press(BEDROCK.play, ctx, { leads: BEDROCK.make })
+      // Between the two there is a page of ready worlds with the same words.
+      for (let i = 0; i < 3 && !(await shown(BEDROCK.name, ctx, 1, 'right')); i++) { await press(BEDROCK.make, ctx); await wait(400, ctx) }
+      const title = await shown(BEDROCK.name, ctx, 8, 'right')
+      if (!title) throw missing(BEDROCK.name)
+      let named = false
+      if (args.name) {
+        await sight.click({ ...title.at, y: title.at.y + title.at.height * 2 }, ctx)
+        await wait(150, ctx)
+        await sight.press(['ctrl', 'a'], ctx)
+        await sight.type(args.name, ctx)
+        await wait(150, ctx)
+        named = (await shown([args.name], ctx, 2, 'right')) !== undefined
+      }
       const mode = args.mode ?? 'survival'
-      if (!(await shown(BEDROCK[mode], ctx, 2))) await press(mode === 'creative' ? BEDROCK.survival : BEDROCK.creative, ctx)
-      await press(BEDROCK[mode], ctx)
-      const sure = await shown(BEDROCK.go, ctx)
-      if (sure) { await sight.click(sure.at, ctx); await wait(600, ctx) }
-      if (args.type === 'flat') { await press(BEDROCK.advanced, ctx); await press(BEDROCK.flat, ctx) }
-      await press(BEDROCK.create, ctx)
+      await press(BEDROCK[mode], ctx, { part: 'right' })
+      if (args.type === 'flat') {
+        await press(BEDROCK.advanced, ctx, { part: 'left', leads: BEDROCK.flat, to: 'right' })
+        for (let i = 0; i < 3 && !(await shown(BEDROCK.flatSet, ctx, 2, 'right')); i++) await flip(BEDROCK.flat, ctx)
+      }
+      // A creative world earns no achievements anyway, and without cheats the game takes no commands: nothing could be built.
+      if (mode === 'creative') {
+        const { x, y, width, height } = sight.window.bounds
+        await sight.scroll(x + width * 0.16, y + height * 0.8, 10, ctx)
+        await wait(350, ctx)
+        await press(BEDROCK.cheats, ctx, { part: 'left', leads: BEDROCK.cheats, to: 'right' })
+        await flip(BEDROCK.cheats, ctx)
+      }
+      await press(BEDROCK.create, ctx, { part: 'left' })
+      // "You can't earn achievements": asked for a creative or flat world.
+      const anyway = await shown(BEDROCK.go, ctx, 2)
+      if (anyway) await sight.click(anyway.at, ctx)
       await inside(ctx)
-      return { name: args.name ?? 'My World', checked: false }
+      return { name: named ? args.name! : 'My World', checked: false }
     },
     async open(name: string | undefined, ctx: ToolContext): Promise<Entered> {
       const world = pickWorld(worlds(), name)

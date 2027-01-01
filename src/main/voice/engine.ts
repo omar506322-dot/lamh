@@ -4,7 +4,7 @@
  */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { CohereStt, FirstWorking, hasCohere } from './cohere'
+import { BRAIN_MB, CohereStt, FirstWorking, hasCohere, SPARE_MB } from './cohere'
 import { VoicePipeline } from './pipeline'
 import type { EngineConfig, FromEngine, ToEngine } from './protocol'
 import { RATE, WINDOW } from './segmenter'
@@ -91,6 +91,8 @@ class Engine {
     return path
   }
 
+  get brainLoaded(): boolean { return this.config.brainLoaded === true }
+
   configure(config: EngineConfig): void {
     if (config.sensitivity !== this.config.sensitivity) this.detect = createDetector(this.sherpa, this.vadModel, config.sensitivity)
     if (config.speakReplies && (!this.config.speakReplies || config.voice !== this.config.voice)) this.tts.warm(config.voice).catch(() => undefined)
@@ -143,7 +145,7 @@ async function handle(m: ToEngine): Promise<void> {
       }
       const list: Stt[] = []
       // A crash inside the native library ends this process; the next one does without the graphics card, and the one after that without the library.
-      if (hasCohere(m.runtimeDir) && (m.crashes < 2 || !hasWhisper(m.runtimeDir))) list.push(new CohereStt(m.runtimeDir, { onReady: backend, graphics: m.crashes === 0 }))
+      if (hasCohere(m.runtimeDir) && (m.crashes < 2 || !hasWhisper(m.runtimeDir))) list.push(new CohereStt(m.runtimeDir, { onReady: backend, graphics: m.crashes === 0, reserved: () => (engine?.brainLoaded ? SPARE_MB : BRAIN_MB) }))
       if (hasWhisper(m.runtimeDir)) {
         list.push(new WhisperServer(m.runtimeDir, {
           backend,

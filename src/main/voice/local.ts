@@ -19,6 +19,8 @@ export interface LocalVoiceOptions {
   getGeminiKey?(): string | undefined
   /** Throws when a model may not be used, for example because it would cost money (cost.assertAllowed). */
   assertFree?(provider: string, model: string): void
+  /** Whether the language model is on the graphics card now, so that hearing knows how much room is really left. */
+  brainLoaded?(): boolean
   /** For the log: why Gemini is not asked for a while. */
   note?(message: string): void
   /** Path of the built speech process. Electron builds resolve it; plain Node callers pass their own. */
@@ -93,7 +95,7 @@ export function createLocalVoice(o: LocalVoiceOptions): LocalVoice {
   const exact = createExact({ getKey: () => o.getGeminiKey?.(), ...(o.assertFree && { assertFree: o.assertFree }), ...(o.note && { note: o.note }) })
   const config = (): EngineConfig => {
     const s = o.getSettings()
-    return engineConfig(s, o.getVocabulary(), s.voice.hearing === 'gemini' && exact.ready())
+    return { ...engineConfig(s, o.getVocabulary(), s.voice.hearing === 'gemini' && exact.ready()), brainLoaded: o.brainLoaded?.() ?? false }
   }
   /** What the other programs played lately, and since when somebody has been talking. */
   let played: { at: number; level: number }[] = []

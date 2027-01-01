@@ -130,6 +130,9 @@ sealed unsafe class InputInjector
     public static double EaseInOut(double t) => t < 0.5 ? 4 * t * t * t : 1 - Math.Pow(-2 * t + 2, 3) / 2;
 
     /// <param name="reachable">Asked with the mouse already there: something may have covered the point meanwhile.</param>
+    /// <summary>A game looks at the mouse and the keys once per frame: a shorter press falls between two frames and is never seen.</summary>
+    const int FrameMs = 40;
+
     public void Click(Gate.Ticket ticket, int x, int y, string button, int count, string[] modifiers, Func<bool>? reachable = null)
     {
         var keys = modifiers.Select(KeyMap.Resolve).ToArray();
@@ -143,7 +146,7 @@ sealed unsafe class InputInjector
             {
                 // Again right before the button goes down: the notch may have grown under the mouse meanwhile.
                 GuardAt(x, y);
-                HoldButton(ticket, button, () => ticket.Sleep(12));
+                HoldButton(ticket, button, () => ticket.Sleep(FrameMs));
                 if (i + 1 < count) ticket.Sleep(40);
             }
         });
@@ -177,7 +180,7 @@ sealed unsafe class InputInjector
         GuardForeground();
         WaitForUserModifiers(ticket);
         // Modifiers go down first whatever order they were given in.
-        Hold(ticket, [.. keys.Where(k => KeyMap.IsModifier(k.Vk)), .. keys.Where(k => !KeyMap.IsModifier(k.Vk))], () => ticket.Sleep(20));
+        Hold(ticket, [.. keys.Where(k => KeyMap.IsModifier(k.Vk)), .. keys.Where(k => !KeyMap.IsModifier(k.Vk))], () => ticket.Sleep(FrameMs));
     }
 
     /// <summary>Presses an unassigned key: it means nothing to any application but counts as input from this process.</summary>

@@ -90,6 +90,18 @@ describe('MCP hub', () => {
     expect(h.registry.list()).toEqual([])
     expect(h.hub.status()).toEqual([])
   })
+  it('connects to a server that is switched off once LAMH itself has opened the program, and only then', async () => {
+    const s = await serve()
+    const h = hub(s.url)
+    h.settings.mcpServers[0]!.enabled = false
+    await h.hub.sync()
+    expect(h.hub.status()).toEqual([])
+    h.hub.poke('unknown')
+    h.hub.poke('unreal')
+    await expect.poll(() => h.registry.list().length, { timeout: 5000 }).toBeGreaterThan(0)
+    await h.hub.sync()
+    expect(h.hub.status()).toMatchObject([{ id: 'unreal', connected: true }])
+  })
   it('refuses servers that are not on this PC', async () => {
     const h = hub('https://example.com/mcp')
     await h.hub.sync()

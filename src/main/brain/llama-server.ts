@@ -22,7 +22,7 @@ const OLLAMA = 'http://127.0.0.1:11434'
 const MISSING = 'لم أجد نموذج ذكاء محلياً على الجهاز. اختر ملف GGUF من الإعدادات، أو أضف مفتاح Gemini المجاني.'
 const NO_ROOM = 'ذاكرة الجهاز ممتلئة الآن، فلم أشغّل النموذج المحلي حتى لا يتجمد الجهاز. الأوامر المباشرة تعمل، وإذا أغلقت برنامجاً ثقيلاً فسأجيبك.'
 
-export interface LocalFiles { exe: string; model: string; mmproj?: string }
+export interface LocalFiles { exe: string; model: string; mmproj?: string; draft?: string }
 
 const modelIn = (dir: string): string | undefined => (existsSync(dir) ? readdirSync(dir).filter((f) => /\.gguf$/i.test(f) && !/mmproj/i.test(f)).map((f) => join(dir, f))[0] : undefined)
 
@@ -53,11 +53,16 @@ export function findLocal(modelPath: string | undefined, runtimeDir?: string, ba
   if (!model) return null
   // The picture half of a vision model sits next to it.
   const mmproj = [model.replace(/\.gguf$/i, '.mmproj.gguf'), join(dirname(model), `mmproj-${basename(model)}`)].find((f) => existsSync(f))
-  return { exe, model, ...(mmproj && { mmproj }) }
+  // The helper belongs to this one model; with another it would only guess wrong.
+  const helper = runtimeDir && join(runtimeDir, 'brain', 'drafts', 'mtp-Qwen3.5-4B-Q4_0.gguf')
+  const draft = helper && /^Qwen3\.5-4B-/i.test(basename(model)) && existsSync(helper) ? helper : undefined
+  return { exe, model, ...(mmproj && { mmproj }), ...(draft && { draft }) }
 }
 
 export const serverArgs = (files: LocalFiles, port: number, setup: Setup): string[] => [
   '-m', files.model, ...(files.mmproj && setup.eyes ? ['--mmproj', files.mmproj] : []),
+  // Measured on an RTX 3050 with typical commands: 33 tokens a second without it, 80 with it; free text 33 and 40.
+  ...(files.draft && setup.draft ? ['--spec-type', 'draft-mtp', '-md', files.draft, '--spec-draft-n-max', '5'] : []),
   '--host', '127.0.0.1', '--port', String(port), '--cors-origins', 'localhost', '--no-ui', '--no-slots',
   // One slot: a second one would halve the context and split the prompt cache.
   '-c', String(setup.context), '-np', '1', '-t', String(setup.threads),
@@ -224,9 +229,13 @@ export function createLocalModel({ getModelPath, runtimeDir, room, playing, fetc
       // Ollama is not ours and may stop at any time, so it is looked up again for every request.
       return found
     }
-    const plan = planFor(space, sizeMb(files.model), sizeMb(files.mmproj))
+    const plan = planFor(space, sizeMb(files.model), sizeMb(files.mmproj), sizeMb(files.draft))
     if (!plan) throw new BrainError('no_room', NO_ROOM, `free: ${space.freeRamMb} MB of memory, ${space.freeVramMb ?? '?'} MB of video memory`)
-    const found = await launch(files, plan)
+    const found = await launch(files, plan).catch((e: unknown) => {
+      // An engine that does not know the helper, or a card that was fuller than it said: the model works without it.
+      if (!plan.draft || disposed) throw e
+      return launch(files, { ...plan, draft: false })
+    })
     endpoint = { ...found, path }
     return found
   }

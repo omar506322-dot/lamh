@@ -429,7 +429,8 @@ export type Settings = z.infer<typeof settingsSchema>
 // ───────────────────────────── Event bus (main process) ─────────────────────────────
 
 /** The free local engines, fetched in this order and only when needed. */
-export type RuntimeGroup = 'hearing' | 'speech' | 'brain'
+/** sharp: the large model for hearing, fetched last and only for a graphics card that has the room. */
+export type RuntimeGroup = 'hearing' | 'speech' | 'brain' | 'sharp'
 
 export interface BusEvents {
   state: { state: AssistantState; detail?: string; at: number }

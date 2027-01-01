@@ -59,7 +59,7 @@ async function install(a) {
   console.log(`+ ${a.id} ok (${got.slice(0, 12)}…)`)
 }
 
-const results = await Promise.allSettled(assets.filter((a) => (only.length ? only.includes(a.id) : a.group !== 'brain')).map(install))
+const results = await Promise.allSettled(assets.filter((a) => (only.length ? only.includes(a.id) : !['brain', 'sharp'].includes(a.group))).map(install))
 const bad = results.filter((r) => r.status === 'rejected')
 for (const b of bad) console.error('! ' + b.reason.message)
 process.exit(bad.length ? 1 : 0)

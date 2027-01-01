@@ -20,6 +20,8 @@ export interface Console {
   send(ctx: ToolContext): Promise<void>
   /** The answer to the command sent last. null: the game said nothing. */
   hear(expect: Expect, ctx: ToolContext): Promise<Answer | null>
+  /** Whether this stands on the screen now, where the game does not answer otherwise. */
+  reads?(what: RegExp, ctx: ToolContext): Promise<boolean>
 }
 export async function say(console: Console, command: string, expect: Expect, ctx: ToolContext): Promise<Answer | null> {
   await console.begin(command, ctx)
@@ -48,9 +50,9 @@ const foot = (r: Rect): Rect => ({ x: r.x, y: Math.round(r.y + r.height * 0.86),
 export interface Pace { opening: number; poll: number; answer: number; /** Between commands that need no typing, so that the building can be watched. */ show: number }
 export const PACE: Pace = { opening: 110, poll: 25, answer: 2500, show: 45 }
 
-export interface ChatOptions { host: HostClient; pace?: Pace; window: WindowInfo; commandKey: string; chatKey: string; menu: string[]; paused: string[] }
+export interface ChatOptions { host: HostClient; pace?: Pace; window: WindowInfo; commandKey: string; chatKey: string; /** The letter of the key that opens the chat lands in the chat: "ف" on an Arabic keyboard. */ echoes?: boolean; menu: string[]; paused: string[] }
 
-export function createChat({ host, window, commandKey, chatKey, menu, paused, pace = PACE }: ChatOptions) {
+export function createChat({ host, window, commandKey, chatKey, echoes, menu, paused, pace = PACE }: ChatOptions) {
   let { opening } = pace
   let written = ''
   const front = async (ctx: ToolContext): Promise<void> => {
@@ -80,6 +82,8 @@ export function createChat({ host, window, commandKey, chatKey, menu, paused, pa
         return
       }
     },
+    /** Closes what is open in front of the world. */
+    async leave(ctx: ToolContext): Promise<void> { await front(ctx); await host.call('input.hotkey', { epoch: ctx.epoch, keys: ['escape'] }, { signal: ctx.signal }); await pause(500, ctx.signal) },
     slower(): void { opening = Math.min(400, opening + 70) },
     /** A single slow moment does not slow the whole building. */
     faster(): void { opening = Math.max(pace.opening, opening - 15) },
@@ -89,6 +93,7 @@ export function createChat({ host, window, commandKey, chatKey, menu, paused, pa
       // The command key opens the chat with "/" already in it: if the first letters are lost, nobody else ever reads the rest.
       await host.call('input.hotkey', { epoch: ctx.epoch, keys: [commandKey || chatKey] }, { signal: ctx.signal })
       await pause(opening, ctx.signal)
+      if (echoes) for (let i = 0; i < 2; i++) await host.call('input.hotkey', { epoch: ctx.epoch, keys: ['backspace'] }, { signal: ctx.signal })
       await host.call('input.type', { epoch: ctx.epoch, text: commandKey ? command : `/${command}` }, { signal: ctx.signal })
     },
     async send(ctx: ToolContext): Promise<void> {

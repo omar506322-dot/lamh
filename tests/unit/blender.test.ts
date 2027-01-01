@@ -48,6 +48,7 @@ describe('paths', () => {
   it('understands spoken folders, follows OneDrive, and adds the extension', () => {
     expect(resolveDestination('desktop/chair', '.glb', 'D:\\Out', 'C:\\Users\\u', none)).toBe('C:\\Users\\u\\Desktop\\chair.glb')
     expect(resolveDestination('Desktop\\a.GLB', '.glb', 'D:\\Out', 'C:\\Users\\u', () => true)).toBe('C:\\Users\\u\\OneDrive\\Desktop\\a.GLB')
+    expect(resolveDestination('documents/chair', '.glb', 'D:\\Out', 'C:\\Users\\u', none, { documents: 'C:\\Users\\u\\OneDrive\\المستندات' })).toBe('C:\\Users\\u\\OneDrive\\المستندات\\chair.glb')
     expect(resolveDestination('كرسي', '.blend', 'D:\\Out', 'C:\\Users\\u', none)).toBe('D:\\Out\\كرسي.blend')
     expect(resolveDestination('"E:/x/y.blend"', '.blend', 'D:\\Out')).toBe('E:\\x\\y.blend')
   })

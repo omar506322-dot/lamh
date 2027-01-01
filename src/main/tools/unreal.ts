@@ -5,10 +5,12 @@
 import { type SpawnOptions, spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
+import { connect } from 'node:net'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import type { HostClient, ToolResult, ToolSpec } from '@shared/contracts'
 import { implement } from '@shared/tool-catalog'
+import { bestName } from '../nlu/sounds'
 
 export const UNREAL_MCP_PORT = 8000
 const SKIP = new Set(['node_modules', '$recycle.bin', 'system volume information', 'windows', 'program files', 'program files (x86)', 'programdata', 'appdata', 'intermediate', 'saved', 'deriveddatacache', 'binaries', 'content', 'engine', '.git'])
@@ -20,6 +22,10 @@ export interface UnrealOptions {
   /** Called once the editor window is there, so that the hub starts looking for its MCP server. */
   onOpened?: () => void
   searchRoots?: string[]
+  /** The user's own folders as Windows names them: on an Arabic Windows, Documents is «المستندات». */
+  folders?: { documents: string; desktop: string }
+  /** Whether the editor's server answers on this PC. */
+  reachable?: () => Promise<boolean>
   engines?: () => UnrealEngine[]
   start?: (exe: string, args: string[], options: SpawnOptions) => { pid?: number | undefined; unref(): void; once(event: 'error', fn: (e: Error) => void): unknown }
 }
@@ -66,12 +72,18 @@ export function installedEngines(programData = process.env.ProgramData ?? 'C:\\P
   })
 }
 
-const defaultRoots = (): string[] => {
+const defaultRoots = (own?: UnrealOptions['folders']): string[] => {
   const home = homedir()
-  return [join(home, 'Documents', 'Unreal Projects'), join(home, 'OneDrive', 'Documents', 'Unreal Projects'), join(home, 'Desktop'), join(home, 'OneDrive', 'Desktop'), ...'DEFGH'.split('').map((l) => `${l}:\\`)]
+  return [...(own ? [join(own.documents, 'Unreal Projects'), own.desktop] : []), join(home, 'Documents', 'Unreal Projects'), join(home, 'OneDrive', 'Documents', 'Unreal Projects'), join(home, 'Desktop'), join(home, 'OneDrive', 'Desktop'), ...'DEFGH'.split('').map((l) => `${l}:\\`)]
 }
 
-export function createUnrealTools({ host, onOpened, searchRoots = defaultRoots(), engines = installedEngines, start = spawn }: UnrealOptions): ToolSpec[] {
+const answering = (): Promise<boolean> => new Promise((done) => {
+  const s = connect({ host: '127.0.0.1', port: UNREAL_MCP_PORT, timeout: 500 })
+  const end = (ok: boolean) => () => { s.destroy(); done(ok) }
+  s.once('connect', end(true)).once('error', end(false)).once('timeout', end(false))
+})
+
+export function createUnrealTools({ host, onOpened, folders, searchRoots = defaultRoots(folders), engines = installedEngines, start = spawn, reachable = answering }: UnrealOptions): ToolSpec[] {
   const projects = (): Promise<UnrealProject[]> => findProjects(searchRoots)
   return [
     implement('unreal.projects', {
@@ -88,8 +100,13 @@ export function createUnrealTools({ host, onOpened, searchRoots = defaultRoots()
         else {
           const wanted = plain(project ?? '')
           const close = wanted ? all.filter((p) => plain(p.name) === wanted) : all
-          const matches = close.length ? close : all.filter((p) => plain(p.name).includes(wanted))
-          if (matches.length > 1) return failed(`يوجد أكثر من مشروع: ${matches.slice(0, 5).map((p) => p.name).join('، ')}. أيها تقصد؟`, 'several projects match', { projects: matches })
+          let matches = close.length ? close : all.filter((p) => plain(p.name).includes(wanted))
+          // "ستيم قيم" is steam_game: said in Arabic, and a project name has no spaces.
+          const heard = matches.length ? null : bestName(project ?? '', all.map((p) => p.name.replace(/[_-]+/g, ' ')))
+          if (heard) matches = all.filter((p) => p.name === all[heard.index]!.name)
+          // Two copies of one project can only be told apart by where they are.
+          const called = (p: UnrealProject): string => (matches.filter((m) => m.name === p.name).length > 1 ? `${p.name} في ${dirname(dirname(p.path))}` : p.name)
+          if (matches.length > 1) return failed(`يوجد أكثر من مشروع: ${matches.slice(0, 5).map(called).join('، ')}. أيها تقصد؟`, 'several projects match', { projects: matches })
           chosen = matches[0]
         }
         if (!chosen) return failed(project ? `لم أجد مشروع Unreal باسم «${project}».` : 'لم أجد مشاريع Unreal على الجهاز.', 'project not found', { projects: all })
@@ -99,7 +116,8 @@ export function createUnrealTools({ host, onOpened, searchRoots = defaultRoots()
         if (already) {
           await host.call('windows.focus', { epoch: ctx.epoch, windowId: already.windowId }, { signal: ctx.signal })
           onOpened?.()
-          return { ok: true, verified: true, summary: `مشروع ${chosen.name} مفتوح أصلاً، وأظهرته أمامك.`, data: { ...chosen, windowId: already.windowId } }
+          const joined = await reachable()
+          return { ok: true, verified: true, summary: joined ? `مشروع ${chosen.name} مفتوح أصلاً، وأظهرته أمامك.` : `مشروع ${chosen.name} مفتوح أصلاً، وأظهرته أمامك. لكي أبني داخله يجب أن أفتحه أنا: احفظ عملك وأغلقه، ثم قل: افتح مشروع ${chosen.name}.`, data: { ...chosen, windowId: already.windowId } }
         }
         const engine = engines().find((e) => e.version === chosen.engine)
         if (!engine) return failed(`يحتاج المشروع إلى Unreal ${chosen.engine || 'بنسخة خاصة'}، وهي غير مثبتة على الجهاز.`, 'engine not installed')

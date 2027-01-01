@@ -146,9 +146,11 @@ export function createMcpHub({ getSettings, registry, bus, retryMs = 15_000 }: {
     await client?.close().catch(() => {})
   }
 
-  return {
+  /** Servers of programs LAMH itself opened in this session. */
+  const called = new Set<string>()
+  const hub: McpHub = {
     async sync() {
-      const wanted = getSettings().mcpServers.filter((s) => s.enabled)
+      const wanted = getSettings().mcpServers.filter((s) => s.enabled || called.has(s.id))
       const signature = (s: Server): string => JSON.stringify([s.transport, s.url, s.command, s.args])
       await Promise.all([...links.values()].filter((l) => !wanted.some((s) => s.id === l.config.id && signature(s) === l.signature)).map(close))
       await Promise.all(wanted.filter((s) => !links.has(s.id)).map((config) => {
@@ -163,9 +165,15 @@ export function createMcpHub({ getSettings, registry, bus, retryMs = 15_000 }: {
     },
     poke(id) {
       const l = links.get(id)
-      if (l && !valid(l.config)) void connect(l)
+      if (l) { if (!valid(l.config)) void connect(l); return }
+      // The user had the program opened by voice, and its server was started for that: no switch has to be found first.
+      if (!called.has(id) && getSettings().mcpServers.some((s) => s.id === id)) {
+        called.add(id)
+        void hub.sync()
+      }
     },
     status: () => [...links.values()].map((l) => ({ id: l.config.id, connected: !!l.client, tools: l.tools, ...(l.error !== undefined && { error: l.error }) })),
     async dispose() { await Promise.all([...links.values()].map(close)) }
   }
+  return hub
 }

@@ -4,16 +4,17 @@ import type { Stt } from '../../src/main/voice/stt'
 import { expectedWords } from '../../src/main/voice/vocabulary'
 
 /** A stand-in for the native library whose engines take as long as they are told. */
-function library(o: { cpuMs?: number; gpuMs?: number; freeMb?: number; gpuFails?: () => boolean } = {}) {
+function library(o: { cpuMs?: number; gpuMs?: number; freeMb?: number; gpuFails?: () => boolean; largeMs?: number; noLarge?: boolean } = {}) {
   const runs: { on: string; samples: number }[] = []
   const free = { mb: o.freeMb ?? 7000 }
-  const open = { cpu: 0, vulkan: 0 } as Record<string, number>
+  const open = { cpu: 0, vulkan: 0, large: 0 } as Record<string, number>
   const most = { ...open }
   const loaded: string[] = []
   const lib: TranscribeCpp = {
     getAvailableBackendsAsync: async () => [{ kind: 'vulkan', deviceType: 'gpu', memoryFree: free.mb * 1e6 }, { kind: 'cpu', deviceType: 'cpu', memoryFree: 0 }],
     TranscribeModel: {
-      load: async (_path, { backend }) => {
+      load: async (path, { backend }) => {
+        if (path.includes('Q5_K_M')) { if (o.noLarge) throw new Error('too big'); backend = 'large' }
         loaded.push(backend)
         return {
           get device() { return { kind: backend, deviceType: '', memoryFree: free.mb * 1e6 } },
@@ -23,7 +24,7 @@ function library(o: { cpuMs?: number; gpuMs?: number; freeMb?: number; gpuFails?
             async run(pcm) {
               runs.push({ on: backend, samples: pcm.length })
               most[backend] = Math.max(most[backend]!, ++open[backend]!)
-              await new Promise((ok) => setTimeout(ok, backend === 'cpu' ? (o.cpuMs ?? 40) : (o.gpuMs ?? 5)))
+              await new Promise((ok) => setTimeout(ok, backend === 'cpu' ? (o.cpuMs ?? 40) : backend === 'large' ? (o.largeMs ?? 8) : (o.gpuMs ?? 5)))
               open[backend]!--
               if (backend !== 'cpu' && o.gpuFails?.()) throw new Error('device lost')
               return { text: ` ${backend}` }
@@ -102,6 +103,47 @@ describe('Cohere recogniser', () => {
     stt.stop()
     await vi.advanceTimersByTimeAsync(100)
     expect(l.loaded).toEqual([])
+  })
+  it('takes the large model where it leaves room for the language model, and the small one otherwise', async () => {
+    const listen = async (o: Parameters<typeof library>[0], reserved = 4800) => {
+      const l = library(o)
+      const stt = new CohereStt('nowhere', { library: l.lib, hasLarge: () => true, reserved: () => reserved })
+      for (let i = 0; i < 6; i++) await hear(stt)
+      return { l, stt, answer: () => hear(stt) }
+    }
+    expect(await (await listen({ freeMb: 7200 })).answer()).toBe('large')
+    expect(await (await listen({ freeMb: 6000 })).answer()).toBe('vulkan')
+    // The language model is already there, so the same room is enough.
+    expect(await (await listen({ freeMb: 6000 }, 1200)).answer()).toBe('large')
+    expect(await (await listen({ freeMb: 1200 }, 1200)).answer()).toBe('cpu')
+  })
+  it('changes from the small to the large model once it is there, and never misses a sentence meanwhile', async () => {
+    let there = false
+    const l = library()
+    const stt = new CohereStt('nowhere', { library: l.lib, hasLarge: () => there })
+    for (let i = 0; i < 6; i++) await hear(stt)
+    expect(await hear(stt)).toBe('vulkan')
+    there = true
+    await vi.advanceTimersByTimeAsync(60_000)
+    for (let i = 0; i < 3; i++) expect(await hear(stt)).toBe('large')
+    expect(l.loaded).toEqual(['cpu', 'large'])
+    l.free.mb = 300
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(await hear(stt)).toBe('cpu')
+    l.free.mb = 2500
+    await vi.advanceTimersByTimeAsync(60_000)
+    for (let i = 0; i < 6; i++) await hear(stt)
+    expect(await hear(stt)).toBe('vulkan')
+  })
+  it('stays with the small model when the large one does not start or is too slow', async () => {
+    for (const o of [{ noLarge: true }, { largeMs: 900, cpuMs: 100 }]) {
+      const l = library(o)
+      const stt = new CohereStt('nowhere', { library: l.lib, hasLarge: () => true })
+      for (let i = 0; i < 9; i++) { const a = stt.transcribe(speech(1000), ask()); await vi.advanceTimersByTimeAsync(1500); await a }
+      await vi.advanceTimersByTimeAsync(120_000)
+      for (let i = 0; i < 6; i++) await hear(stt)
+      expect(await hear(stt)).toBe('vulkan')
+    }
   })
   it('hears nothing in perfect silence, for which the model would invent a sentence', async () => {
     const l = library()

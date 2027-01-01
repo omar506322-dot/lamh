@@ -24,11 +24,11 @@ const ctx = { taskId: 't', stepId: 's', epoch: 7, signal: new AbortController().
 const engine = { version: '5.8', root: 'C:\\UE', editor: 'C:\\UE\\UnrealEditor.exe', mcp: true }
 const window = { windowId: 'w1', title: 'City - Unreal Editor', processName: 'UnrealEditor', pid: 1, bounds: { x: 0, y: 0, width: 1, height: 1 }, active: true, minimized: false }
 
-function setup(windows: unknown[] = []) {
+function setup(windows: unknown[] = [], reachable = true) {
   const start = vi.fn((_exe: string, _args: string[]) => ({ pid: 1, unref() {}, once: () => undefined }))
   const call = vi.fn(async (method: string) => (method === 'windows.list' ? { windows } : method === 'windows.waitFor' ? { window } : { focused: true }))
   const onOpened = vi.fn()
-  const tools = createUnrealTools({ host: { call: call as never }, onOpened, searchRoots: [root], engines: () => [engine], start: start as never })
+  const tools = createUnrealTools({ host: { call: call as never }, onOpened, searchRoots: [root], engines: () => [engine], start: start as never, reachable: async () => reachable })
   return { start, call, onOpened, open: (project?: string) => tools.find((t) => t.name === 'unreal.open')!.run({ project }, ctx) }
 }
 
@@ -48,10 +48,28 @@ describe('Unreal', () => {
     expect(await t.open('City')).toMatchObject({ ok: true })
     expect(t.start).not.toHaveBeenCalled()
   })
+  it('says that it cannot build in an editor the user opened', async () => {
+    expect((await setup([window], false).open('City')).summary).toContain('أغلقه')
+    expect((await setup([window]).open('City')).summary).not.toContain('أغلقه')
+  })
+  it('looks in the folder Windows calls Documents, whatever its name', async () => {
+    const own = join(root, 'المستندات')
+    mkdirSync(join(own, 'Unreal Projects', 'Oasis'), { recursive: true })
+    writeFileSync(join(own, 'Unreal Projects', 'Oasis', 'Oasis.uproject'), JSON.stringify({ EngineAssociation: '5.8' }))
+    const start = vi.fn(() => ({ pid: 1, unref() {}, once: () => undefined }))
+    const tools = createUnrealTools({ host: { call: (async (m: string) => (m === 'windows.list' ? { windows: [] } : { window })) as never }, folders: { documents: own, desktop: join(own, 'none') }, engines: () => [engine], start: start as never })
+    expect(await tools.find((t) => t.name === 'unreal.open')!.run({ project: 'Oasis' }, ctx)).toMatchObject({ ok: true })
+    expect(start).toHaveBeenCalledOnce()
+  })
   it('asks when the name fits several projects', async () => {
     const t = setup()
     expect(await t.open('cit')).toMatchObject({ ok: false, error: 'several projects match' })
     expect(t.start).not.toHaveBeenCalled()
+  })
+  it('knows a project by how its name sounds', async () => {
+    const t = setup()
+    expect((await t.open('ديزرت')).error).toBe('engine not installed')
+    expect((await t.open('بطاطا')).error).toBe('project not found')
   })
   it('says which engine is missing', async () => expect(await setup().open('Desert')).toMatchObject({ ok: false, error: 'engine not installed' }))
   it('does not open a path that was not found as a project', async () => expect(await setup().open('C:\\evil\\x.uproject')).toMatchObject({ ok: false, error: 'project not found' }))

@@ -146,12 +146,13 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
     }
     notice(window)
     if (edition === 'bedrock') {
-      const chat = createChatOnce(window, { commandKey: '/', chatKey: 't', menu: ['Resume Game', 'Save & Quit', 'Marketplace', 'Play', 'Inventory', 'You Died!'], paused: ['Resume Game'] })
+      const chat = createChatOnce(window, { commandKey: '', chatKey: 't', echoes: true, menu: ['Resume Game', 'Save & Quit', 'Marketplace', 'Play', 'Inventory', 'You Died!'], paused: ['Resume Game', 'Chat'] })
       const dialect: Dialect = { edition, version: [1, 21, 0], swaps: new Map() }
-      if (!link.connected) {
-        await chat.ready(ctx)
+      if (!link.connected) await chat.ready(ctx)
+      // Asked once for each run of the game; whoever said no is not asked again with every building.
+      if (!link.connected && !declined.has(window.pid)) {
         if (await connectBedrock(link, chat, ctx, tell)) linkRound++
-        else tell('لم يكتمل الاتصال بماينكرافت، لذلك سأكتب الأوامر في الدردشة ولن أستطيع التأكد من نتيجتها.')
+        else { declined.add(window.pid); tell('لم يكتمل الاتصال بماينكرافت، لذلك سأكتب الأوامر في الدردشة ولن أستطيع التأكد من نتيجتها.') }
       }
       return { window, edition, world: `bedrock ${linkRound}`, console: link.connected ? createLinkConsole(link, dialect, pace.show) : createTypedConsole(chat, dialect) }
     }
@@ -168,8 +169,9 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
     const dialect: Dialect = { edition, version: java.number, swaps: new Map() }
     return { window, edition, java, world: `${java.dir}|${java.world.server ?? java.world.world ?? ''}`, console: createJavaConsole({ chat, dialect, log: java.log, sentences: java.sentences, pace }) }
   }
+  const declined = new Set<number>()
   /** Kept per window: it remembers how fast the chat opens, and what was left unsent. */
-  function createChatOnce(window: WindowInfo, o: { commandKey: string; chatKey: string; menu: string[]; paused: string[] }): ReturnType<typeof createChat> {
+  function createChatOnce(window: WindowInfo, o: { commandKey: string; chatKey: string; echoes?: boolean; menu: string[]; paused: string[] }): ReturnType<typeof createChat> {
     let chat = chats.get(window.windowId)
     if (!chat) chats.set(window.windowId, chat = createChat({ host, window, pace, ...o }))
     return chat
@@ -229,7 +231,13 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
     const b = boundsOf(cells.keys())!
     if (!s.console.confirms) {
       // Nothing can be asked, so the place is marked with an invisible stand and the player is turned towards it.
-      for (const command of ['kill @e[type=armor_stand,name=lamh]', 'summon armor_stand "lamh" ~ ~ ~', 'effect @e[type=armor_stand,name=lamh] invisibility 99999 0 true', 'tp @s ~ ~ ~ 180 0']) await say(s.console, command, 'any', ctx)
+      await say(s.console, 'kill @e[type=armor_stand,name=lamh]', 'any', ctx)
+      for (let i = 0; ; i++) {
+        await say(s.console, 'summon armor_stand "lamh" ~ ~ ~', 'any', ctx)
+        if (await s.console.reads?.(/summoned/i, ctx) ?? true) break
+        if (i === 2) throw new Trouble('لم تقبل ماينكرافت أول أمر، فتوقفت. تأكد من أنك داخل العالم ولا توجد قائمة مفتوحة، ثم قل: أكمل البناء.', 'silent')
+      }
+      for (const command of ['effect @e[type=armor_stand,name=lamh] invisibility 99999 0 true', 'tp @s ~ ~ ~ 180 0']) await say(s.console, command, 'any', ctx)
       return { site: { x: 0, y: 0, z: -(4 - b.z1), turns: 0, anchor: 'execute at @e[type=armor_stand,name=lamh,c=1] run ' }, flat: true }
     }
     const me = await stand(s, ctx)
@@ -317,7 +325,9 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
         }
         const plan = build.placed.size ? compileChange(build.placed, target) : compile(target)
         if (plan.length > MAX_COMMANDS) throw new Trouble('هذا البناء أكبر مما تحتمله ماينكرافت دفعة واحدة. اختر حجماً أصغر.')
-        queue.push(...plan.map((fill) => ({ text: '', fill, tries: 0 })))
+        // Bedrock hangs the whole door from its lower half and refuses the upper one.
+        const given = (f: Fill): boolean => d.edition === 'bedrock' && /_door\[.*half=upper/.test(f.state)
+        queue.push(...plan.filter((f) => !given(f)).map((fill) => ({ text: '', fill, tries: 0 })))
         const line = (f: Fill): string => away + write(f, build.site!, d)
         const tried = new Set<State>()
         const novel = new Set<object>()
@@ -383,6 +393,7 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
           sent = entry
         }
         await listen()
+        if (!job.dirty) for (const f of plan.filter(given)) settle(build, target, f)
         build.prepared = true
         if (!job.dirty) break
       }

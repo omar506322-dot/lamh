@@ -72,6 +72,8 @@ export function createSight(host: HostClient, window: WindowInfo) {
       if (!(await front(ctx))) throw new Trouble('توقفت لأن النافذة ليست في المقدمة. عد إليها ثم أعد الطلب.', 'window')
       await host.call('input.hotkey', { epoch: ctx.epoch, keys }, { signal: ctx.signal })
     },
+    /** Turns the wheel over a point; down when `steps` is positive. */
+    async scroll(x: number, y: number, steps: number, ctx: ToolContext): Promise<void> { await host.call('input.scroll', { epoch: ctx.epoch, x: Math.round(x), y: Math.round(y), dy: steps }, { signal: ctx.signal }) },
     async type(text: string, ctx: ToolContext): Promise<void> { await host.call('input.type', { epoch: ctx.epoch, text }, { signal: ctx.signal }) }
   }
 }

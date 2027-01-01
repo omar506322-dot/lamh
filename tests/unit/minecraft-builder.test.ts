@@ -262,7 +262,7 @@ describe('Bedrock', () => {
     const result = await r.run('minecraft.build', { design: 'fountain' })
     expect(result).toMatchObject({ ok: true, verified: true })
     expect(kinds(standing(r.world))).toEqual(kinds([...cellsOf({ design: 'fountain' }).values()].map(toBedrock)))
-    expect(r.said.join(' ')).toContain('من الجهاز نفسه')
+    expect(r.said.join(' ')).toContain('من جهازك نفسه')
     expect(await r.run('minecraft.undo', { whole: true })).toMatchObject({ ok: true, verified: true })
     expect(standing(r.world)).toEqual([])
   }, 20_000)

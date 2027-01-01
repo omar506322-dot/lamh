@@ -5,6 +5,8 @@ import type { SttBackend } from './stt'
 export interface EngineConfig extends PipelineConfig {
   /** 0..1; higher hears quieter speech. */
   sensitivity: number
+  /** The language model already has its place on the graphics card. */
+  brainLoaded?: boolean
 }
 
 /** Main process → speech process. */

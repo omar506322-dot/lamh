@@ -74,14 +74,15 @@ export function lookMatches(asked: Look | undefined, seen: SeenObject[]): boolea
 const KNOWN: Record<string, string> = { desktop: 'Desktop', documents: 'Documents', downloads: 'Downloads', pictures: 'Pictures', music: 'Music', videos: 'Videos' }
 
 /** Absolute path for a spoken/model-supplied destination: known folder names, "~", or relative to the output folder. */
-export function resolveDestination(input: string, extension: string, outputDir: string, home = homedir(), exists = existsSync): string {
+export function resolveDestination(input: string, extension: string, outputDir: string, home = homedir(), exists = existsSync, own?: Partial<Record<string, string>>): string {
   let p = input.trim().replace(/^["']|["']$/g, '').replaceAll('/', '\\')
   const [head = '', ...rest] = p.split('\\')
   const known = KNOWN[head.toLowerCase()]
   if (known) {
     // OneDrive moves Desktop, Documents and Pictures; the folder the user sees is the redirected one.
     const cloud = join(home, 'OneDrive', known)
-    p = join(exists(cloud) ? cloud : join(home, known), ...rest)
+    // Windows itself knows best: on an Arabic one the folder may be called «المستندات».
+    p = join(own?.[head.toLowerCase()] ?? (exists(cloud) ? cloud : join(home, known)), ...rest)
   } else if (head === '~') p = join(home, ...rest)
   if (!isAbsolute(p)) p = join(outputDir, p)
   p = normalize(p)
@@ -434,6 +435,8 @@ export interface BlenderOptions {
   bridgePath: string
   /** Where renders, exports and unnamed projects go. Default: the user's Pictures\LAMH. */
   outputDir?: string
+  /** The user's own folders by their English names, as Windows reports them. */
+  folders?: object
   /** Extra command-line switches; the live checks open Blender behind the user's windows. */
   launchArgs?: string[]
   /** Where copies of unsaved work are kept until they are needed. */
@@ -480,6 +483,7 @@ const lookWords = (look?: Look) => [look?.material && MATERIALS[look.material], 
 export function createBlenderTools(options: BlenderOptions): BlenderTools {
   const { bus, host } = options
   const outputDir = options.outputDir ?? join(homedir(), 'Pictures', 'LAMH')
+  const placed = (path: string, extension: string): string => resolveDestination(path, extension, outputDir, homedir(), existsSync, options.folders as Partial<Record<string, string>> | undefined)
   const jobPath = join(dirname(options.bridgePath), 'nexora_job.py')
   const guide = createGuide(host, bus)
   const jobs = new Set<ChildProcess>()
@@ -717,7 +721,7 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
 
   function assessWrite(path: string | undefined, extension: string) {
     if (!path) return null
-    const full = resolveDestination(path, extension, outputDir)
+    const full = placed(path, extension)
     if (!overwrites(full)) return null
     announced.add(key(full))
     return { risk: 'sensitive' as const, reason: `يستبدل الملف الموجود ${full}` }
@@ -725,7 +729,7 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
 
   function destination(path: string | undefined, extension: string, stem: string): string {
     if (!path) return freeName(outputDir, stem, extension)
-    const full = resolveDestination(path, extension, outputDir)
+    const full = placed(path, extension)
     // The file may have appeared after the policy check; approval is only valid for what was announced.
     if (overwrites(full) && !announced.delete(key(full))) throw new BlenderError('overwrite', `${full} already exists`)
     return full
@@ -783,7 +787,7 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
 
   const tools: ToolSpec[] = [
     define('blender.open', async ({ file }, ctx) => {
-      const path = file && resolveDestination(file, '.blend', outputDir)
+      const path = file && placed(file, '.blend')
       if (path && !existsSync(path)) throw new BlenderError('missing_file', path)
       if (session) {
         let data: any
@@ -797,7 +801,7 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
       const data = { version: s.version, pid: s.pid, file: s.state.file, secondInstance: besideForeign }
       if (path && key(s.state.file ?? '') !== key(path)) return { ok: false, verified: false, summary: 'فتحت Blender لكن الملف لم يُفتح.', data }
       return done(true, besideForeign ? 'لديك Blender مفتوح ولا أستطيع التحكم فيه، ففتحت نسخة أخرى وتركت نسختك كما هي.' : path ? `فتحت ${basename(path)} في Blender.` : 'فتحت Blender.', data)
-    }, (args) => (args.file && session && key(resolveDestination(args.file, '.blend', outputDir)) !== key(session.state.file ?? '') ? assessDiscard() : null)),
+    }, (args) => (args.file && session && key(placed(args.file, '.blend')) !== key(session.state.file ?? '') ? assessDiscard() : null)),
 
     define('blender.new', async (_args, ctx) => {
       // Asked for an empty scene: what was open before is not brought back, its copy stays in the recovery folder.

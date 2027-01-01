@@ -5,6 +5,7 @@ import { app, ipcMain, Menu, nativeImage, safeStorage, screen, shell, Tray, type
 import { z } from 'zod'
 import type { BrainProviderId, BusEvents, NexoraApi, Settings, SystemSample, VoiceEvent } from '@shared/contracts'
 import { createBrain } from './brain'
+import { totalVramMb } from './brain/capacity'
 import { findLocal } from './brain/llama-server'
 import { createBus } from './bus'
 import { createConversation, type Speaker } from './conversation'
@@ -84,13 +85,13 @@ async function start(): Promise<void> {
   const folder = (name: 'home' | 'desktop' | 'documents' | 'downloads' | 'pictures' | 'music' | 'videos'): string => app.getPath(name)
   const roots = { home: folder('home'), desktop: folder('desktop'), documents: folder('documents'), downloads: folder('downloads'), pictures: folder('pictures'), music: folder('music'), videos: folder('videos'), data, protect: [app.isPackaged ? dirname(process.execPath) : root] }
   const mcp = createMcpHub({ getSettings: settings, registry, bus })
-  const blender = createBlenderTools({ bus, host, bridgePath: resource('blender/nexora_bridge.py', 'integrations/blender/nexora_bridge.py'), outputDir: join(roots.pictures, 'LAMH') })
+  const blender = createBlenderTools({ bus, host, bridgePath: resource('blender/nexora_bridge.py', 'integrations/blender/nexora_bridge.py'), outputDir: join(roots.pictures, 'LAMH'), folders: roots })
   const minecraft = createMinecraftTools({ host, bus })
   const browser = createBrowserTools({ userDataDir: join(data, 'browser'), bus, host, openExternal: (url) => shell.openExternal(url) })
   for (const tool of [
     ...createWindowsTools({ host, bus, roots }),
     ...createFileTools({ host, trash: (p) => shell.trashItem(p), openPath: (p) => shell.openPath(p), roots }),
-    ...createUnrealTools({ host, onOpened: () => mcp.poke('unreal') }),
+    ...createUnrealTools({ host, folders: roots, onOpened: () => mcp.poke('unreal') }),
     ...blender.tools, ...minecraft.tools, ...browser.tools, ...createReferenceTools()
   ]) registry.register(tool)
 
@@ -120,6 +121,7 @@ async function start(): Promise<void> {
     runtimeDir, getSettings: settings,
     getVocabulary: () => ['لمح', ...KNOWN_APPS.map((a) => a.name), ...projects],
     getGeminiKey: () => vault.get('gemini') ?? undefined, assertFree: (provider, model) => cost.assertAllowed(provider as BrainProviderId, model), note: (m) => trace('voice', m),
+    brainLoaded: () => ['ready', 'starting'].includes(brain.status().state),
     emit: (e) => bus.emit('voice', e),
     play: (chunk) => windows.toVoice('nexora:play', chunk),
     flush: () => windows.toVoice('nexora:flush', null)
@@ -203,6 +205,8 @@ async function start(): Promise<void> {
   async function complete(): Promise<void> {
     if (isLocal() && settings().voice.speakReplies && !runtime.ready('speech')) await runtime.install('speech')
     if (!runtime.ready('brain') && !findLocal(settings().brain.localModelPath, runtimeDir) && !vault.status().gemini) await runtime.install('brain')
+    // The better ears: last of all, and only where they fit next to the language model. Without them everything works.
+    if (isLocal() && nvidia && !runtime.ready('sharp') && ((await totalVramMb()) ?? 0) > 7_500) await runtime.install('sharp').then(() => trace('main', 'the large hearing model is here'), (e: Error) => trace('main', 'large hearing model', e.message))
   }
   /** Opening the app, or opening it again: the notch comes out and listens. Fetches what is missing by itself. */
   async function wake(): Promise<void> {
