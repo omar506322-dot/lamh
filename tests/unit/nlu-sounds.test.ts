@@ -29,7 +29,7 @@ describe('names by sound', () => {
       const m = bestName(alias, INSTALLED)
       if (m?.sure) expect(bare(m.name), alias).toBe(a.name)
     }
-  })
+  }, 20_000) // Every name against every program: 4 s alone, more beside other tests
   it('asks when two are equally near', () => {
     expect(bestName('بولي', ['Polly', 'Bully'])?.sure ?? false).toBe(false)
     expect(bestName('xyz', [])).toBeNull()

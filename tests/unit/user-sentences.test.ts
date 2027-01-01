@@ -109,7 +109,7 @@ it('the question about saving is answered the way people answer it', () => {
 
 describe('said to 0.4.1 on 1 January', () => {
   const only = (app: string, text: string): string[] => hear(app, text).all.map((k) => (k.kind === 'action' ? `${k.tool} ${JSON.stringify(k.args)}` : k.kind === 'interrupt' ? k.interrupt : k.kind))
-  it.each(['ليش وقفت كمل', 'لماذا توقفت؟ أكمل', 'اوكي كمل', 'ما خلصت كمل', 'لا توقف كمل'])('"%s" goes on with the work', (line) => {
+  it.each(['ليش وقفت كمل', 'لماذا توقفت؟ أكمل', 'اوكي كمل', 'ما خلصت كمل', 'لا توقف كمل', 'ليش وقف كامل؟', 'ليش وقفت كمل؟'])('"%s" goes on with the work', (line) => {
     for (const app of [GAME, CHROME]) expect(only(app, line).at(-1)).toBe('resume')
   })
   it.each([

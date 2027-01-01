@@ -8,6 +8,8 @@ const ENDED = words('وقفت|توقفت|وقفتي|توقفتي|سكت|سكتت
 const GO_ON = words('كمل|كملي|كمله|كملها|اكمل|اكملي|تابع|تابعي|استمر|واصل|كمل شغلك|كمل شغل|continue|go on|keep going')
 /** "ليش وقفت؟ كمّل": the complaint in front changes nothing about the order behind it. */
 const COMPLAINT = new RegExp(`^(${OPENING}${ASKING}(?:${ENDED})(?: (?:${words('يا لمح|لمح|انت|هيك|هون|هنا|فجاه|كمان|مره ثانيه')}))* )(?:${GO_ON})(?= |$)`)
+/** The same as the recogniser writes it when it is said fast: "ليش وقف كامل؟". */
+const COMPLAINT_HEARD = new RegExp(`^${OPENING}(?:${words('ليش|ليه|لماذا')}) (?:${words('وقف|وقفت|توقف|توقفت')}) (?:${words('كامل|كمال|كمله|كملو|كميل|كمل')})$`)
 const MORE_DOWN = new RegExp(`^(?:${words('كمان شوي|شوي كمان|كمان|شوي')}) (?:${words('بنزل|انزل|نزل|تحت|لتحت')})$`)
 const DOWN_MORE = new RegExp(`^(?:${words('انزل|نزل|نزلي|انزلي')}) (?:${words('كمان شوي|شوي كمان|كمان|شوي|شويه|كمان شويه')})$`)
 const UP_MORE = new RegExp(`^(?:${words('اطلع|طلع|ارفع')}) (?:${words('كمان شوي|شوي كمان')})$`)
@@ -31,8 +33,10 @@ function upTo(t: readonly Token[], count: number): number {
 export function reword(t: Token[], inMinecraft: boolean): Token[] {
   if (t.some((k) => k.quoted)) return t
   const said = plain(t)
+  if (COMPLAINT_HEARD.test(said)) return [{ ...t.findLast((k) => !k.punct)!, n: normalize('كمل') }]
   const complaint = COMPLAINT.exec(said)
-  if (complaint) return t.slice(upTo(t, complaint[1]!.trim().split(' ').length))
+  // The mark of the question belongs to the complaint, wherever the recogniser has put it.
+  if (complaint) return t.slice(upTo(t, complaint[1]!.trim().split(' ').length)).filter((k) => k.n !== '?')
   const way = MORE_DOWN.test(said) || DOWN_MORE.test(said) ? ['انزل', 'لتحت'] : UP_MORE.test(said) ? ['اطلع', 'لفوق'] : null
   if (way && !inMinecraft && t.length >= 2) return [{ ...t[0]!, n: normalize(way[0]!) }, { ...t[1]!, n: normalize(way[1]!) }, { ...t[1]!, n: normalize('شوي'), end: t.at(-1)!.end }]
   // Said twice to make it clear: "سكر سكر ماينكرافت".
