@@ -66,6 +66,19 @@ describe('building in a running game', () => {
     expect(Math.min(...ys)).toBeLessThan(62)
   })
 
+  it('a hill in the way: the player is put on top of it, looking at the place; otherwise nobody is moved', async () => {
+    const hill = new StandInWorld('26.4')
+    hill.ground = (_x, z) => (z === -2 || z === -1 ? 70 : 64)
+    const r = rig({ world: hill })
+    expect(await r.run('minecraft.build', { design: 'cottage' })).toMatchObject({ ok: true, verified: true })
+    expect(hill.commands.filter((c) => c.startsWith('tp '))).toEqual([expect.stringMatching(/^tp @s -?\d+\.5 70 -?\d+\.5 facing -?\d+ \d+ -\d+$/)])
+    expect(hill.markers).toBe(0)
+    expect(r.said.join()).toContain('تلة')
+    const flat = rig()
+    await flat.run('minecraft.build', { design: 'cottage' })
+    expect(flat.world.commands.some((c) => c.startsWith('tp '))).toBe(false)
+  })
+
   it('letters lost while the chat opens never reach the other players, and the command is written again', async () => {
     const r = rig({ opensAfterMs: 1 })
     r.game.state.loseNext = 2
@@ -186,7 +199,7 @@ describe('building in a running game', () => {
     const r = rig({ world })
     const result = await r.run('minecraft.build', { design: 'cottage' })
     expect(result.ok).toBe(true)
-    expect(result.summary).toContain('لم ألمسها')
+    expect(result.summary).toContain('لأن مكانها مشغول، ولم ألمس')
     expect(standing(world).filter((v) => v === 'gold_block').length).toBe(36)
     expect(r.assess('minecraft.undo')).toMatchObject({ risk: 'sensitive' })
     await r.run('minecraft.undo', { whole: true })

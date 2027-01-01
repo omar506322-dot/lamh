@@ -228,7 +228,7 @@ sealed class HostService
                     var text = a.String("text");
                     if (_uia.FocusedIsPassword()) throw new RpcException(ErrorCode.Protected, "a password field has the focus; NEXORA never types into one");
                     _cursor.Show();
-                    return new { typed = _input.Type(t, text) };
+                    return new { typed = _input.Type(t, text, a.Has("fast") && a.Bool("fast")) };
                 });
                 break;
             case "input.hotkey": Mutate(id, a, t => { _input.Hotkey(t, a.OptStrings("keys") is { Length: > 0 } k ? k : throw new RpcException(ErrorCode.InvalidParams, "keys must not be empty")); return Ok; }); break;

@@ -91,6 +91,8 @@ const SHOWN: Record<Screen, string> = { title: 'على القائمة الرئي
 const START_MS = 300_000
 const MAX_COMMANDS = 3000
 
+const blocksOf = (n: number): string => (n === 1 ? 'مكعباً واحداً' : n === 2 ? 'مكعبين' : n % 100 >= 3 && n % 100 <= 10 ? `${n} مكعبات` : n % 100 >= 11 ? `${n} مكعباً` : `${n} مكعب`)
+
 interface Session { window: WindowInfo; edition: Edition; console: Console; world: string; java?: JavaGame }
 
 export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, tick = 1, tell }: BuilderOptions) {
@@ -258,7 +260,21 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
       if (h !== null) heights.push(h)
     }
     if (heights.length) site.y = heights.sort((p, q) => p - q)[Math.floor(heights.length / 2)]!
+    if (s.edition === 'java' && heights.length && !foreign()) await overlook(s, me, { x: at.x, y: site.y + b.y2 / 3, z: at.z }, away - (b.z2 - b.z1) / 2, ctx)
     return { site, dimension: me.dimension, flat: heights.length > 0 && heights.every((h) => h === heights[0]) }
+  }
+  /** A hill between the player and the place would hide everything: then the player is put on top of it, looking at the place. */
+  async function overlook(s: Session, me: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }, near: number, ctx: ToolContext): Promise<void> {
+    const far = Math.hypot(to.x - me.x, to.z - me.z) || 1
+    let top: { x: number; y: number; z: number } | null = null
+    for (const part of [0.35, 0.8]) {
+      const [x, z] = [Math.floor(me.x + ((to.x - me.x) / far) * near * part), Math.floor(me.z + ((to.z - me.z) / far) * near * part)]
+      const y = await ground(s, x, Math.floor(me.y), z, ctx)
+      if (y !== null && y > me.y + 1.5 && (!top || y > top.y)) top = { x, y, z }
+    }
+    if (!top) return
+    await ask(s.console, `tp @s ${top.x}.5 ${top.y} ${top.z}.5 facing ${Math.round(to.x)} ${Math.round(to.y)} ${Math.round(to.z)}`, 'any', ctx)
+    tell('كانت تلة تحجب المكان، فرفعتك فوقها لترى البناء.')
   }
 
   // ── The work ──
@@ -418,8 +434,8 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
   }
   const told = (what: string, o: Outcome): ToolResult => {
     const extra = [
-      o.blocked > 0 ? `${o.blocked} مكعباً لم أضعها لأن في مكانها أشياء لك، ولم ألمسها.` : '',
-      o.failed > 0 ? `${o.failed} مكعباً لم يقبلها إصدار ماينكرافت لديك.` : '',
+      o.blocked > 0 ? `لم أضع ${blocksOf(o.blocked)} لأن مكانها مشغول، ولم ألمس ما فيه.` : '',
+      o.failed > 0 ? `لم يقبل إصدار ماينكرافت لديك ${blocksOf(o.failed)}.` : '',
       o.confirmed ? '' : 'كتبت كل الأوامر، لكن هذه النسخة لا تخبرني بالنتيجة، فتأكد بنفسك.'
     ].filter(Boolean).join(' ')
     return done(`${what}${extra ? ` ${extra}` : ''}`, o.confirmed && o.failed === 0, { commands: o.commands, blocks: o.blocks, blocked: o.blocked, failed: o.failed })

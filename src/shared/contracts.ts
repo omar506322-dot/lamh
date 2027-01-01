@@ -343,7 +343,7 @@ export interface HostMethods {
   'input.move': [{ epoch: number; x: number; y: number }, { ok: true }]
   'input.click': [{ epoch: number; x: number; y: number; button?: 'left' | 'right' | 'middle'; count?: number; modifiers?: string[]; windowId?: string }, { ok: true }]
   'input.drag': [{ epoch: number; from: { x: number; y: number }; to: { x: number; y: number } }, { ok: true }]
-  'input.type': [{ epoch: number; text: string }, { typed: number }]
+  'input.type': [{ epoch: number; text: string; /** In large bursts: only for a program known to keep up. */ fast?: boolean }, { typed: number }]
   'input.hotkey': [{ epoch: number; keys: string[] }, { ok: true }]
   'input.scroll': [{ epoch: number; x?: number; y?: number; dx?: number; dy?: number }, { ok: true }]
   'input.cursor': [Record<string, never>, { x: number; y: number }]

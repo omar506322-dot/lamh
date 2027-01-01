@@ -14,7 +14,7 @@ sealed unsafe class InputInjector
     /// Units per burst and the pause after it. Injected characters cannot be recalled from the target's queue, so the
     /// pace is what bounds how much text can still appear after a halt.
     /// </summary>
-    const int TypeBurst = 4, TypePauseMs = 6;
+    const int TypeBurst = 4, FastBurst = 32, TypePauseMs = 6;
 
     readonly HashSet<KeyMap.Key> _heldKeys = [];
     readonly HashSet<string> _heldButtons = [];
@@ -191,12 +191,13 @@ sealed unsafe class InputInjector
     }
 
     /// <summary>Types into whatever has the focus and stops, reporting the count, if the focused window changes.</summary>
-    public int Type(Gate.Ticket ticket, string text)
+    /// <param name="fast">Large bursts, for a program known to keep up with them: the chat of a game.</param>
+    public int Type(Gate.Ticket ticket, string text, bool fast = false)
     {
         var target = GuardForeground();
         WaitForUserModifiers(ticket);
         var typed = 0;
-        foreach (var burst in Bursts(text))
+        foreach (var burst in Bursts(text, fast ? FastBurst : TypeBurst))
         {
             if (GetForegroundWindow() != target) throw new RpcException(ErrorCode.Failed, "the active window changed while typing", new { typed });
             ticket.Inject(() => TypeBurstNow(burst));
@@ -207,12 +208,12 @@ sealed unsafe class InputInjector
     }
 
     /// <summary>Splits into short bursts that never cut a surrogate pair; line breaks are normalised to a single \n.</summary>
-    public static IEnumerable<string> Bursts(string text)
+    public static IEnumerable<string> Bursts(string text, int size = TypeBurst)
     {
         text = text.Replace("\r\n", "\n").Replace('\r', '\n');
         for (var i = 0; i < text.Length;)
         {
-            var n = Math.Min(TypeBurst, text.Length - i);
+            var n = Math.Min(size, text.Length - i);
             if (i + n < text.Length && char.IsHighSurrogate(text[i + n - 1])) n++;
             yield return text.Substring(i, n);
             i += n;

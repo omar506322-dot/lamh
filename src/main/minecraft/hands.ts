@@ -94,7 +94,7 @@ export function createChat({ host, window, commandKey, chatKey, echoes, menu, pa
       await host.call('input.hotkey', { epoch: ctx.epoch, keys: [commandKey || chatKey] }, { signal: ctx.signal })
       await pause(opening, ctx.signal)
       if (echoes) for (let i = 0; i < 2; i++) await host.call('input.hotkey', { epoch: ctx.epoch, keys: ['backspace'] }, { signal: ctx.signal })
-      await host.call('input.type', { epoch: ctx.epoch, text: commandKey ? command : `/${command}` }, { signal: ctx.signal })
+      await host.call('input.type', { epoch: ctx.epoch, text: commandKey ? command : `/${command}`, fast: true }, { signal: ctx.signal })
     },
     async send(ctx: ToolContext): Promise<void> {
       await front(ctx)

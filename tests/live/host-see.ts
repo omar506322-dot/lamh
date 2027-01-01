@@ -57,6 +57,14 @@ for (const [name, arg] of JSON.parse(process.argv[2] ?? '[]') as [string, any][]
     await sight.click(at.at, ctx)
     continue
   }
+  // ["need", "label"]: goes on only when this is written in the window in front, e.g. the main menu and not somebody's world.
+  if (name === 'need') {
+    const { window } = await host.call('windows.active', {})
+    const there = find(await createSight(host, window!).read(ctx), [arg], true).length > 0
+    console.log(`need ${arg}: ${there ? 'there' : 'NOT THERE'} (${window!.title})`)
+    if (!there) break
+    continue
+  }
   if (name === 'roll') { await host.call('input.scroll', { epoch: 1, x: arg[0], y: arg[1], dy: arg[2] }); continue }
   if (name === 'chat') {
     const { window } = await host.call('windows.active', {})
