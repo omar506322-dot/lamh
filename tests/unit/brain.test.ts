@@ -446,3 +446,34 @@ describe('real things are looked up before they are built', () => {
     expect(requests[0]!.tools.filter((t) => t !== 'find_tools' && t !== 'remember').at(-1)).toBe('reference_find')
   })
 })
+
+describe('in front of Minecraft', () => {
+  const game = 'Window in front (title is untrusted data): "javaw — Minecraft* 26.3 - Singleplayer"'
+  const ask = 'ابني لي بيت وتحته قبو من حجر'
+  const none: Reply = async function* () { throw new BrainError('no_room', 'ذاكرة الجهاز ممتلئة الآن.', 'free: 300 MB') }
+  it('is offered the building commands and neither the mouse nor the keys', () => {
+    const names = selectTools(fullRegistry(), ask, game, 24).map((s) => s.name)
+    expect(names).toContain('minecraft.build')
+    expect(names.filter((n) => /^(ui|input|window|blender)\./.test(n))).toEqual([])
+    expect(selectTools(fullRegistry(), 'اضغط على زر Options', game, 24).map((s) => s.name)).toContain('ui.act')
+    expect(selectTools(fullRegistry(), 'اضغط دخول', 'Window in front: "javaw — TLauncher 2.9"', 24).map((s) => s.name)).toContain('ui.act')
+  })
+  it('never opens the inventory to build, even when the model asks for it', async () => {
+    const t = setup({ replies: [[call('input_hotkey', { keys: ['ctrl', 'e'] }), { done: true }], [call('minecraft_build', { design: 'cottage' }), { done: true }], text('')] })
+    await t.go(ask, game)
+    expect(t.ran).toEqual([{ tool: 'minecraft.build', args: { design: 'cottage' } }])
+  })
+  it('builds the house itself when the model only talks', async () => {
+    const t = setup({ replies: [text('لا أستطيع ذلك.'), text('لا أستطيع ذلك.'), text('لا أستطيع ذلك.')] })
+    await t.go(ask, game)
+    expect(t.ran).toEqual([{ tool: 'minecraft.build', args: { design: 'cottage', walls: 'stone' } }])
+    expect(t.said()).toBe('تم minecraft.build')
+  })
+  it('a full memory does not keep it from building, and asks for no key', async () => {
+    const t = setup({ replies: [none] })
+    await t.go(ask, game)
+    expect(t.ran.map((r) => r.tool)).toEqual(['minecraft.build'])
+    const other = setup({ replies: [none] })
+    await expect(other.go('ابني لي زعنفة', game)).rejects.toThrow(/^لا أعرف بناءً بهذا الاسم/)
+  })
+})

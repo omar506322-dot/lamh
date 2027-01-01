@@ -44,10 +44,28 @@ export function wishFrom(a: BuildArgs): Wish {
   const floors = a.floors && Math.min(a.floors, design ? DESIGN_FLOORS : MOST_FLOORS)
   const style = a.style ? styleIn(a.style, undefined) : undefined
   const ready = design || kind
-  return {
+  const wish: Wish = {
     ...(ready && { plan: { ...(design && { design }), ...(kind && { kind }), ...(style && { style }), scale, tall: 1, materials, ...(floors && { floors }), ...(a.art && { art: a.art }), ...(a.text && { text: a.text }) } }),
     parts: a.parts ?? [], scale: ready ? 1 : scale, tall: 1, materials
   }
+  return a.blocks && wish.plan ? measured(wish, wish.plan, a.blocks) : wish
+}
+/** "طوله عشرة بلوكات": drawn until it measures that. What lies flat is measured along the ground. */
+function measured(w: Wish, plan: Plan, blocks: number): Wish {
+  let best = w
+  let off = Infinity
+  let scale = 1
+  for (let i = 0; i < 5; i++) {
+    const wish = { ...w, plan: { ...plan, scale } }
+    const b = boundsOf(drawWish(wish).cells.keys())
+    if (!b) return w
+    const [high, long] = [b.y2 + 1, Math.max(b.x2 - b.x1, b.z2 - b.z1) + 1]
+    const has = high * 2 < long ? long : high
+    if (Math.abs(has - blocks) < off) [best, off] = [wish, Math.abs(has - blocks)]
+    if (!off) break
+    scale = Math.min(6, Math.max(0.3, (scale * blocks) / has))
+  }
+  return best
 }
 const clamp = (v: number): number => Math.min(3, Math.max(0.5, v))
 const styleIn = (said: string, now: string | undefined): string | undefined => (said === 'another' ? nextStyle(now) : styleNamed(book(), said)?.id)
@@ -554,7 +572,8 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
   }
   const told = (what: string, o: Outcome): ToolResult => {
     const extra = [
-      o.blocked > 0 ? `لم أضع ${blocksOf(o.blocked)} لأن مكانها مشغول، ولم ألمس ما فيه.` : '',
+      // A flower or a stone in the way is no news; a house of the user is.
+      o.blocked > 3 ? `لم أضع ${blocksOf(o.blocked)} لأن مكانها مشغول، ولم ألمس ما فيه.` : '',
       o.failed > 0 ? `لم يقبل إصدار ماينكرافت لديك ${blocksOf(o.failed)}.` : '',
       o.confirmed ? '' : 'كتبت كل الأوامر، لكن هذه النسخة لا تخبرني بالنتيجة، فتأكد بنفسك.'
     ].filter(Boolean).join(' ')
@@ -681,7 +700,7 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
     },
 
     build: (args: BuildArgs, what: string, ctx: ToolContext, approved: boolean) => honest(async () => {
-      const { resume, ...rest } = args
+      const { resume, again, ...rest } = args
       if (wasTaken('minecraft.build', args)) return done(`${what} كما صحّحت.`, last()?.complete === true)
       const entry = [...spoken].findLast(([, v]) => JSON.stringify(v.args) === JSON.stringify(args))
       const old = last()
@@ -695,9 +714,12 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
       }
       if (old && !old.complete && (resume || JSON.stringify(old.wish) === JSON.stringify(wishFrom(args)))) return work(old, entry?.[0], resume ? 'أكملت البناء.' : what, ctx, approved)
       if (resume) return no('لا يوجد بناء ناقص لأكمله.', 'nothing to resume')
+      // "ابنيه": what was stopped is finished, what stands is built once more where the player is now.
+      if (again && !old) return no('لم أبنِ شيئاً بعد. قل لي ماذا أبني، مثل: ابنِ لي بيتاً.', 'nothing was built yet: name a kind or a design')
+      if (again && !old!.complete) { if (!old!.placed.size) delete old!.site; return work(old!, entry?.[0], what, ctx, approved) }
       const unknown = unheardOf(rest)
       if (unknown) return no(unknown.said, unknown.near)
-      const wish = wishFrom(rest)
+      const wish = again ? structuredClone(old!.wish) : wishFrom(rest)
       const { cells, errors } = drawWish(wish)
       if (!cells.size || errors.length > wish.parts.length * 0.3) return no(cells.size || errors.length ? 'لم أستطع قراءة أجزاء من التصميم، فلم أبدأ.' : 'لم يصلني ما تريد بناءه.', errors.join('\n') || 'give a design or parts')
       const build: Build = { wish, past: [], world: '', placed: new Map(), footing: [], blocked: 0, complete: false, prepared: false }

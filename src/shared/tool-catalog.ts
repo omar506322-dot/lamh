@@ -117,12 +117,14 @@ export const catalog = {
       style: z.string().max(40).optional().describe('japanese, modern, medieval, moroccan, gothic, futuristic, … with a design or kind'),
       size: minecraftSize.optional(),
       floors: z.number().int().min(1).max(40).optional(),
+      blocks: z.number().int().min(3).max(150).optional().describe('how high in blocks, or how long for a road or a bridge'),
       ...minecraftLook,
       art: z.enum(['heart', 'star', 'creeper', 'sword', 'diamond', 'smile', 'flower', 'cat']).optional().describe('the picture, for pixel_art'),
       text: z.string().max(24).optional().describe('Latin letters and digits on a statue'),
       parts: z.array(z.string().max(160)).max(120).optional(),
       purpose: z.string().max(120).optional().describe('Arabic, a few words: what it is'),
-      resume: z.boolean().optional().describe('finish the build that was stopped')
+      resume: z.boolean().optional().describe('finish the build that was stopped'),
+      again: z.boolean().optional().describe('the last build once more, where the player stands now')
     }),
     risk: 'reversible', usesInput: true, resource: 'minecraft'
   },

@@ -8,7 +8,7 @@ import { KNOWN_APPS } from '../host/apps'
 import * as L from './lexicon'
 import { matchVerb, type Lemma, type Lexicon } from './lexicon'
 import { answering, cabinetry, volume, endsInAnswer, isSize } from './desk'
-import { beforeBuild, bringing, catalogQuestion, GAME, kindAt, finishesBuild, minecraft, startsBringing, unrealBuilding } from './minecraft'
+import { beforeBuild, bringing, catalogQuestion, GAME, kindAt, finishesBuild, looseBuild, minecraft, onlyTalk, startsBringing, unrealBuilding } from './minecraft'
 import { modelling } from './modelling'
 import { nounForms, normalize, parseNumber, tokenize, type Token } from './normalize'
 import { reword } from './reword'
@@ -907,6 +907,8 @@ export function parse(text: string, env: GrammarEnv): Parsed {
     for (let j = p + 1; j < hard && !wholeQuestion; j++) {
       const tok = t[j]!
       if (tok.quoted) continue
+      const then = gaming ? L.NEXT.match(t, j, hard) : null
+      if (then && parseClause(t, j + then.len, hard, false, text, base, previous).kind === 'commands') { end = j; break }
       // "وردة", "طاحونة ماء": the name of something to build is no verb and no "not".
       const name = gaming ? kindAt(t, j, hard) : 0
       if (name) { j += name - 1; continue }
@@ -955,7 +957,27 @@ export function parse(text: string, env: GrammarEnv): Parsed {
     }
     p = end
   }
-  return { tokens: t, items: dedupe(onlyWholeResume(items)) }
+  return { tokens: t, items: dedupe(onlyWholeResume(inMinecraft(t, items, env))) }
+}
+
+/**
+ * In the game "build" means one thing. Where the strict reading left words over, what is known is built by commands at once
+ * instead of being thought about; other requests in the same sentence keep their place.
+ */
+function inMinecraft(t: readonly Token[], parsed: Item[], env: GrammarEnv): Item[] {
+  // "غيّر الستايل، ابنيه قدامي": changing it is building it.
+  const items = parsed.filter((k, i) => !(k.type === 'action' && k.tool === 'minecraft.build' && k.args.again && parsed.slice(0, i).some((p) => p.type === 'action' && /^minecraft\.(?:build|change)$/.test(p.tool))))
+  const named = t.some((_, i) => GAME.match(t, i))
+  if (!items.some((k) => k.type === 'unknown') || !(env.domain === 'minecraft' || named) || !env.hasTool('minecraft.build')) return items
+  const out = items.flatMap((item): Item[] => {
+    if (item.type !== 'unknown') return [item]
+    const from = t.findIndex((w) => w.start >= item.start)
+    const past = t.findIndex((w) => w.start >= item.end)
+    const built = looseBuild(t, from, past < 0 ? t.length : past)
+    return built ? built.map(({ tool, args, lemma }) => ({ start: item.start, end: item.end, closed: item.closed, contested: item.contested, ...act(lemma, tool, args), freeText: true }) as Item) : [item]
+  })
+  if (!out.some((k) => k.type === 'action' && k.tool === 'minecraft.build')) return out
+  return out.filter((k) => k.type !== 'unknown' || !onlyTalk(t, t.findIndex((w) => w.start >= k.start), t.findLastIndex((w) => w.end <= k.end) + 1))
 }
 
 export function createdKind(command: { tool: string; args: Record<string, unknown> }): string | null {

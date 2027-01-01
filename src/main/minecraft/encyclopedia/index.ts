@@ -72,5 +72,11 @@ export function catalogAnswer(about: { group?: string | undefined; styles?: bool
   }
   return `أستطيع بناء ${counted(all.length, KINDS)} في ماينكرافت، بـ ${b.styles.size} ستايلاً: ${b.groups.map((g) => g.ar).join('، ')}. اسألني عن أي قسم، أو قل مثلاً: ابنِ لي قلعة يابانية.`
 }
+/** When nothing can think about a name that is not in the book: what comes closest, ready to be said. */
+export function unknownAnswer(said: string): string {
+  const near = findEntries(book(), said, 24).filter(OFFERED).slice(0, 3)
+  return near.length ? `لا أعرف بناءً بهذا الاسم. أقرب ما أعرفه: ${near.map((e) => e.ar).join('، ')}. قل «ابنِ لي» مع الاسم الذي تريده.`
+    : 'لا أعرف بناءً بهذا الاسم. اسألني: ماذا تستطيع أن تبني؟ أو قل مثلاً: ابنِ لي بيتاً، أو ابنِ لي مدينة.'
+}
 /** For the model: ids it can build, by what the user said. */
 export const searchKinds = (said: string, limit = 24): { kind: string; name: string }[] => findEntries(book(), said, limit).map((e) => ({ kind: e.id, name: e.ar }))

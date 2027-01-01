@@ -4,7 +4,7 @@ import type { ToolRegistry, ToolSpec } from '@shared/contracts'
 import { findPrograms } from '../knowledge'
 import { matchVerb } from '../nlu/lexicon'
 import { normalize, tokenize } from '../nlu/normalize'
-import { frontWindow, MODELLERS, TOOLED } from './sense'
+import { frontWindow, inMinecraft, MODELLERS, TOOLED, wantsHands } from './sense'
 
 export interface WireTool { name: string; description: string; parameters: object }
 
@@ -64,16 +64,20 @@ export const toSmallWire = (spec: ToolSpec, text: string): WireTool => {
 const TOPICS: { prefixes: string[]; words: RegExp }[] = [
   { prefixes: ['blender.'], words: words('بلندر|blender|مجسم|موديل|إنسان|انسان|شخصية|كاركتر|character|طاولة|طاولات|كرسي|كراسي|سرير|خزانة|لمبة|كرة |مكعب|أسطوانة|رندر|render|إضاءة|كاميرا|مشهد|ثلاثي الأبعاد|3d|خشب|معدن|زجاج|رخام|glb|fbx|stl|جي ال بي|غرفة|أثاث|أرجل') },
   { prefixes: ['unreal.', 'mcp.unreal.'], words: words('انريل|أنريل|unreal|ue5|بلوبرنت|blueprint|uproject|actor') },
+  { prefixes: ['minecraft.'], words: words('ماينكرافت|ماين كرافت|منكرافت|minecraft') },
   { prefixes: ['browser.'], words: words('موقع|صفحة|رابط|متصفح|انترنت|النت|قوقل|جوجل|غوغل|google|يوتيوب|youtube|ابحث|سيرش|search|website|browser|www|http|.com|أخبار|خبر|سعر|طقس') },
   { prefixes: ['polyboard.'], words: words('بولي بورد|بوليبورد|polyboard') },
   { prefixes: ['file.'], words: words('ملف|مجلد|فولدر|سطح المكتب|مستند|تنزيلات|احذف|انقل|file|folder|desktop|download|pdf|txt|doc|xls') },
   { prefixes: ['ui.', 'input.', 'screen.', 'window.'], words: words('شاشة|شايف|شوف|كبسة|اضغط|انقر|اكبس|اكتب|نافذة|قائمة|واجهة|screen|click|type|press|button|window') }
 ]
 const BY_HAND = TOPICS.find((t) => t.prefixes.includes('ui.'))!
+const GAME = TOPICS.find((t) => t.prefixes.includes('minecraft.'))!
 function topicsOf(text: string, context: string): typeof TOPICS {
   const said = normalize(text)
   let topics = TOPICS.filter((t) => t.words.test(said))
   const named = findPrograms(text, null)
+  // In the game, or asked for the game: its own commands, and the mouse only for who asks for it.
+  if (inMinecraft(context) ? named.every((p) => p.id === 'Minecraft') : named.some((p) => p.id === 'Minecraft')) return wantsHands(text) ? [GAME, BY_HAND] : [GAME]
   const inFront = findPrograms('', frontWindow(context))
   const byHand = named.some((p) => !TOOLED.has(p.id)) || (!named.length && inFront.some((p) => MODELLERS.has(p.id) || (!topics.length && !TOOLED.has(p.id))))
   // "مكعب" in front of an open level is meant for the level.
@@ -127,8 +131,9 @@ export function selectTools(registry: ToolRegistry, text: string, context: strin
   const small = limit < 40
   // Unreal's own generic tools need long nested arguments; a small model gets LAMH's simple ones, and can still find the others.
   const simple = small && !!registry.get('unreal.add')
+  const playing = inMinecraft(context) && !wantsHands(text)
   // What a question about saving is answered with is the user's to say, never the model's.
-  const all = registry.list().filter((s) => s.name !== 'ui.answer' && (!small || ON_REQUEST[s.name]?.test(said) !== false) && !(simple && s.name.startsWith('mcp.unreal.')))
+  const all = registry.list().filter((s) => s.name !== 'ui.answer' && (!small || ON_REQUEST[s.name]?.test(said) !== false) && !(playing && /^(?:ui|input|window)\./.test(s.name)) && !(simple && s.name.startsWith('mcp.unreal.')))
   // Tools that come and go stand last, so that the part before them stays the same and is not processed again.
   const steady = (a: ToolSpec, b: ToolSpec): number => rankOf(a) - rankOf(b)
   if (all.length <= limit) return all.sort(steady)

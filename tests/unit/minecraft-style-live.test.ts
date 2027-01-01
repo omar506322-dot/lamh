@@ -78,6 +78,15 @@ describe('spoken and built', () => {
     for (const r of await t.say(text)) expect(r).toMatchObject({ ok: true, verified: true })
     expect(names(t.world.blocks.values())).toEqual(blocksOf(build(want)))
   })
+  it('by commands, with a garden beside it, and once more where the player stands', { timeout: 30_000 }, async () => {
+    const t = play()
+    for (const r of await t.say('ابني لي بيت وجنبه حديقة بالأكواد')) expect(r).toMatchObject({ ok: true, verified: true })
+    const both = [...blocksOf(build({ design: 'cottage' })), ...blocksOf(build({ design: 'garden' }))].sort()
+    expect(names(t.world.blocks.values())).toEqual(both)
+    expect(await t.say('ابنيه من النقطة اللي أنا واقف فيها')).toMatchObject([{ ok: true, verified: true }])
+    expect(names(t.world.blocks.values())).toEqual([...both, ...blocksOf(build({ design: 'garden' }))].sort())
+  })
+  it('"build it" before anything was built says what is missing', async () => expect(await play().say('ابنيه')).toMatchObject([{ ok: false, summary: expect.stringContaining('ماذا أبني') }]))
   it('the question is answered without touching the world', async () => {
     const t = play()
     const [r] = await t.say('إيش تقدر تبني؟')

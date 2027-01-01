@@ -4,6 +4,7 @@ import { findKnownApp } from '../host/apps'
 import { findPrograms } from '../knowledge'
 import { APP_WORD, APPS, DIMENSIONS, matchVerb, THINGS } from '../nlu/lexicon'
 import { NAMED_PROGRAMS } from '../nlu/grammar'
+import { asksToBuild, isMinecraft } from '../nlu/minecraft'
 import { normalize, parseNumber, tokenize } from '../nlu/normalize'
 import { bestName, soundsLike } from '../nlu/sounds'
 
@@ -17,6 +18,19 @@ export const frontWindow = (context: string): string | null => {
   const quoted = /^Window in front[^\n]*?: (".*")$/m.exec(context)?.[1]
   try { return quoted ? (JSON.parse(quoted) as string) : null } catch { return null }
 }
+
+/** The game itself is in front, not its launcher, whose buttons are pressed like those of any program. */
+export const inMinecraft = (context: string): boolean => { const front = frontWindow(context); return !!front && isMinecraft(front) && !/launcher/i.test(front) }
+const HANDS = /^(?:ui|input)\./
+/**
+ * In the game everything is built by typing commands. A model without an answer opens the inventory and places single
+ * blocks, so there the mouse and the keys are only for who asks for them, and never for building.
+ */
+export function byHandInGame(tool: string, request: string, context: string): string | null {
+  return HANDS.test(tool) && inMinecraft(context) && !wantsHands(request)
+    ? 'Nothing was pressed: in Minecraft nothing is built or searched with the mouse, the keys or the inventory. Use minecraft_build with a kind, a design or your own parts; it types the commands. For moving use minecraft_go, for worlds minecraft_world, for anything else minecraft_command.' : null
+}
+export const wantsHands = (request: string): boolean => (PRESSES.test(normalize(request)) || GAME_KEYS.test(normalize(request))) && !asksToBuild(tokenize(request))
 
 const SHELL = /^(?:lamh|electron|explorer|textinputhost|shellexperiencehost|searchhost|applicationframehost)$/i
 /**
@@ -63,6 +77,7 @@ export function concernsWindow(text: string, front: string | null, action: boole
   // Asked for another program: its window is not the one in front.
   if (named.length && !named.some((p) => p.id === here?.id)) return false
   if (here && TOOLED.has(here.id)) return false
+  if (isMinecraft(front) && !/launcher/i.test(front)) return false
   const sized = tokens.some((t, i) => DIMENSIONS.match(tokens, i) && tokens.slice(i + 1, i + 5).some((_, k) => parseNumber(tokens, i + 1 + k)))
   if (ON_SCREEN.test(said) || sized) return true
   // "قديش العرض هلأ؟"
@@ -162,6 +177,7 @@ const SYSTEM_KEYS: [(keys: string[]) => boolean, RegExp][] = [
 ]
 /** Whole rooms and other names for the same pieces. */
 const MORE_FURNITURE = words('غرفه|صالون|صاله|مكتب|مطبخ|اثاث|فرش|مقعد|كنبه|كنبايه|ستول|خزانه|مكتبه|دولاب|اضاءه|اناره|ثريا|نور|ضوء|room|office|furniture|seat|stool|sofa|desk|bookcase|light|كراسي|طاولات|اسره|مصابيح|لمبات')
+const GAME_KEYS = words('شنطه|شنطة|حقيبة|انفنتوري|inventory|خزنة|اكتب|type')
 const PRESSES = words('اضغط|اكبس|كبس|دوس|انقر|زر|مفتاح|اختصار|كنترول|كونترول|الت|ctrl|alt|win|press|shortcut')
 
 const COMMITS = /(?:^|[^\p{L}])(?:ok|apply|create|export|save|finish|confirm|submit|موافق|حسنا|تطبيق|حفظ|إنشاء|تصدير)(?=$|[^\p{L}])/iu

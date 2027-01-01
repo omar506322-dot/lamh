@@ -24,10 +24,7 @@ export const SPOKEN: Wish[] = [
   { ask: 'ابني لي سيارة حمرا', need: { width: [5, 30], blocks: { '^red_': 15, 'black|gray|coal|deepslate|obsidian|blackstone': 4, glass: 2 } } },
   { ask: 'ابني قوس كبير من الذهب', need: { width: [5, 30], height: [5, 30], blocks: { '^gold_block': 15 } } },
   { ask: 'اعمل بيت شجرة', need: { height: [8, 40], blocks: { 'log|wood': 5, leaves: 15, planks: 15 } } },
-  { ask: 'ابني خيمة بيضا', need: { width: [4, 20], height: [3, 14], blocks: { '^white_': 20 } } }
-]
-
-export const FREE: Wish[] = [
+  { ask: 'ابني خيمة بيضا', need: { width: [4, 20], height: [3, 14], blocks: { '^white_': 20 } } },
   { ask: 'ابني قلعة طايرة فيها شلال', need: { floating: true, width: [12, 70], height: [20, 90], blocks: { '^water': 1, 'stone|cobble|andesite|deepslate': 150 } } },
   { ask: 'ابني كرسي كبير من خشب', need: { width: [3, 20], height: [4, 25], blocks: { '^oak_': 15 } } },
   { ask: 'اعمل محل صغير فيه شباكين وباب وسقف أحمر', need: { room: true, width: [6, 22], blocks: { '^red_': 20, glass: 2 } } },
@@ -37,4 +34,10 @@ export const FREE: Wish[] = [
   { ask: 'ابني علم فلسطين كبير على عامود', need: { height: [7, 30], blocks: { '^red_': 6, '^black_': 8, '^white_': 8, '^green_': 8 } } },
   { ask: 'سوي صاروخ أبيض وراسه أحمر', need: { height: [12, 60], width: [3, 24], blocks: { '^white_': 40, '^red_': 8 } } },
   { ask: 'ابني جسر حجر وتحته نهر مي', need: { width: [9, 50], blocks: { '^water': 12, 'stone|cobble|andesite': 40 } } }
+]
+
+export const FREE: Wish[] = [
+  { ask: 'ابني ماكينة خياطة ضخمة', need: { width: [5, 40], height: [4, 40] } },
+  { ask: 'ابني سلحفاة نينجا لابسة قناع أزرق وتحتها قبو', need: { width: [5, 40], blocks: { '^blue_': 2 } } },
+  { ask: 'ابني بيت خشب وتحته قبو من حجر', need: { room: true, width: [7, 30], blocks: { stone: 30 } } }
 ]

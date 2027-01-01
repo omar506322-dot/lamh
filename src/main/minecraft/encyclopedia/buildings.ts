@@ -66,7 +66,7 @@ export function building(k: Kit): void {
   const y = at(0)
   if (k.is('door', 'arch')) archway(c, 0, y, 0, 0, 1, Math.min(H, 4), p.trim)
   else if (k.is('door', 'gate')) { c.box(-1, y, 0, 1, y + Math.min(2, H - 1), 0, null).box(-2, y, 0, -2, y + 3, 0, p.trim.block).box(2, y, 0, 2, y + 3, 0, p.trim.block) }
-  else if (k.is('door', 'glass')) { c.box(-2, y, 0, 2, y + Math.min(2, H - 1), 0, full).box(0, y, 0, 0, y + 1, 0, null) }
+  else if (k.is('door', 'glass')) { c.box(-2, y, 0, 2, y + Math.min(2, H - 1), 0, full).box(0, y, 0, 0, y + 1, 0, null).door(0, y, 0, 'north', woodOf(p)) }
   else { c.box(-1, y, 0, 1, y + 2, 0, p.wall.block).box(0, y, 0, 0, y + 1, 0, null).door(0, y, 0, 'north', woodOf(p)); if (posts) for (const x of [-1, 1]) c.box(x, y, 0, x, y + 2, 0, p.trim.block); if (H > 2) c.set(0, y + 2, 0, p.trim.block) }
   for (let i = 0; i <= up; i++) c.box(-1, up - i, -1 - i, 1, up - i, -1 - i, stairs(p.base, 'north'))
   if (up) for (let i = 0; i <= up; i++) for (let h = 0; h < up - i; h++) c.box(-1, h, -1 - i, 1, h, -1 - i, solid(p.base))

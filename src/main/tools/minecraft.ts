@@ -20,6 +20,7 @@ const said = (m: string | undefined): string => (m ? findMaterial(m)?.ar ?? m : 
 
 export function buildTitle(a: ToolArgs<'minecraft.build'>): string {
   if (a.resume) return 'أكمل البناء في ماينكرافت'
+  if (a.again) return 'أبنيه في ماينكرافت'
   const kind = a.kind ? entryNamed(book(), a.kind) : null
   const name = a.purpose?.trim() || (kind ? kind.ar : a.design ? NAMES[a.design] : a.art ? NAMES.pixel_art : 'بناء خاص')
   const style = a.style ? styleNamed(book(), a.style) : null

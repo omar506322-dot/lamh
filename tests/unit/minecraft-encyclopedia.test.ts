@@ -164,3 +164,34 @@ describe('a newer copy', () => {
     expect(performance.now() - t).toBeLessThan(400)
   })
 })
+
+/** What was really said on 1 January 2027, when the inventory was opened and single blocks were placed. */
+describe('building is always done by commands', () => {
+  const build = (args: object) => ({ tool: 'minecraft.build', ...args })
+  it.each([
+    ['ابني لي بيت بالأكواد', [build({ design: 'cottage' })]],
+    ['ابني لي بيت بالأوامر مش بلوكة بلوكة', [build({ design: 'cottage' })]],
+    ['ابني شارع طويل من النقطة اللي أنا واقف فيها', [build({ kind: 'long_street' })]],
+    ['ابنيه من النقطة اللي أنا واقف فيها بالكود', [build({ again: true })]],
+    ['شوف من كتر الأشياء اللي بت من كل الأشياء اللي بتقدر تبنيها ابنيها على شكل مدينة.', [build({ kind: 'city' })]],
+    ['إبني لي مدينة كاملة وشوارع وكل إشي', [build({ kind: 'city' })]],
+    ['ابني لي شعار روبلوكس', [build({ kind: 'pixel_roblox' })]],
+    ['ابني لي بيت وجنبه مسبح وحديقة', [build({ design: 'cottage' }), build({ design: 'pool' }), build({ design: 'garden' })]],
+    ['ابني لي بيت كبير على شكل قلعة', [build({ design: 'castle', size: 'large' })]],
+    ['ابني لي قلعة قدام البحر', [build({ design: 'castle' })]],
+    ['ابني شارع طوله 100 بلوك', [build({ kind: 'long_street', blocks: 100 })]],
+    ['سوي لي بيت وبعدين طير لفوق', [build({ design: 'cottage' }), { tool: 'minecraft.go', to: 'up' }]],
+    ['غير هذاك الستايل ابنيه قدامي', [{ tool: 'minecraft.change', style: 'another' }]],
+    ['أعطيني إيش ممكن تبني عليها', [{ tool: 'minecraft.catalog' }]],
+    ['صمم', [{ tool: 'minecraft.catalog' }]],
+    ['سوي back to game', [{ tool: 'input.hotkey', keys: ['escape'] }]]
+  ])('%s', (text, want) => expect(hear(text)).toEqual(want))
+  it.each(['لا تبني بيت', 'كيف أبني بيت', 'قال لي ابني بيت', 'ابني سقف للبيت', 'حط باب للبيت', 'ابني لي حارس للقلعة', 'شو رأيك نعمل قلعة ولا برج؟'])('builds nothing by guessing: %s', (text) =>
+    expect(hear(text).some((i) => 'tool' in i && i.tool === 'minecraft.build')).toBe(false))
+  it('elsewhere the same words are left alone', () => expect(hear('ابني لي بيت قدام البحر', 'chrome — Google')).toEqual([{ kind: 'delegate' }]))
+  it.each([[{ design: 'tower', blocks: 50 }, 1, 50], [{ kind: 'chair', blocks: 24 }, 1, 24], [{ kind: 'long_street', blocks: 100 }, 2, 100]] as const)('measures what was asked: %o', (args, axis, blocks) => {
+    const b = boundsOf(drawWish(wish(args)).cells.keys())!
+    const has = axis === 1 ? b.y2 + 1 : b.z2 - b.z1 + 1
+    expect(Math.abs(has - blocks)).toBeLessThanOrEqual(blocks * 0.1 + 1)
+  })
+})
