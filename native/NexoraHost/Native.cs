@@ -73,6 +73,18 @@ static unsafe class Native
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(nint hwnd);
     [DllImport("user32.dll")] public static extern bool ShowWindowAsync(nint hwnd, int cmd);
     [DllImport("user32.dll", SetLastError = true)] public static extern bool PostMessageW(nint hwnd, uint msg, nint wParam, nint lParam);
+    public const uint SMTO_ABORTIFHUNG = 2;
+    [DllImport("user32.dll", SetLastError = true)] public static extern nint SendMessageTimeoutW(nint hwnd, uint msg, nint wParam, nint lParam, uint flags, uint timeoutMs, out nint result);
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)] public static extern nint SendMessageTimeoutW(nint hwnd, uint msg, nint wParam, [Out] char[] text, uint flags, uint timeoutMs, out nint result);
+    [DllImport("user32.dll")] public static extern nint GetWindowDC(nint hwnd);
+    [DllImport("user32.dll")] public static extern int ReleaseDC(nint hwnd, nint dc);
+    [DllImport("user32.dll")] public static extern bool PrintWindow(nint hwnd, nint dc, uint flags);
+    [DllImport("gdi32.dll")] public static extern nint CreateCompatibleDC(nint dc);
+    [DllImport("gdi32.dll")] public static extern nint CreateCompatibleBitmap(nint dc, int width, int height);
+    [DllImport("gdi32.dll")] public static extern nint SelectObject(nint dc, nint thing);
+    [DllImport("gdi32.dll")] public static extern bool DeleteObject(nint thing);
+    [DllImport("gdi32.dll")] public static extern bool DeleteDC(nint dc);
+    [DllImport("gdi32.dll")] public static extern int GetDIBits(nint dc, nint bitmap, uint start, uint lines, [Out] byte[] pixels, int[] info, uint usage);
     [DllImport("user32.dll")] public static extern bool GetWindowDisplayAffinity(nint hwnd, out uint affinity);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(nint hwnd, int attr, void* value, int size);
 

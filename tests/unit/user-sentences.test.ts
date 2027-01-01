@@ -45,9 +45,27 @@ it.each([
   [POLY, 'حط لي جواتها من داخلها ثلاث رفوف', ['polyboard.add {"part":"shelves","count":3}']],
   [POLY, 'ضيف رفين', ['polyboard.add {"part":"shelves","count":2}']],
   [POLY, 'ركب لها بابين', ['polyboard.add {"part":"door","count":2}']],
-  [POLY, 'بدي الخزانة يكون فيها أربع رفوف وبعدين باب من قدام', ['polyboard.add {"part":"shelves","count":4}', 'polyboard.add {"part":"door","count":1}']],
+  [POLY, 'بدي الخزانة يكون فيها أربع رفوف وبعدين باب من قدام', ['polyboard.add {"part":"shelves","count":4,"total":true}', 'polyboard.add {"part":"door"}']],
   [POLY, 'حط ثلاث رفوف وبابين', ['polyboard.add {"part":"shelves","count":3}', 'polyboard.add {"part":"door","count":2}']],
-  [POLY, 'سوي كابينت فيه ثلاث رفوف وباب', ['polyboard.new {}', 'polyboard.add {"part":"shelves","count":3}', 'polyboard.add {"part":"door","count":1}']],
+  [POLY, 'سوي كابينت فيه ثلاث رفوف وباب', ['polyboard.new {}', 'polyboard.add {"part":"shelves","count":3}', 'polyboard.add {"part":"door"}']],
+  [POLY, 'حط لي باخر فتحة تحت جرار', ['polyboard.add {"part":"drawers","count":1,"row":"bottom"}']],
+  [POLY, 'حط جرار بآخر فتحة', ['polyboard.add {"part":"drawers","count":1,"row":"bottom"}']],
+  [POLY, 'حط جرارين بالفتحة السفلية', ['polyboard.add {"part":"drawers","count":2,"row":"bottom"}']],
+  [POLY, 'حط بأول فتحة جرار', ['polyboard.add {"part":"drawers","count":1,"row":"top"}']],
+  [POLY, 'ضيف درج بالفتحة اللي بالنص', ['polyboard.add {"part":"drawers","count":1,"row":"middle"}']],
+  [POLY, 'حط ثلاث جوارير بثاني فتحة من تحت', ['polyboard.add {"part":"drawers","count":3,"row":"bottom","nth":2}']],
+  [POLY, 'حط باب على اليمين', ['polyboard.add {"part":"door","side":"right"}']],
+  [POLY, 'حط قاطع بكل فتحة', ['polyboard.add {"part":"uprights","count":1,"row":"every"}']],
+  [POLY, 'حط رف بالنص', ['polyboard.add {"part":"shelves","count":1}']],
+  [POLY, 'بدي يكون فيها تلات أرفف', ['polyboard.add {"part":"shelves","count":3,"total":true}']],
+  [POLY, 'بدي يكون فيها ااا تلات أرفف محطوطين بداية من تحت', ['polyboard.add {"part":"shelves","count":3,"total":true}']],
+  [POLY, 'حط جرار تحت وفوق باب', ['polyboard.add {"part":"drawers","count":1,"row":"bottom"}', 'polyboard.add {"part":"door","row":"top"}']],
+  [POLY, 'احذف الجرار', ['polyboard.remove {"part":"drawers"}']],
+  [POLY, 'احذف الأدراج', ['polyboard.remove {"part":"drawers","all":true}']],
+  [POLY, 'شيل كل الرفوف', ['polyboard.remove {"part":"shelves","all":true}']],
+  [POLY, 'شيل الرف اللي تحت', ['polyboard.remove {"part":"shelves","row":"bottom"}']],
+  [POLY, 'خلاص احذفه', ['polyboard.remove {}']],
+  [POLY, 'احذف الباب', ['polyboard.remove {"part":"door"}']],
   [POLY, 'حط بالخزانة رفوف أربعة', ['polyboard.add {"part":"shelves","count":4}']],
   [POLY, 'لا تحفظ', ['ui.answer {"answer":"dont_save"}']],
   [GAME, 'طير لمكان فاضي', ['minecraft.go {"to":"open"}']],
@@ -72,6 +90,30 @@ it.each([
   expect(all.filter((k) => k.kind === 'delegate' || (k.kind === 'amend' && k.target === 'retract'))).toEqual([])
 })
 
+it.each([
+  ['سوي خزانة ارتفاع 200 عرض 100 عمق 40', { height_cm: 200, width_cm: 100, depth_cm: 40 }, []],
+  ['سوي خزانة ارتفاع 200 عرض 100 عمق 40 عمق 40', { height_cm: 200, width_cm: 100, depth_cm: 40 }, []],
+  ['سوي لي خزانة جديدة ارتفاعها مئتين خمسة وسبعين وعرضها تسعين', { height_cm: 275, width_cm: 90 }, []],
+  ['سوي خزانة ارتفاع 2000 عرض 900 عمق 400 ملم', { height_cm: 200, width_cm: 90, depth_cm: 40 }, []],
+  ['سوي خزانة ارتفاع 200 عرض 100 عمق 40 وحط فيها ثلاث رفوف وبآخر فتحة جرار', { height_cm: 200, width_cm: 100, depth_cm: 40 }, ['shelves', 'drawers']]
+])('a cabinet with its sizes: «%s»', (text, sizes, parts) => {
+  const { all } = hear(POLY, text)
+  const args: Record<string, unknown> = {}
+  for (const k of all) {
+    if (k.kind === 'action' && k.tool === 'polyboard.new') Object.assign(args, k.args)
+    if (k.kind === 'amend' && k.target === 'args' && k.key.includes('polyboard.new')) Object.assign(args, k.patch)
+  }
+  expect(args).toEqual(sizes)
+  expect(all.flatMap((k) => (k.kind === 'action' && k.tool === 'polyboard.add' ? [k.args.part] : []))).toEqual(parts)
+  expect(all.filter((k) => k.kind === 'delegate' || (k.kind === 'amend' && k.target === 'retract'))).toEqual([])
+})
+
+it('a depth belongs to the drawer, a height to the shelf', () => {
+  const args = (text: string) => hear(POLY, text).all.reduce<Record<string, unknown>>((a, k) => (k.kind === 'action' ? { ...a, ...k.args } : k.kind === 'amend' ? { ...a, ...k.patch } : a), {})
+  expect(args('حط جرار عمقه 35')).toEqual({ part: 'drawers', count: 1, depth_cm: 35 })
+  expect(args('حط رف على ارتفاع 50 سم')).toEqual({ part: 'shelves', count: 1, from_bottom_cm: 50 })
+})
+
 it('opening, flying and cabinets start before the sentence is over', () => {
   expect(hear(CHROME, 'افتح بولي بورد لا سكره').at[0]).toBe(3)
   for (const [app, text] of [[GAME, 'طير لمكان فاضي'], [POLY, 'سوي نيو كابينت']] as const) {
@@ -91,7 +133,7 @@ it.each(['سكر بولي بورد', 'حط جواتها الرفوف'])('«%s» 
 })
 
 describe('what must not be taken for an order', () => {
-  it.each([[POLY, 'شايف الخزانة؟'], [POLY, 'الباب مفتوح'], [POLY, 'لا تحط رفوف'], [GAME, 'لا تطير'], [GAME, 'كنت طاير لمكان فاضي'], [FORM, 'لا تسوي أوكي'], [CHROME, 'حط جواتها الرفوف'], [CHROME, 'طير لمكان فاضي'], [CHROME, 'لا تسكره'], [CHROME, 'ممتاز'], [CHROME, 'لا لا مش هيك']])('%s «%s»', (app, text) => {
+  it.each([[POLY, 'شايف الخزانة؟'], [POLY, 'الباب مفتوح'], [POLY, 'لا تحط رفوف'], [POLY, 'لا تحذف الجرار'], [POLY, 'احذف'], [CHROME, 'احذف الجرار'], [GAME, 'لا تطير'], [GAME, 'كنت طاير لمكان فاضي'], [FORM, 'لا تسوي أوكي'], [CHROME, 'حط جواتها الرفوف'], [CHROME, 'طير لمكان فاضي'], [CHROME, 'لا تسكره'], [CHROME, 'ممتاز'], [CHROME, 'لا لا مش هيك']])('%s «%s»', (app, text) => {
     expect(hear(app, text).done).toEqual([])
   })
   it('praise starts nothing, also right after something was done', () => {

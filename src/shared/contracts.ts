@@ -306,7 +306,7 @@ export interface WindowInfo {
   /** A dialog of the same program is open, so this window takes no input. */
   blocked?: boolean
 }
-export interface WindowPart { id: number; class: string; text: string; bounds: Rect; enabled: boolean; /** Number of the control it lies in. */ parent: number }
+export interface WindowPart { id: number; class: string; text: string; bounds: Rect; enabled: boolean; /** Number of the control it lies in. */ parent: number; /** What a drop-down list offers, and which entry is chosen (-1: none). */ items?: string[]; selected?: number }
 
 export interface UiNode {
   elementId: string
@@ -356,6 +356,8 @@ export interface HostMethods {
   'screen.capture': [{ windowId?: string; region?: Rect; maxWidth?: number; quality?: number }, { dataUrl: string; width: number; height: number; scale: number; origin: { x: number; y: number }; hash: string }]
   'screen.watch': [{ enabled: boolean; intervalMs?: number }, { enabled: boolean }]
   'screen.ocr': [{ windowId?: string; region?: Rect; languages?: string[]; boxes?: boolean }, { lines: { text: string; bounds: Rect; language: string }[]; boxes?: { bounds: Rect; shade: number }[] }]
+  /** Areas of one colour with upright edges in a drawing, such as the openings of a cabinet. */
+  'screen.spaces': [{ windowId?: string; region?: Rect }, { spaces: { bounds: Rect; color: string }[] }]
   'metrics.sample': [Record<string, never>, SystemSample]
 }
 

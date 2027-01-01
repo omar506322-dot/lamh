@@ -156,7 +156,9 @@ export function parseNumber(tokens: readonly Token[], i: number, end = tokens.le
     const one = ONES.get(n)
     if (!hundreds && one !== undefined && one > 2 && HUNDREDS.get(word(k + 1)) === 100) hundreds = { value: one * 100, at: k + 2 }
     if (!hundreds) return upTo99(n, k)
-    const more = joined(hundreds.at, upTo99)
+    // "مئتين خمسة وسبعين": the "and" is often swallowed, and what follows is no number of things.
+    const plain = upTo99(word(hundreds.at), hundreds.at)
+    const more = joined(hundreds.at, upTo99) ?? (plain && plain.value >= 20 ? plain : null)
     return more ? { value: hundreds.value + more.value, at: more.at } : hundreds
   }
   const whole = (n: string, k: number): Read => {

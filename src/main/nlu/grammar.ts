@@ -925,7 +925,11 @@ export function parse(text: string, env: GrammarEnv): Parsed {
       if (verb?.conj || startsBringing(t, j, hard)) { end = j; break }
       if (/^و(لا|بدون|بلاش)$/.test(tok.n)) { end = j; break }
       if (free) continue
-      if (polyboard && isSize(tok) && run(j).kind === 'commands') { end = j; break }
+      if (polyboard && isSize(tok)) {
+        // "سوي خزانة ارتفاع 200" and "جرار عمقه 35" are one order; other sizes go into the dialog that has just been opened.
+        if ([2, 3, 4].some((n) => j + n <= hard && run(j + n).kind === 'commands')) continue
+        if (run(j).kind === 'commands') { end = j; break }
+      }
       const stop = L.INTERRUPTS.match(t, j, hard)
       if (stop?.value.instant && STOPS.has(stop.value.kind) && readInterrupt(t, j, hard) && !mentioned(t, p, j, stop.value.kind)) { end = j; break }
       if (verb || L.REPLACE.match(t, j, hard) || tok.n === 'لا' || L.NEGATION.match(t, j, hard)) {

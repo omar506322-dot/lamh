@@ -81,9 +81,40 @@ sealed class ScreenCapture
     public Picture Window(nint hwnd)
     {
         if (IsIconic(hwnd)) throw new RpcException(ErrorCode.Failed, "the window is minimised");
-        var item = GraphicsCaptureItem.TryCreateFromWindowId(new Windows.UI.WindowId { Value = (ulong)hwnd }) ?? throw new RpcException(ErrorCode.Failed, "this window cannot be captured");
-        var bounds = VisibleBounds(hwnd);
-        return Grab(item, bounds.X, bounds.Y);
+        try
+        {
+            var item = GraphicsCaptureItem.TryCreateFromWindowId(new Windows.UI.WindowId { Value = (ulong)hwnd }) ?? throw new RpcException(ErrorCode.Failed, "this window cannot be captured");
+            var bounds = VisibleBounds(hwnd);
+            return Grab(item, bounds.X, bounds.Y);
+        }
+        catch (Exception e) when (e is RpcException or COMException or ArgumentException)
+        {
+            if (Painted(hwnd) is { } picture) return picture;
+            throw;
+        }
+    }
+
+    /// <summary>Asks the window to draw itself into a picture: for when Windows hands out none.</summary>
+    static Picture? Painted(nint hwnd)
+    {
+        if (!GetWindowRect(hwnd, out var r) || r.Right <= r.Left || r.Bottom <= r.Top) return null;
+        int w = r.Right - r.Left, h = r.Bottom - r.Top;
+        nint screen = GetWindowDC(hwnd), dc = CreateCompatibleDC(screen), bitmap = CreateCompatibleBitmap(screen, w, h), before = SelectObject(dc, bitmap);
+        try
+        {
+            const uint fullContent = 2;
+            var painted = PrintWindow(hwnd, dc, fullContent);
+            SelectObject(dc, before);
+            var pixels = new byte[w * h * 4];
+            // BITMAPINFOHEADER: size, width, height (negative: top row first), 1 plane of 32 bits, uncompressed.
+            return painted && GetDIBits(dc, bitmap, 0, (uint)h, pixels, [40, w, -h, 1 | 32 << 16, 0, 0, 0, 0, 0, 0, 0], 0) != 0 ? new Picture(pixels, w, h, new Rect(r.Left, r.Top, w, h)) : null;
+        }
+        finally
+        {
+            DeleteDC(dc);
+            DeleteObject(bitmap);
+            ReleaseDC(hwnd, screen);
+        }
     }
 
     public Picture Monitor(nint monitor, Rect bounds)

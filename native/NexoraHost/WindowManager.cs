@@ -213,11 +213,31 @@ sealed class WindowManager
             if (IsWindowVisible(child))
             {
                 var parent = GetParent(child);
-                found.Add(new WindowPart(GetDlgCtrlID(child), ClassName(child), WindowText(child), VisibleBounds(child), IsWindowEnabled(child), parent == 0 ? 0 : GetDlgCtrlID(parent)));
+                var kind = ClassName(child);
+                var (items, selected) = kind == "ComboBox" ? Offered(child) : (null, null);
+                found.Add(new WindowPart(GetDlgCtrlID(child), kind, WindowText(child), VisibleBounds(child), IsWindowEnabled(child), parent == 0 ? 0 : GetDlgCtrlID(parent), items, selected));
             }
             return found.Count < 400;
         }, 0);
         return found;
+    }
+
+    /// <summary>The entries of a drop-down list and the chosen one. A program that does not answer at once has none.</summary>
+    static (string[]?, int?) Offered(nint list)
+    {
+        const uint count = 0x146, chosen = 0x147, text = 0x148, length = 0x149;
+        nint Ask(uint message, nint at = 0) => SendMessageTimeoutW(list, message, at, 0, SMTO_ABORTIFHUNG, 200, out var answer) == 0 ? -1 : answer;
+        if (Ask(count) is var n && n is <= 0 or > 1000) return (null, null);
+        var items = new string[(int)n];
+        for (var i = 0; i < items.Length; i++)
+        {
+            // 32-bit programs answer "error" as a positive number.
+            if (Ask(length, i) is var size && size is < 0 or > 2000) return (null, null);
+            var buffer = new char[(int)size + 1];
+            if (SendMessageTimeoutW(list, text, i, buffer, SMTO_ABORTIFHUNG, 200, out _) == 0) return (null, null);
+            items[i] = new string(buffer).TrimEnd('\0');
+        }
+        return (items, (int)Ask(chosen));
     }
 
     /// <summary>What choosing a menu entry does, without the menu. A program ignores an entry that is greyed out. False: a dialog is in the way.</summary>

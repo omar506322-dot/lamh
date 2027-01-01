@@ -40,7 +40,12 @@ readonly record struct Rect(int X, int Y, int Width, int Height)
 /// <param name="Kind">window; dialog: belongs to another window; popup: a menu, list or nameless panel of the program in front.</param>
 /// <param name="Owner">The window a dialog or popup belongs to.</param>
 /// <param name="Blocked">An open dialog keeps this window from being used.</param>
-sealed record WindowPart(int Id, string Class, string Text, Rect Bounds, bool Enabled, int Parent);
+/// <summary>Items and Selected: what a drop-down list offers, without opening it.</summary>
+sealed record WindowPart(int Id, string Class, string Text, Rect Bounds, bool Enabled, int Parent, string[]? Items = null, int? Selected = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string[]? Items { get; init; } = Items;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? Selected { get; init; } = Selected;
+}
 
 sealed record WindowInfo(string WindowId, string Title, string ProcessName, int Pid, Rect Bounds, bool Active, bool Minimized, string Kind = "window", string? Owner = null, bool Blocked = false)
 {

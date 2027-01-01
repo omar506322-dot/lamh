@@ -172,13 +172,31 @@ export const catalog = {
   },
   'minecraft.status': { title: { ar: 'حالة ماينكرافت', en: 'Minecraft status' }, description: 'Which Minecraft is running (Java or Bedrock) or whether only its launcher is open, its version, which menu or world is on the screen, and the last build.', input: z.object({}), risk: 'read', resource: 'minecraft' },
   // ── PolyBoard ──
-  'polyboard.new': { title: { ar: 'خزانة جديدة في PolyBoard', en: 'New PolyBoard cabinet' }, description: 'Open the New Cabinet dialog of PolyBoard at once. Its sizes are then set with ui.act, and ui.act OK creates it.', input: z.object({}), risk: 'reversible', usesInput: true },
+  'polyboard.new': { title: { ar: 'خزانة جديدة في PolyBoard', en: 'New PolyBoard cabinet' }, description: 'Open the New Cabinet dialog of PolyBoard and fill in the sizes the user said (in cm). While the dialog is open, calling it again changes only the sizes given. polyboard.add confirms it by itself; to only create the cabinet press OK with ui.answer.', input: z.object({ height_cm: z.number().min(5).max(400).optional(), width_cm: z.number().min(5).max(600).optional(), depth_cm: z.number().min(5).max(200).optional() }), risk: 'reversible', usesInput: true },
   'polyboard.add': {
     title: { ar: 'إضافة إلى الخزانة', en: 'Add to the cabinet' },
-    description: 'Put shelves, uprights (vertical dividers), a door (count 2 = double door) or drawers into the cabinet that is open in PolyBoard: chooses the space, opens the right dialog, fills it and confirms. Never look for these entries in the menus yourself.',
-    input: z.object({ part: z.enum(['shelves', 'uprights', 'door', 'drawers']), count: z.number().int().min(1).max(20).optional() }),
+    description: 'Put shelves, uprights (vertical dividers), a door (count 2 = two leaves) or drawers into the cabinet that is open in PolyBoard: chooses the opening, opens the right dialog, fills it and confirms. Works like a carpenter: leave out whatever the user did not say. Without a place drawers go to the bottom opening, a door covers the whole front, shelves go into the largest opening; without depth_cm a drawer is the deepest that fits (cabinet 40 cm deep: drawer 35). "باخر فتحة تحت" is row bottom. Never look for these entries in the menus yourself.',
+    input: z.object({
+      part: z.enum(['shelves', 'uprights', 'door', 'drawers']), count: z.number().int().min(1).max(20).optional(),
+      row: z.enum(['bottom', 'middle', 'top', 'every', 'whole']).optional().describe('which opening; every = one into each opening, whole = over the whole cabinet'),
+      nth: z.number().int().min(1).max(12).optional().describe('2 with row bottom = the second opening from below'),
+      side: z.enum(['left', 'middle', 'right']).optional(),
+      depth_cm: z.number().min(15).max(120).optional().describe('depth of a drawer, only when the user says one'),
+      from_bottom_cm: z.number().min(1).max(400).optional().describe('height of a shelf above the floor of its opening, only when said'),
+      total: z.boolean().optional().describe('true for "there should be 3 shelves": nothing is added when they are there already')
+    }),
     risk: 'reversible', usesInput: true
   },
+  'polyboard.remove': {
+    title: { ar: 'حذف من الخزانة', en: 'Remove from the cabinet' },
+    description: 'Take a drawer, shelf, upright or door out of the cabinet that is open in PolyBoard. Without part: what was added last. Undo brings it back. Never use "Delete the Structure" for this.',
+    input: z.object({
+      part: z.enum(['shelves', 'uprights', 'door', 'drawers']).optional(), all: z.boolean().optional(), count: z.number().int().min(1).max(20).optional(),
+      row: z.enum(['bottom', 'middle', 'top']).optional(), nth: z.number().int().min(1).max(12).optional(), side: z.enum(['left', 'middle', 'right']).optional()
+    }),
+    risk: 'reversible', usesInput: true
+  },
+  'polyboard.undo': { title: { ar: 'تراجع في PolyBoard', en: 'Undo in PolyBoard' }, description: 'Take back the last change to the cabinet.', input: z.object({}), risk: 'reversible', usesInput: true },
   // ── References ──
   'reference.find': { title: { ar: 'البحث عن مراجع', en: 'Find references' }, description: 'Look up a real or well-known thing (building, vehicle, animal, character, style, product) before building it: what it looks like, real proportions, colours and a picture. Not for things the user imagined.', input: z.object({ subject: z.string().describe('its usual name, English when it has one'), want: z.string().optional().describe('what matters for the build, e.g. height and materials') }), risk: 'read' },
   // ── Unreal ──

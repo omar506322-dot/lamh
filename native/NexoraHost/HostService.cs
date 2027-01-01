@@ -201,6 +201,7 @@ sealed class HostService
             case "windows.parts": Read(id, _ => new { parts = _windows.Parts(a.String("windowId")) }); break;
             case "screen.capture": Read(id, _ => Capture(a)); break;
             case "screen.ocr": Read(id, _ => Recognise(a)); break;
+            case "screen.spaces": Read(id, _ => new { spaces = Boxes.Find(_capture.Take(OptWindow(a), a.OptRect("region")), int.MaxValue).Select(b => new { b.Bounds, b.Color }) }); break;
             case "screen.watch":
                 Read(id, _ => { var on = a.Bool("enabled"); _watcher.Set(on, a.Int("intervalMs", 700, 200, 60_000)); return new { enabled = on }; });
                 break;

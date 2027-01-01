@@ -67,6 +67,13 @@ const OTHER_UNIT = /^(%|°|px|pt|kg|كغ|كغم|g|غ|€|\$)$/
 const factorOf = (unit: string) => MILLIMETRES.find(([, re]) => re.test(fold(unit).replace(/\.$/, '')))?.[0]
 export const isUnit = (text: string) => factorOf(text) !== undefined || OTHER_UNIT.test(fold(text))
 
+/** "40.00 cm" → 400; null when it is no length. */
+export function inMillimetres(text: string): number | null {
+  const amount = parseAmount(/[\d٠-٩][\d٠-٩.,٫]*\s*[^\s\d]+\s*$/u.exec(text)?.[0] ?? '')
+  const factor = amount?.unit && factorOf(amount.unit)
+  return amount && factor ? amount.value * factor : null
+}
+
 const latinDigits = (s: string) => s.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6f0)).replace(/٫/g, '.').replace(/٬/g, '')
 
 /** "٢٧٥ سم" → 275 with the unit سم; null when it is not just a number. */

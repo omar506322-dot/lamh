@@ -55,7 +55,7 @@ function domainOf(app: string | null): Domain {
 }
 
 /** Waiting for the end of the sentence is felt here; that the words stayed the same for a moment, or went on to something else, is enough. */
-const SWIFT: ReadonlySet<string> = new Set(['app.close', 'ui.answer', 'minecraft.build', 'polyboard.add'])
+const SWIFT: ReadonlySet<string> = new Set(['app.close', 'ui.answer', 'minecraft.build', 'polyboard.add', 'polyboard.remove'])
 
 /** Relative changes (scale, move, rotate) cannot be applied twice, so they wait for the final text. */
 const mayStartEarly = (item: ActionItem | AmendItem, settled: boolean): boolean => {
@@ -223,7 +223,9 @@ export function createLiveIntentEngine({ now, hasTool, programs }: EngineOptions
       if (e) {
         const before = payload(e.item)
         const patch = Object.fromEntries(Object.entries(payload(k)).filter(([name, v]) => !same(v, before[name])))
-        if (stable && Object.keys(patch).length) {
+        // A cabinet is corrected by taking back and doing again, so it is done once, when the words stand still.
+        const settled = !k.tool.startsWith('polyboard.') || final || held || (k.type === 'action' && k.closed)
+        if (stable && settled && Object.keys(patch).length) {
           revise(e, k.type === 'amend' ? k.target : 'args', patch, k)
           e.item = k
         }
