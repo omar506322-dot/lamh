@@ -1,0 +1,653 @@
+/** Builds, changes and takes away: finds the place in front of the player, sends the commands and believes only the game's answers. */
+import type { Bus, HostClient, LiveIntent, ToolContext, ToolResult, WindowInfo } from '@shared/contracts'
+import type { ToolArgs } from '@shared/tool-catalog'
+import { blockIn, clearPlants, compile, compileChange, footing, write, type Dialect, type Fill, type Site } from './compile'
+import { atLeast, findMaterial, idOf, isPlant, plainer, readVersion, type State } from './blocks'
+import { boundsOf, Canvas, pack, type Box, type Cells } from './canvas'
+import { CHEATS_BEDROCK, connectBedrock, createGameLink, createLinkConsole, createTypedConsole } from './bedrock'
+import { draw, floorsOf, paletteOf, type Design, type Plan } from './designs'
+import { DEFAULT_PALETTE, drawParts, type Palette, type Role } from './parts'
+import { bedrockRoots, createEyes, javaFiles, languageOf, openJava, type Edition, type GamePlaces, type JavaGame } from './game'
+import { ask, createChat, createJavaConsole, PACE, pause, say, Trouble, type Console, type Pace } from './hands'
+import { isLauncher, startGame } from './launcher'
+import { readWorld, type Answer, type WorldState } from './log'
+import { createBedrockMenus, createMenus, labelsOf, MODE_NAMES, screenOf, type Entered, type Screen, type WorldArgs } from './menus'
+import { createSight } from './sight'
+import { bedrockWorlds, javaWorlds, pickWorld } from './worlds'
+import { quote } from '../host/text'
+import { dirname } from 'node:path'
+
+export type BuildArgs = ToolArgs<'minecraft.build'>
+export type ChangeArgs = ToolArgs<'minecraft.change'>
+
+// ───────────────────────────── What is wanted ─────────────────────────────
+
+/** Everything a build is made from; drawing it again with one thing different gives the change. */
+export interface Wish { plan?: Plan; parts: string[]; scale: number; tall: number; materials: Partial<Record<Role, string>> }
+const SIZES = { small: 0.7, medium: 1, large: 1.5, huge: 2.1 } as const
+const ROLE_OF = { walls: 'wall', roof: 'roof', trim: 'trim', floor: 'floor', base: 'base', accent: 'accent' } as const
+const materialsIn = (a: Partial<Record<keyof typeof ROLE_OF, string>>): Partial<Record<Role, string>> =>
+  Object.fromEntries(Object.entries(ROLE_OF).flatMap(([arg, role]) => (a[arg as keyof typeof ROLE_OF] ? [[role, a[arg as keyof typeof ROLE_OF]!]] : [])))
+
+export function wishFrom(a: BuildArgs): Wish {
+  const scale = SIZES[a.size ?? 'medium']
+  const materials = materialsIn(a)
+  const design: Design | undefined = a.design ?? (a.art ? 'pixel_art' : undefined)
+  return {
+    ...(design && { plan: { design, scale, tall: 1, materials, ...(a.floors && { floors: a.floors }), ...(a.art && { art: a.art }), ...(a.text && { text: a.text }) } }),
+    parts: a.parts ?? [], scale: design ? 1 : scale, tall: 1, materials
+  }
+}
+const clamp = (v: number): number => Math.min(3, Math.max(0.5, v))
+export function changed(w: Wish, a: ChangeArgs): Wish {
+  const materials = { ...w.materials, ...materialsIn(a) }
+  const by = a.scale ?? 1
+  const tall = a.taller ?? 1
+  const parts = [...w.parts, ...(a.add ?? [])]
+  if (!w.plan) return { ...w, parts, materials, scale: clamp(w.scale * by * (a.size ? SIZES[a.size] / w.scale : 1)), tall: clamp(w.tall * tall) }
+  const plan: Plan = { ...w.plan, scale: clamp((a.size ? SIZES[a.size] : w.plan.scale) * by), tall: clamp(w.plan.tall * tall), materials }
+  if (a.floors) plan.floors = a.floors
+  else if (a.addFloors) plan.floors = Math.max(1, Math.min(8, floorsOf(plan) + a.addFloors))
+  if (a.text) plan.text = a.text
+  return { ...w, plan, parts, materials }
+}
+export function drawWish(w: Wish): { cells: Cells; errors: string[]; palette: Palette } {
+  const palette = w.plan ? paletteOf({ ...w.plan, materials: w.materials }, findMaterial) : { ...DEFAULT_PALETTE }
+  if (!w.plan) for (const [role, said] of Object.entries(w.materials)) { const m = findMaterial(said); if (m) palette[role as Role] = m }
+  const canvas = w.plan ? draw(w.plan, palette) : new Canvas()
+  const errors = drawParts(canvas, w.parts, palette, w.scale, w.tall)
+  for (const said of Object.values(w.materials)) if (!findMaterial(said)) errors.push(`unknown material "${said}"`)
+  return { cells: canvas.cells, errors, palette }
+}
+
+// ───────────────────────────── What stands ─────────────────────────────
+
+export interface Build {
+  wish: Wish
+  /** Earlier wishes, for undoing one change at a time. */
+  past: Wish[]
+  world: string
+  dimension?: string
+  site?: Site
+  placed: Cells
+  /** Below the ground line; empty when the ground was flat. */
+  footing: Fill[]
+  /** Blocks that were not set because something of the user's stands there. */
+  blocked: number
+  complete: boolean
+  prepared: boolean
+  /** The change that is being made; asked for again after a stop, it is finished instead of made twice. */
+  making?: string
+}
+export interface Outcome { commands: number; blocks: number; blocked: number; failed: number; confirmed: boolean }
+
+export interface BuilderOptions { host: HostClient; bus: Bus; places: GamePlaces; now?: () => number; pace?: Pace; /** Scales the waits in menus; tests do not wait. */ tick?: number; tell(text: string): void }
+
+const CHEATS_JAVA = 'لم تقبل ماينكرافت الأمر، أي أن الغش (Cheats) معطّل في هذا العالم. اضغط Esc، ثم Open to LAN، وفعّل Allow Cheats (أو Allow Commands)، واضغط Start LAN World. وبعدها قل: أكمل البناء.'
+const NO_GAME = 'ماينكرافت غير مفتوحة. قل: افتح ماينكرافت، وادخل إلى عالمك، وسأبني لك.'
+const LAUNCHER_ONLY = 'المشغّل مفتوح، لكن اللعبة نفسها لم تبدأ بعد. قل: ادخل اللعبة.'
+const SHOWN: Record<Screen, string> = { title: 'على القائمة الرئيسية', worlds: 'على قائمة العوالم', create: 'على صفحة عالم جديد', paused: 'وقائمة الإيقاف مفتوحة', dead: 'واللاعب ميت وينتظر Respawn', welcome: 'على صفحة الترحيب', question: 'وتطرح سؤالاً', loading: 'وهي قيد التحميل', menu: 'وفيها قائمة مفتوحة', none: '' }
+/** How long a modded game may need from the button to its window, and from the window to its first menu. */
+const START_MS = 300_000
+const MAX_COMMANDS = 3000
+
+interface Session { window: WindowInfo; edition: Edition; console: Console; world: string; java?: JavaGame }
+
+export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, tick = 1, tell }: BuilderOptions) {
+  const link = createGameLink()
+  let linkRound = 0
+  const eyes = createEyes(places)
+  const { editionOf } = eyes
+  const files = new Map<number, ReturnType<typeof javaFiles>>()
+  const chats = new Map<string, ReturnType<typeof createChat>>()
+  const builds: Build[] = []
+  let game: WindowInfo | null = null
+
+  const filesOf = (pid: number): ReturnType<typeof javaFiles> => {
+    let known = files.get(pid)
+    if (!known) files.set(pid, known = javaFiles(pid, places).then((f) => { if (!f) files.delete(pid); else logs.set(pid, f.log); return f }))
+    return known
+  }
+  const logs = new Map<number, string>()
+  const notice = (w: WindowInfo | null): void => {
+    if (!w) return
+    if (!editionOf(w)) { void eyes.check(w).then(() => { if (editionOf(w)) notice(w) }); return }
+    game = w
+    // Asked for now, so that the first word about building does not have to wait for it.
+    if (editionOf(w) === 'java') void filesOf(w.pid)
+  }
+  const unlisten = host.onNotification((n) => { if (n.method === 'event.windowChanged') notice(n.params.window) })
+  if (host.connected) host.call('windows.active', {}).then((r) => notice(r.window), () => undefined)
+
+  let seenWorld: { file: string; stamp: number; state: WorldState } | null = null
+  /** Synchronous, for assess(): whose world is it? */
+  function place(): WorldState | null {
+    const file = game && editionOf(game) === 'java' ? logs.get(game.pid) : undefined
+    if (!file) return null
+    try {
+      if (!seenWorld || seenWorld.file !== file || now() - seenWorld.stamp > 1000) seenWorld = { file, stamp: now(), state: readWorld(file) }
+      return seenWorld.state
+    } catch { return null }
+  }
+  const foreign = (): string | null => {
+    const w = place()
+    return w?.place === 'server' && !/^(localhost|127\.|\[?::1)/.test(w.server ?? '') ? w.server ?? 'server' : null
+  }
+
+  /** The game in front, ready to be written to. */
+  async function enter(ctx: ToolContext, approvedServer: boolean): Promise<Session> {
+    const { windows } = await host.call('windows.list', {}, { signal: ctx.signal })
+    const window = await eyes.find(windows)
+    if (!window) throw new Trouble(windows.some(isLauncher) ? LAUNCHER_ONLY : NO_GAME, 'window')
+    const edition = editionOf(window)!
+    if (!window.active) {
+      if (!(await host.call('windows.focus', { epoch: ctx.epoch, windowId: window.windowId }, { signal: ctx.signal })).focused) throw new Trouble('ماينكرافت مفتوحة، لكن ويندوز لم يسمح لي بإظهارها في المقدمة. اضغط عليها وقل: أكمل البناء.', 'window')
+      await pause(350, ctx.signal)
+    }
+    notice(window)
+    if (edition === 'bedrock') {
+      const chat = createChatOnce(window, { commandKey: '/', chatKey: 't', menu: ['Resume Game', 'Save & Quit', 'Marketplace', 'Play', 'Inventory', 'You Died!'], paused: ['Resume Game'] })
+      const dialect: Dialect = { edition, version: [1, 21, 0], swaps: new Map() }
+      if (!link.connected) {
+        await chat.ready(ctx)
+        if (await connectBedrock(link, chat, ctx, tell)) linkRound++
+        else tell('لم يكتمل الاتصال بماينكرافت، لذلك سأكتب الأوامر في الدردشة ولن أستطيع التأكد من نتيجتها.')
+      }
+      return { window, edition, world: `bedrock ${linkRound}`, console: link.connected ? createLinkConsole(link, dialect, pace.show) : createTypedConsole(chat, dialect) }
+    }
+    const found = await filesOf(window.pid)
+    if (!found) throw new Trouble('لم أجد سجل ماينكرافت، ومن دونه لا أستطيع معرفة ما يحدث في اللعبة.')
+    const java = openJava(found, window.title)
+    if (typeof java === 'string') throw new Trouble(java)
+    if (java.world.place === 'none') throw new Trouble('ماينكرافت مفتوحة، لكنك لست داخل عالم. ادخل إلى عالمك وقل: أكمل البناء.', 'menu')
+    seenWorld = { file: java.log, stamp: now(), state: java.world }
+    if (foreign() && !approvedServer) throw new Trouble(`أنت على خادم (${foreign()}) وليس في عالمك. أحتاج إلى موافقتك قبل كتابة أوامر فيه: أعد الطلب وسأسألك.`)
+    if (!atLeast(java.number, [1, 17])) throw new Trouble(`إصدار ماينكرافت ${java.number.join('.')} قديم، وأوامر البناء لدي تبدأ من 1.17.`)
+    const chat = createChatOnce(window, { commandKey: java.commandKey, chatKey: java.chatKey, menu: java.sentences.menu, paused: java.sentences.paused })
+    await chat.ready(ctx)
+    const dialect: Dialect = { edition, version: java.number, swaps: new Map() }
+    return { window, edition, java, world: `${java.dir}|${java.world.server ?? java.world.world ?? ''}`, console: createJavaConsole({ chat, dialect, log: java.log, sentences: java.sentences, pace }) }
+  }
+  /** Kept per window: it remembers how fast the chat opens, and what was left unsent. */
+  function createChatOnce(window: WindowInfo, o: { commandKey: string; chatKey: string; menu: string[]; paused: string[] }): ReturnType<typeof createChat> {
+    let chat = chats.get(window.windowId)
+    if (!chat) chats.set(window.windowId, chat = createChat({ host, window, pace, ...o }))
+    return chat
+  }
+
+  const cheats = (s: Session): Trouble => new Trouble(s.edition === 'java' ? CHEATS_JAVA : CHEATS_BEDROCK, 'cheats')
+  const heard = (a: Answer | null, s: Session): Answer => {
+    if (!a) throw new Trouble('كتبت أمراً في الدردشة ولم يصلني جواب من ماينكرافت. تأكد من أنك داخل العالم ولا توجد قائمة مفتوحة، ثم قل: أكمل البناء.', 'silent')
+    if (a.kind === 'unknownCommand') throw cheats(s)
+    return a
+  }
+
+  // ── Where ──
+  async function stand(s: Session, ctx: ToolContext): Promise<{ x: number; y: number; z: number; yaw: number; dimension: string }> {
+    if (s.edition === 'bedrock') {
+      const reply = await link.command('querytarget @s', ctx.signal)
+      const target = (() => { try { return (JSON.parse(reply?.details ?? '[]') as { position?: { x: number; y: number; z: number }; yRot?: number; dimension?: number }[])[0] } catch { return undefined } })()
+      if (!target?.position) { if (/cheats/i.test(reply?.statusMessage ?? '')) throw cheats(s); throw new Trouble('لم أستطع معرفة مكانك في ماينكرافت.') }
+      const { x, y, z } = target.position
+      // The position is that of the eyes, 1.62 above the feet, except in versions that already report the feet.
+      return { x, y: Math.abs(((y % 1) + 1) % 1 - 0.62) < 0.03 ? y - 1.62 : y, z, yaw: target.yRot ?? 0, dimension: ['overworld', 'nether', 'the_end'][target.dimension ?? 0] ?? 'overworld' }
+    }
+    const pos = heard(await ask(s.console, 'data get entity @s Pos', 'numbers', ctx), s)
+    const rotation = heard(await ask(s.console, 'data get entity @s Rotation', 'numbers', ctx), s)
+    if (pos.kind !== 'numbers' || pos.values.length < 3 || rotation.kind !== 'numbers') throw new Trouble('لم أستطع معرفة مكانك في ماينكرافت.')
+    return { x: pos.values[0]!, y: pos.values[1]!, z: pos.values[2]!, yaw: rotation.values[0]!, dimension: await dimension(s, ctx) }
+  }
+  async function dimension(s: Session, ctx: ToolContext): Promise<string> {
+    if (s.edition === 'bedrock') return (await stand(s, ctx)).dimension
+    const a = heard(await ask(s.console, 'data get entity @s Dimension', 'any', ctx), s)
+    return /"([a-z0-9_.-]+:[a-z0-9_./-]+)"/.exec(a.text)?.[1] ?? 'minecraft:overworld'
+  }
+  /** The first free height above the ground at a point; null where the game does not tell. */
+  async function ground(s: Session, x: number, y: number, z: number, ctx: ToolContext): Promise<number | null> {
+    if (s.edition === 'bedrock') {
+      let free: number | null = null
+      for (let h = y + 1; h > y - 14; h--) {
+        const r = await link.command(`testforblock ${x} ${h} ${z} air`, ctx.signal)
+        const what = /\bis (.+?) \(/i.exec(r?.statusMessage ?? '')?.[1] ?? ''
+        const empty = r?.statusCode === 0 || (/grass|fern|flower|poppy|dandelion|tulip|bush|snow|orchid|daisy|cornflower|allium|bluet/i.test(what) && !/grass block|snow block|path/i.test(what))
+        if (empty) free = h
+        else if (free !== null) return free
+      }
+      return free
+    }
+    if (!atLeast(s.java!.number, [1, 19, 4])) return null
+    const a = heard(await ask(s.console, `execute positioned ${x} ${y} ${z} positioned over motion_blocking_no_leaves summon marker run data get entity @s Pos`, 'numbers', ctx), s)
+    if (a.kind !== 'numbers') { if (a.kind === 'unloaded') throw new Trouble('لم يُحمَّل المكان أمامك في اللعبة بعد. انتظر لحظة وقل: أكمل البناء.'); return null }
+    const [mx, my, mz] = a.values as [number, number, number]
+    // The marker was only a pencil: exactly this one goes away again.
+    await ask(s.console, `kill @e[type=marker,x=${mx},y=${my},z=${mz},distance=..0.1,limit=1]`, 'any', ctx)
+    return Math.floor(my)
+  }
+
+  /** In front of the player, turned towards them, far enough to see it grow. */
+  async function choose(s: Session, cells: Cells, ctx: ToolContext): Promise<{ site: Site; dimension?: string; flat: boolean }> {
+    const b = boundsOf(cells.keys())!
+    if (!s.console.confirms) {
+      // Nothing can be asked, so the place is marked with an invisible stand and the player is turned towards it.
+      for (const command of ['kill @e[type=armor_stand,name=lamh]', 'summon armor_stand "lamh" ~ ~ ~', 'effect @e[type=armor_stand,name=lamh] invisibility 99999 0 true', 'tp @s ~ ~ ~ 180 0']) await say(s.console, command, 'any', ctx)
+      return { site: { x: 0, y: 0, z: -(4 - b.z1), turns: 0, anchor: 'execute at @e[type=armor_stand,name=lamh,c=1] run ' }, flat: true }
+    }
+    const me = await stand(s, ctx)
+    const yaw = (((me.yaw % 360) + 360) % 360)
+    const turns = [2, 3, 0, 1][Math.round(yaw / 90) % 4]! // yaw 0 looks south, 90 west, 180 north
+    const [mx, mz] = [(b.x1 + b.x2) / 2, (b.z1 + b.z2) / 2]
+    const away = Math.min(60, ((b.z2 - b.z1) / 2 + 5) * (1 + 0.42 * Math.abs(Math.sin((yaw * Math.PI) / 90))))
+    const at = { x: me.x - Math.sin((yaw * Math.PI) / 180) * away, z: me.z + Math.cos((yaw * Math.PI) / 180) * away }
+    // The middle of the build lies on the line of sight; local (0,0) follows from it.
+    let [dx, dz] = [mx, -mz]
+    for (let i = 0; i < turns; i++) [dx, dz] = [-dz, dx]
+    const site: Site = { x: Math.round(at.x - dx), y: Math.floor(me.y + 0.01), z: Math.round(at.z - dz), turns }
+    const heights: number[] = []
+    for (const [px, pz] of [[mx, b.z1 + 3], [b.x1, b.z2], [b.x2, mz]] as const) {
+      let [ox, oz] = [px, -pz]
+      for (let i = 0; i < turns; i++) [ox, oz] = [-oz, ox]
+      const h = await ground(s, Math.round(site.x + ox), site.y, Math.round(site.z + oz), ctx)
+      if (h !== null) heights.push(h)
+    }
+    if (heights.length) site.y = heights.sort((p, q) => p - q)[Math.floor(heights.length / 2)]!
+    return { site, dimension: me.dimension, flat: heights.length > 0 && heights.every((h) => h === heights[0]) }
+  }
+
+  // ── The work ──
+  let running: { build: Build; key?: string; base: Wish; changes: Map<string, ChangeArgs>; dirty: boolean } | null = null
+  /** Steps the orchestrator will still ask for although the running build has already taken them in. */
+  const taken = new Map<string, number>()
+  const noteOf = (tool: string, args: unknown): string => `${tool} ${JSON.stringify(Object.entries(args as object).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)))}`
+  const wasTaken = (tool: string, args: unknown): boolean => {
+    const at = taken.get(noteOf(tool, args))
+    taken.delete(noteOf(tool, args))
+    return at !== undefined && now() - at < 180_000
+  }
+  /** Which sentence a build came from, so that a corrected sentence corrects the same build. */
+  const spoken = new Map<string, { args: BuildArgs; build?: Build }>()
+
+  /** While it builds, "and make the roof red" goes into the work at once instead of waiting for the end. */
+  function overhear(i: LiveIntent): void {
+    if (i.kind !== 'action' && i.kind !== 'amend') return
+    // A correction carries the key of what it corrects, with its number behind it.
+    const key = i.key.split('~')[0]!
+    const known = spoken.get(key)
+    if ((i.kind === 'action' && i.tool === 'minecraft.build') || (i.kind === 'amend' && i.target === 'args' && known)) {
+      const args = (i.kind === 'action' ? i.args : { ...known!.args, ...i.patch }) as BuildArgs
+      if (!known) { if (spoken.size > 50) spoken.clear(); spoken.set(key, { args }); return }
+      if (JSON.stringify(known.args) === JSON.stringify(args)) return
+      known.args = args
+      if (!known.build) return
+      if (running?.build === known.build) { running.base = wishFrom(args); running.dirty = true; taken.set(noteOf('minecraft.build', args), now()) }
+      else corrections.set(noteOf('minecraft.build', args), known.build)
+      return
+    }
+    if (i.kind === 'action' && i.tool === 'minecraft.change' && i.complete && running) {
+      const before = running.changes.get(i.key)
+      if (before && JSON.stringify(before) === JSON.stringify(i.args)) return
+      if (before) taken.delete(noteOf('minecraft.change', before))
+      running.changes.set(i.key, i.args as ChangeArgs)
+      running.dirty = true
+      taken.set(noteOf('minecraft.change', i.args), now())
+    }
+  }
+  const corrections = new Map<string, Build>()
+  const unhear = bus.on('intent', overhear)
+
+  /** Makes what stands equal to what is wished, one command after the other. */
+  async function realise(s: Session, build: Build, key: string | undefined, ctx: ToolContext): Promise<Outcome> {
+    const out: Outcome = { commands: 0, blocks: 0, blocked: 0, failed: 0, confirmed: s.console.confirms }
+    const d = s.console.dialect
+    const job = { build, ...(key !== undefined && { key }), base: build.wish, changes: new Map<string, ChangeArgs>(), dirty: false }
+    running = job
+    build.complete = false
+    let unheard: (() => Promise<void>) | null = null
+    try {
+      for (;;) {
+        job.dirty = false
+        build.wish = [...job.changes.values()].reduce(changed, job.base)
+        const target = drawWish(build.wish).cells
+        // Asked once more only when there is something to change: at the start the player stands where the build will be.
+        const away = build.prepared && build.dimension && (await dimension(s, ctx)) !== build.dimension ? `execute in ${build.dimension} run ` : ''
+        const queue: { text: string; fill?: Fill; tries: number }[] = []
+        // Clearing again would also take the flowers of the build itself.
+        if (!build.prepared || ![...build.placed.values()].some((v) => isPlant(idOf(v)))) queue.push(...clearPlants(target, build.site!, d).map((text) => ({ text: away + text, tries: 0 })))
+        if (!build.prepared && target.size) {
+          queue.push(...build.footing.map((fill) => ({ text: write(fill, build.site!, d), fill, tries: 0 })))
+        }
+        const plan = build.placed.size ? compileChange(build.placed, target) : compile(target)
+        if (plan.length > MAX_COMMANDS) throw new Trouble('هذا البناء أكبر مما تحتمله ماينكرافت دفعة واحدة. اختر حجماً أصغر.')
+        queue.push(...plan.map((fill) => ({ text: '', fill, tries: 0 })))
+        const line = (f: Fill): string => away + write(f, build.site!, d)
+        const tried = new Set<State>()
+        const novel = new Set<object>()
+        let sent: (typeof queue)[number] | null = null
+
+        const take = (entry: (typeof queue)[number], a: Answer | null): void => {
+          const { fill } = entry
+          if (!s.console.confirms) { if (fill?.footing) fill.laid = fill.count; else if (fill) settle(build, target, fill); out.blocks += fill?.count ?? 0; return }
+          if (!a || a.kind === 'unknownCommand') {
+            if (entry.tries++ < 2) { queue.unshift(entry); return }
+            heard(a, s)
+          }
+          if (!fill) return
+          const answer = a!
+          if (answer.kind === 'filled') {
+            if (fill.footing) { fill.laid = (fill.laid ?? 0) + answer.count; return }
+            settle(build, target, fill)
+            out.blocks += answer.count
+            out.blocked += Math.max(0, fill.count - answer.count)
+          } else if (answer.kind === 'none') {
+            if (fill.footing) return
+            // Said twice, the first time was heard by the game and not by us.
+            if (entry.tries > 0 || fill.over) settle(build, target, fill)
+            else out.blocked += fill.count
+          } else if (answer.kind === 'badBlock') {
+            const own = blockIn(d, fill.state)
+            const next = plainer(own)
+            if (next && !d.swaps.has(idOf(own))) { d.swaps.set(idOf(own), next); queue.unshift({ ...entry, tries: 0 }) }
+            else if (d.swaps.has(idOf(fill.state)) && entry.tries++ < 2) queue.unshift(entry)
+            else out.failed += fill.count
+          } else if (answer.kind === 'tooBig') queue.unshift(...halves(fill, target).map((half) => ({ text: '', fill: half, tries: 0 })))
+          else if (answer.kind === 'unloaded') throw new Trouble('جزء من المكان بعيد عنك وغير محمّل في اللعبة. اقترب منه وقل: أكمل البناء.')
+          else out.failed += fill.count
+        }
+
+        const listen = async (): Promise<void> => {
+          const entry = sent
+          sent = null
+          if (!entry) return
+          const answer = await s.console.hear('fill', ctx)
+          unheard = null
+          take(entry, answer)
+        }
+        while (!job.dirty) {
+          const entry = queue[0]
+          if (!entry && !sent) break
+          // The first command with a new block is sent only when the one before it is known, and heard before the next.
+          const id = entry?.fill && idOf(entry.fill.state)
+          if (!entry || (id && !tried.has(id) && sent) || (sent?.fill && novel.has(sent))) { await listen(); continue }
+          queue.shift()
+          if (id && !tried.has(id)) { tried.add(id); novel.add(entry) }
+          await s.console.begin(entry.fill ? line(entry.fill) : entry.text, ctx)
+          // Written, but not sent before the answer to the last one is in: answers and commands can never be mixed up.
+          await listen()
+          // Stopped from here on, the game may still carry it out: its answer is read later, so that undoing knows these blocks.
+          unheard = async () => {
+            const answer = s.console.confirms ? await s.console.hear('fill', { ...ctx, signal: new AbortController().signal }) : null
+            if (answer?.kind === 'filled') take(entry, answer)
+          }
+          await s.console.send(ctx)
+          if (!s.console.confirms) unheard = async () => take(entry, null)
+          out.commands++
+          sent = entry
+        }
+        await listen()
+        build.prepared = true
+        if (!job.dirty) break
+      }
+      if (job.changes.size) build.past.push(job.base)
+      build.complete = out.failed === 0
+      return out
+    } catch (e) {
+      // The answer of the game is read from its log: nothing is typed any more.
+      await (unheard as (() => Promise<void>) | null)?.().catch(() => undefined)
+      throw e
+    } finally {
+      build.blocked += out.blocked
+      if (running === job) running = null
+    }
+  }
+
+  const done = (summary: string, verified: boolean, data?: unknown): ToolResult => ({ ok: true, verified, summary, ...(data !== undefined && { data }) })
+  const no = (summary: string, error?: string, data?: unknown): ToolResult => ({ ok: false, verified: false, summary, ...(error && { error }), ...(data !== undefined && { data }) })
+  /** Every reason to stop is a sentence for the user; a halt goes on to the orchestrator. */
+  const honest = async (work: () => Promise<ToolResult>): Promise<ToolResult> => {
+    try { return await work() } catch (e) { if (e instanceof Trouble) return no(e.message, e.reason); throw e }
+  }
+  const told = (what: string, o: Outcome): ToolResult => {
+    const extra = [
+      o.blocked > 0 ? `${o.blocked} مكعباً لم أضعها لأن في مكانها أشياء لك، ولم ألمسها.` : '',
+      o.failed > 0 ? `${o.failed} مكعباً لم يقبلها إصدار ماينكرافت لديك.` : '',
+      o.confirmed ? '' : 'كتبت كل الأوامر، لكن هذه النسخة لا تخبرني بالنتيجة، فتأكد بنفسك.'
+    ].filter(Boolean).join(' ')
+    return done(`${what}${extra ? ` ${extra}` : ''}`, o.confirmed && o.failed === 0, { commands: o.commands, blocks: o.blocks, blocked: o.blocked, failed: o.failed })
+  }
+  const last = (world?: string): Build | undefined => builds.findLast((b) => !world || b.world === world || b.world === '')
+
+  async function work(build: Build, key: string | undefined, what: string, ctx: ToolContext, approved: boolean): Promise<ToolResult> {
+    const s = await enter(ctx, approved)
+    if (build.world && build.world !== s.world) return no('هذا البناء في عالم آخر. عد إلى العالم نفسه وسأعدّله لك.', 'other world')
+    build.world = s.world
+    if (!build.site) {
+      const cells = drawWish(build.wish).cells
+      const { site, dimension: where, flat } = await choose(s, cells, ctx)
+      build.site = site
+      if (where) build.dimension = where
+      build.footing = flat ? [] : footing(cells, drawWish(build.wish).palette.base.block)
+    }
+    return told(what, await realise(s, build, key, ctx))
+  }
+
+  // ── Into the game ──
+  /** The game that was started and has no window yet. */
+  let starting: Promise<WindowInfo | null> | null = null
+  let gone = false
+  const gameNow = async (): Promise<WindowInfo | null> => eyes.find((await host.call('windows.list', {})).windows)
+  const nap = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms * tick).unref())
+  /** Goes on after the step has ended: the user may use the mouse while the game loads. */
+  function awaitGame(): Promise<WindowInfo | null> {
+    return starting ??= (async () => {
+      for (let i = 0; i * 1000 < START_MS && !gone; i++) {
+        const w = await gameNow().catch(() => null)
+        if (w) { notice(w); return w }
+        await nap(1000)
+      }
+      return null
+    })().finally(() => { starting = null })
+  }
+  async function front(window: WindowInfo, ctx: ToolContext): Promise<void> {
+    if (window.active && !window.minimized) return
+    if (!(await host.call('windows.focus', { epoch: ctx.epoch, windowId: window.windowId }, { signal: ctx.signal })).focused) throw new Trouble(`النافذة ${quote(window.title)} مفتوحة، لكن ويندوز لم يسمح لي بإظهارها في المقدمة. اضغط عليها ثم أعد الطلب.`, 'window')
+    await pause(400 * tick, ctx.signal)
+  }
+  const windowNow = async (id: string, ctx: ToolContext): Promise<WindowInfo | undefined> => (await host.call('windows.list', {}, { signal: ctx.signal })).windows.find((w) => w.windowId === id)
+
+  async function play(ctx: ToolContext): Promise<ToolResult> {
+    const { windows } = await host.call('windows.list', {}, { signal: ctx.signal })
+    const already = await eyes.find(windows)
+    if (already) { await front(already, ctx); notice(already); return done('ماينكرافت مفتوحة أصلاً، وأظهرتها في المقدمة.', true) }
+    if (starting) return done('ماينكرافت قيد الفتح، وسأخبرك حين تجهز.', true)
+    const launcher = windows.find((w) => w.active && isLauncher(w)) ?? windows.find(isLauncher)
+    if (!launcher) return no('لا أجد مشغّل ماينكرافت مفتوحاً. قل: افتح ماينكرافت، وبعدها سأدخلك إلى اللعبة.', 'no launcher')
+    await front(launcher, ctx)
+    const { label, running } = await startGame(createSight(host, (await windowNow(launcher.windowId, ctx)) ?? launcher), async () => !!(await gameNow()), ctx, 12_000 * tick)
+    void awaitGame().then((w) => { if (!gone) tell(w ? 'فتح ماينكرافت.' : 'ضغطت زر التشغيل، لكن نافذة ماينكرافت لم تظهر حتى الآن. اقرأ ما يعرضه المشغّل.') })
+    return done(running ? `ضغطت ${quote(label)} وفُتحت ماينكرافت.` : `ضغطت ${quote(label)}، واللعبة قيد الفتح. سأخبرك حين تجهز.`, running, { pressed: label })
+  }
+
+  async function world(args: WorldArgs, ctx: ToolContext, approved: boolean): Promise<ToolResult> {
+    let { windows } = await host.call('windows.list', {}, { signal: ctx.signal })
+    let window = await eyes.find(windows)
+    if (!window && args.action !== 'leave') {
+      // "Make me a new world" said in front of the launcher means the whole way.
+      if (!starting && windows.some(isLauncher)) { const r = await play(ctx); if (!r.ok) return r }
+      if (starting) {
+        const wait = starting
+        window = await Promise.race([wait, new Promise<never>((_, reject) => ctx.signal.addEventListener('abort', () => reject(new DOMException('stopped', 'AbortError')), { once: true }))])
+      } else window = await gameNow()
+    }
+    if (!window) throw new Trouble(windows.some(isLauncher) ? LAUNCHER_ONLY : NO_GAME, 'window')
+    await front(window, ctx)
+    window = (await windowNow(window.windowId, ctx)) ?? window
+    notice(window)
+    const sight = createSight(host, window)
+    seenWorld = null
+    if (editionOf(window) === 'bedrock') {
+      const menus = createBedrockMenus({ sight, worlds: () => bedrockWorlds(bedrockRoots(places)), tick })
+      if (args.action === 'leave') { await menus.toTitle(ctx); return done('حفظت العالم وخرجت إلى القائمة الرئيسية.', true) }
+      return entered(args, args.action === 'create' ? await menus.create(args, ctx) : await menus.open(args.name, ctx))
+    }
+    const files = await filesOf(window.pid)
+    if (!files) throw new Trouble('لم أجد ملفات ماينكرافت، ومن دونها لا أستطيع التأكد مما يحدث في اللعبة.')
+    const place = (): WorldState['place'] => { try { return readWorld(files.log).place } catch { return 'none' } }
+    const menus = createMenus({ sight, label: labelsOf(languageOf(files)), worlds: () => javaWorlds(files.dir), place, tick })
+    if (args.action === 'leave') {
+      const was = place()
+      await menus.toTitle(ctx)
+      return done(was === 'none' ? 'أنت على القائمة الرئيسية.' : was === 'own' ? 'حفظت العالم وخرجت إلى القائمة الرئيسية.' : 'خرجت من الخادم إلى القائمة الرئيسية.', place() === 'none' || was === 'server')
+    }
+    if (args.action === 'create') return entered(args, await menus.create(args, ctx))
+    const converts = api.converts(args)
+    if (converts && !approved) throw new Trouble(`${converts}. أحتاج إلى موافقتك أولاً: أعد الطلب وسأسألك.`)
+    return entered(args, await menus.open(args.name, ctx))
+  }
+  function entered(args: WorldArgs, w: Entered): ToolResult {
+    seenWorld = null
+    const how = [w.mode && `نمط ${MODE_NAMES[w.mode]}`, args.type === 'flat' && 'أرض مسطحة', w.cheats === true && 'الأوامر مفعّلة، فأستطيع البناء لك فيه', w.cheats === false && 'الأوامر (Cheats) مطفية'].filter(Boolean).join('، ')
+    const what = args.action === 'create' ? `أنشأت عالماً جديداً ${quote(w.name)} ودخلته` : `فتحت العالم ${quote(w.name)}`
+    return done(`${what}${how ? `: ${how}` : ''}.${w.checked ? '' : ' لم أستطع التأكد من إعداداته، فراجعها.'}`, w.checked, { world: w.name, mode: w.mode, cheats: w.cheats })
+  }
+
+  const api = {
+    foreign,
+    /** Undoing could also take blocks of the user that were already there and are of the same kind. */
+    mixed(whole: boolean): string | null {
+      const build = last()
+      if (!build) return null
+      if (build.blocked > 0) return 'كانت لك مكعبات في مكان البناء، وما كان منها من النوع نفسه سيُزال معه'
+      // The game says how many it filled, not which: the rest of a footing is ground, or something the user has buried there.
+      return (whole || !build.past.length) && build.footing.some((f) => f.laid && f.laid < f.count) ? 'للبناء أساس تحت الأرض، وما كان لك هناك من مكعبات من النوع نفسه سيُزال معه' : null
+    },
+
+    build: (args: BuildArgs, what: string, ctx: ToolContext, approved: boolean) => honest(async () => {
+      const { resume, ...rest } = args
+      if (wasTaken('minecraft.build', args)) return done(`${what} كما صحّحت.`, last()?.complete === true)
+      const entry = [...spoken].findLast(([, v]) => JSON.stringify(v.args) === JSON.stringify(args))
+      const old = last()
+      const note = noteOf('minecraft.build', args)
+      const corrected = corrections.get(note)
+      corrections.delete(note)
+      if (corrected) {
+        corrected.past.push(corrected.wish)
+        corrected.wish = wishFrom(args)
+        return work(corrected, entry?.[0], what, ctx, approved)
+      }
+      if (old && !old.complete && (resume || JSON.stringify(old.wish) === JSON.stringify(wishFrom(args)))) return work(old, entry?.[0], resume ? 'أكملت البناء.' : what, ctx, approved)
+      if (resume) return no('لا يوجد بناء ناقص لأكمله.', 'nothing to resume')
+      const wish = wishFrom(rest)
+      const { cells, errors } = drawWish(wish)
+      if (!cells.size || errors.length > wish.parts.length * 0.3) return no(cells.size || errors.length ? 'لم أستطع قراءة أجزاء من التصميم، فلم أبدأ.' : 'لم يصلني ما تريد بناءه.', errors.join('\n') || 'give a design or parts')
+      const build: Build = { wish, past: [], world: '', placed: new Map(), footing: [], blocked: 0, complete: false, prepared: false }
+      builds.push(build)
+      if (builds.length > 12) builds.shift()
+      if (entry) entry[1].build = build
+      const result = await work(build, entry?.[0], what, ctx, approved)
+      return errors.length ? { ...result, data: { ...(result.data as object), unread: errors } } : result
+    }),
+
+    change: (args: ChangeArgs, what: string, ctx: ToolContext, approved: boolean) => honest(async () => {
+      if (wasTaken('minecraft.change', args)) return done(what, last()?.complete === true)
+      const build = last()
+      if (!build) return no('لا يوجد بناء لي لأعدّله. قل لي أولاً ماذا أبني.', 'no build')
+      const note = noteOf('minecraft.change', args)
+      if (!build.complete && build.making === note) return work(build, undefined, what, ctx, approved)
+      const wish = changed(build.wish, args)
+      const { errors } = drawWish(wish)
+      if (errors.length) return no('لم أفهم التعديل، فلم أغيّر شيئاً.', errors.join('\n'))
+      if (JSON.stringify(wish) === JSON.stringify(build.wish) && build.complete) return done('هو كذلك أصلاً.', true)
+      build.past.push(build.wish)
+      build.wish = wish
+      build.making = note
+      return work(build, undefined, what, ctx, approved)
+    }),
+
+    undo: (whole: boolean, ctx: ToolContext, approved: boolean) => honest(async () => {
+      const build = last()
+      if (!build) return no('لا يوجد بناء لي لأتراجع عنه.', 'no build')
+      const before = whole ? undefined : build.past.pop()
+      if (before) { build.wish = before; return work(build, undefined, 'تراجعت عن آخر تعديل.', ctx, approved) }
+      if (!build.site) { builds.splice(builds.indexOf(build), 1); return done('لم يكن قد بُني منه شيء.', true) }
+      const s = await enter(ctx, approved)
+      if (build.world !== s.world) return no('هذا البناء في عالم آخر. عد إلى العالم نفسه وسأزيله لك.', 'other world')
+      build.past = []
+      const ground = build.footing.filter((f) => f.laid).map((f) => ({ ...f, over: idOf(f.state), state: 'air' }))
+      build.wish = { parts: [], scale: 1, tall: 1, materials: {} }
+      const out = await realise(s, build, undefined, ctx)
+      for (const f of ground) await ask(s.console, write(f, build.site, s.console.dialect), 'fill', ctx)
+      builds.splice(builds.indexOf(build), 1)
+      return told('أزلت البناء. النباتات التي كانت مكانه لا تعود.', out)
+    }),
+
+    command: (command: string, what: string, ctx: ToolContext, approved: boolean) => honest(async () => {
+      const s = await enter(ctx, approved)
+      const a = await ask(s.console, command, 'any', ctx)
+      if (!s.console.confirms) return done(`${what} كتبت الأمر، لكن لا أستطيع التأكد من نتيجته.`, false)
+      const answer = heard(a, s)
+      const fine = ['ok', 'filled', 'numbers'].includes(answer.kind)
+      return fine ? done(what, true, { answer: answer.text }) : no('لم تقبل ماينكرافت هذا الأمر.', answer.text)
+    }),
+
+    play: (ctx: ToolContext) => honest(() => play(ctx)),
+    world: (args: WorldArgs, ctx: ToolContext, approved: boolean) => honest(() => world(args, ctx, approved)),
+    /** A saved world of an older version is rewritten by the game when it is opened: the user has to know that before. */
+    converts(args: WorldArgs): string | null {
+      const log = game && logs.get(game.pid)
+      if (args.action !== 'open' || !log) return null
+      try {
+        const saved = pickWorld(javaWorlds(dirname(dirname(log))), args.name)
+        const [had, has] = [readVersion(saved?.version ?? ''), readVersion(readWorld(log).version ?? '') ?? readVersion(game!.title)]
+        return had && has && !atLeast(had, has) ? `العالم ${quote(saved!.name)} محفوظ بإصدار ${saved!.version}، وفتحه بإصدار ${has.join('.')} يحوّله تحويلاً لا رجعة فيه` : null
+      } catch { return null }
+    },
+
+    async status(ctx: ToolContext): Promise<ToolResult> {
+      const { windows } = await host.call('windows.list', {}, { signal: ctx.signal })
+      const window = await eyes.find(windows)
+      if (!window) {
+        const launcher = windows.find(isLauncher)
+        if (starting) return done('ماينكرافت قيد الفتح، ولم تظهر نافذتها بعد.', true, { running: false, starting: true })
+        return done(launcher ? LAUNCHER_ONLY : 'ماينكرافت غير مفتوحة.', true, { running: false, ...(launcher && { launcher: launcher.title }) })
+      }
+      notice(window)
+      const edition = editionOf(window)!
+      const found = edition === 'java' ? await filesOf(window.pid) : null
+      const java = found ? openJava(found, window.title) : null
+      const at = java && typeof java !== 'string' ? java : null
+      const build = last()
+      // A minimised game has no picture, and what the log says is enough.
+      const screen = window.minimized ? null : await createSight(host, window).read(ctx).then((lines) => screenOf(lines, labelsOf(at?.language ?? null)), () => null)
+      const inWorld = at?.world.place === 'own' ? `وأنت داخل عالمك${at.world.world ? ` ${quote(at.world.world)}` : ''}` : at?.world.place === 'server' ? 'وأنت داخل خادم' : ''
+      const where = [inWorld, screen ? SHOWN[screen] : ''].filter(Boolean).join('، ') || (edition === 'java' ? 'ولست داخل عالم' : '')
+      return done(`ماينكرافت ${edition === 'java' ? 'جافا' : 'بيدروك'} مفتوحة${where ? ` ${where}` : ''}.${build ? (build.complete ? ' وآخر بناء كامل.' : ' وآخر بناء ما زال ناقصاً.') : ''}`, true, {
+        running: true, edition, version: at?.number.join('.'), place: at?.world.place, world: at?.world.world, ...(screen && { screen: screen === 'none' ? 'world' : screen }), minimized: window.minimized, builds: builds.length, lastComplete: build?.complete
+      })
+    },
+    dispose(): void { gone = true; unlisten(); unhear(); link.close() }
+  }
+  return api
+}
+export type Builder = ReturnType<typeof createBuilder>
+
+/** Notes what one confirmed command has put there or taken away. */
+function settle(build: Build, target: Cells, fill: Fill): void {
+  each(fill.box, (k) => {
+    if (fill.over) {
+      if (idOf(build.placed.get(k) ?? '') !== fill.over) return
+      if (fill.state === 'air') build.placed.delete(k)
+      else build.placed.set(k, fill.state)
+    } else if (target.get(k) === fill.state) build.placed.set(k, fill.state)
+  })
+}
+const each = (b: Box, visit: (k: number) => void): void => {
+  for (let y = b.y1; y <= b.y2; y++) for (let z = b.z1; z <= b.z2; z++) for (let x = b.x1; x <= b.x2; x++) visit(pack(x, y, z))
+}
+/** A world may allow fewer blocks for each command than usual. */
+function halves(f: Fill, target: Cells): Fill[] {
+  const { box: b } = f
+  const [wx, wy, wz] = [b.x2 - b.x1, b.y2 - b.y1, b.z2 - b.z1]
+  const middle = (a: number, q: number): number => Math.floor((a + q) / 2)
+  const [one, two]: [Box, Box] = wx >= wy && wx >= wz ? [{ ...b, x2: middle(b.x1, b.x2) }, { ...b, x1: middle(b.x1, b.x2) + 1 }]
+    : wz >= wy ? [{ ...b, z2: middle(b.z1, b.z2) }, { ...b, z1: middle(b.z1, b.z2) + 1 }] : [{ ...b, y2: middle(b.y1, b.y2) }, { ...b, y1: middle(b.y1, b.y2) + 1 }]
+  return [one, two].map((box) => { let count = 0; each(box, (k) => { if (target.get(k) === f.state) count++ }); return { ...f, box, count } })
+}

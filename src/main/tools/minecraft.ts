@@ -1,0 +1,114 @@
+/** Building in Minecraft by typing commands into the running game: a design or free parts, changes, undo, and a few world commands. */
+import type { Bus, HostClient, Risk, SensitiveCategory, ToolContext, ToolSpec } from '@shared/contracts'
+import { implement, type ToolArgs } from '@shared/tool-catalog'
+import { hostFailure } from '../host/errors'
+import { quote } from '../host/text'
+import { findMaterial } from '../minecraft/blocks'
+import { createBuilder } from '../minecraft/builder'
+import type { Design } from '../minecraft/designs'
+import { gamePlaces, type GamePlaces } from '../minecraft/game'
+import type { Pace } from '../minecraft/hands'
+import { MODE_NAMES } from '../minecraft/menus'
+
+export interface MinecraftToolOptions { host: HostClient; bus: Bus; now?: () => number; /** Where games keep their files; tests give their own. */ places?: GamePlaces; pace?: Pace; tick?: number }
+
+const NAMES: Record<Design, string> = {
+  house: 'بيت حديث', cottage: 'بيت', castle: 'قلعة', tower: 'برج', bridge: 'جسر', pyramid: 'هرم', pagoda: 'معبد ياباني', mosque: 'مسجد', lighthouse: 'منارة', ship: 'سفينة', statue: 'تمثال', pixel_art: 'رسمة بكسل',
+  garden: 'حديقة', pool: 'مسبح', farm: 'مزرعة', fountain: 'نافورة', wall: 'سور'
+}
+const SIZE = { small: 'صغير', medium: '', large: 'كبير', huge: 'ضخم' } as const
+const FEMININE = new Set<Design>(['castle', 'lighthouse', 'ship', 'pixel_art', 'garden', 'farm', 'fountain'])
+const said = (m: string | undefined): string => (m ? findMaterial(m)?.ar ?? m : '')
+
+export function buildTitle(a: ToolArgs<'minecraft.build'>): string {
+  if (a.resume) return 'أكمل البناء في ماينكرافت'
+  const name = a.purpose?.trim() || (a.design ? NAMES[a.design] : a.art ? NAMES.pixel_art : 'بناء خاص')
+  const size = a.size && SIZE[a.size] ? ` ${SIZE[a.size]}${a.design && FEMININE.has(a.design) ? 'ة' : ''}` : ''
+  const looks = [a.walls && `من ${said(a.walls)}`, a.roof && `بسقف ${said(a.roof)}`].filter(Boolean).join(' و')
+  return `أبني ${name}${a.purpose ? '' : size}${looks && !a.purpose ? ` ${looks}` : ''} في ماينكرافت`
+}
+export function changeTitle(a: ToolArgs<'minecraft.change'>): string {
+  const what = [
+    a.scale !== undefined && (a.scale >= 1 ? 'أكبّره' : 'أصغّره'), a.size && `الحجم ${SIZE[a.size] || 'وسط'}`, a.taller !== undefined && (a.taller >= 1 ? 'أعلّيه' : 'أوطّيه'),
+    a.floors !== undefined && `${a.floors} طوابق`, a.addFloors !== undefined && (a.addFloors > 0 ? 'أزيد طابق' : 'أنقص طابق'),
+    a.walls && `الحيطان ${said(a.walls)}`, a.roof && `السقف ${said(a.roof)}`, a.floor && `الأرضية ${said(a.floor)}`, a.trim && `الأطراف ${said(a.trim)}`, a.base && `القاعدة ${said(a.base)}`, a.accent && `التفاصيل ${said(a.accent)}`,
+    a.text && 'الكتابة', a.add?.length && 'أضيف عليه'
+  ].filter(Boolean).join('، ')
+  return `تعديل البناء: ${what || 'بدون تغيير'}`
+}
+
+export function worldTitle(a: ToolArgs<'minecraft.world'>): string {
+  if (a.action === 'leave') return 'أخرج من عالم ماينكرافت إلى القائمة'
+  if (a.action === 'open') return a.name ? `أفتح عالم ${quote(a.name, 32)} في ماينكرافت` : 'أفتح آخر عالم في ماينكرافت'
+  return `أنشئ عالم ماينكرافت جديداً${a.name ? ` ${quote(a.name, 32)}` : ''}${a.mode ? ` بنمط ${MODE_NAMES[a.mode]}` : ''}${a.type === 'flat' ? '، أرضه مسطحة' : ''}`
+}
+
+const REFUSED = /^(op|deop|ban|ban-ip|banlist|pardon|pardon-ip|kick|stop|whitelist|allowlist|permission|save-all|save-off|save-on|reload|function|schedule|datapack|publish|debug|perf|jfr|transfer|connect|wsserver|setmaxplayers|script|scriptevent|changesetting|tick|return|test)$/
+const FREE = /^(time|weather|gamemode|difficulty|tp|teleport|give|effect|xp|experience|seed|locate|spawnpoint|daylock|alwaysday|help|list|playsound|title|particle)$/
+
+/** What a command may do without asking. An "execute … run x" is judged by its x. */
+export function judge(command: string): { verdict: 'free' | 'ask' | 'refuse'; why?: string } {
+  if (/[\r\n]/.test(command)) return { verdict: 'refuse', why: 'أكثر من أمر في سطر واحد' }
+  const words = command.trim().replace(/^\/+/, '').toLowerCase().split(/\s+/)
+  // Whatever stands behind any "run" counts, however deeply it is nested.
+  const heads = [words[0]!, ...words.flatMap((w, i) => (w === 'run' && words[i + 1] ? [words[i + 1]!] : []))].map((w) => w.replace(/^\/+/, '').replace(/^minecraft:/, ''))
+  const refused = heads.find((h) => REFUSED.test(h))
+  if (refused) return { verdict: 'refuse', why: refused }
+  if (heads.some((h) => h !== 'execute' && !FREE.test(h))) return { verdict: 'ask' }
+  if (/\b(tnt|end_crystal|command_block|wither|barrier|bedrock|lava_bucket)\b/.test(command.toLowerCase())) return { verdict: 'ask' }
+  return { verdict: 'free' }
+}
+
+export function createMinecraftTools({ host, bus, now = Date.now, places = gamePlaces(), pace, tick }: MinecraftToolOptions): { tools: ToolSpec[]; dispose(): void } {
+  const tell = (text: string): void => bus.emit('voice', { type: 'assistant_text', text, done: true, at: now() })
+  const builder = createBuilder({ host, bus, places, now, tell, ...(pace && { pace }), ...(tick !== undefined && { tick }) })
+  // The policy runs a sensitive step only after the user agreed, so what assess() saw is what was agreed to.
+  let agreed: string | null = null
+  let converts: string | null = null
+  type Verdict = { risk: Risk; category?: SensitiveCategory; reason?: string } | null
+  const onServer = (): Verdict => {
+    agreed = builder.foreign()
+    return agreed ? { risk: 'sensitive', reason: `كتابة أوامر على الخادم ${quote(agreed)}، وهو ليس عالمك` } : null
+  }
+  const approved = (): boolean => agreed !== null && agreed === builder.foreign()
+  const guarded = <A>(run: (args: A, ctx: ToolContext) => ReturnType<ToolSpec['run']>) => (args: A, ctx: ToolContext) => run(args, ctx).catch(hostFailure)
+
+  const tools: ToolSpec[] = [
+    {
+      ...implement('minecraft.build', {
+        assess: onServer,
+        run: guarded((args, ctx) => builder.build(args, `${buildTitle(args).replace(/^أبني/, 'بنيت').replace(/^أكمّل/, 'كمّلت')}.`, ctx, approved()))
+      }),
+      describe: buildTitle
+    },
+    {
+      ...implement('minecraft.change', { assess: onServer, run: guarded((args, ctx) => builder.change(args, `عدّلت البناء (${changeTitle(args).replace('تعديل البناء: ', '')}).`, ctx, approved())) }),
+      describe: changeTitle
+    },
+    implement('minecraft.undo', {
+      assess: ({ whole }) => { const mixed = builder.mixed(whole ?? false); return onServer() ?? (mixed ? { risk: 'sensitive', reason: mixed } : null) },
+      run: guarded(({ whole }, ctx) => builder.undo(whole ?? false, ctx, approved()))
+    }),
+    {
+      ...implement('minecraft.command', {
+        assess: ({ command }) => onServer() ?? (judge(command).verdict === 'ask' ? { risk: 'sensitive', category: 'run_code', reason: 'أمر يغيّر العالم ولا يمكن التراجع عنه' } : null),
+        run: guarded(async ({ command, purpose }, ctx) => {
+          const { verdict, why } = judge(command)
+          if (verdict === 'refuse') return { ok: false, verified: false, summary: `لا أنفذ هذا الأمر (${why}): فهو يخص إدارة الخادم أو ملفاته. اكتبه بنفسك إن أردت.`, error: 'refused' }
+          return builder.command(command.trim().replace(/^\/+/, ''), `${purpose?.trim() || `نفّذت ${quote(command)}`}.`, ctx, approved())
+        })
+      }),
+      describe: ({ command, purpose }) => `ماينكرافت: ${purpose?.trim() || command}`
+    },
+    implement('minecraft.play', { run: guarded((_, ctx) => builder.play(ctx)) }),
+    {
+      ...implement('minecraft.world', {
+        assess: (args) => { const reason = converts = builder.converts(args); return reason ? { risk: 'sensitive', reason } : null },
+        run: guarded((args, ctx) => builder.world(args, ctx, converts !== null))
+      }),
+      describe: worldTitle
+    },
+    implement('minecraft.status', { run: guarded((_, ctx) => builder.status(ctx)) })
+  ]
+  return { tools, dispose: () => builder.dispose() }
+}
