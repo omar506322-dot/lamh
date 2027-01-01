@@ -52,6 +52,36 @@ describe('live partials', () => {
     expect(brief(setup().partial('افتح بولي بورد'))).toEqual(['app.open {"name":"PolyBoard"}'])
     expect(brief(setup().partial('شغل لي الأوتوكاد'))).toEqual(['app.open {"name":"AutoCAD"}'])
   })
+  it.each([['افتح Bully Board', 'PolyBoard'], ['افتح بليبارد', 'PolyBoard'], ['شغل برنامج polly bored', 'PolyBoard'], ['افتح باور بونت', 'PowerPoint'], ['افتح تي لنشر', 'TLauncher'], ['افتح Tea Launcher', 'TLauncher'], ['افتح ديسكورت', 'Discord']])('%s opens %s', (text, name) => {
+    expect(brief(setup().final(text))).toEqual([`app.open {"name":"${name}"}`])
+  })
+  it('leaves shelves and tables to the design program in front unless Blender is named', () => {
+    const poly = { activeApp: 'PolyBoard_ — PolyBoard 7.09a', lastObject: 'table' }
+    for (const text of ['ضيف رف', 'اعمل طاولة', 'كبرها شوي', 'افتح بولي بورد وضيف رف']) expect(brief(setup(poly).final(text)).join(), text).not.toMatch(/blender/)
+    expect(brief(setup(poly).final('اعمل طاولة ببلندر')).join()).toMatch(/blender\.create_table/)
+    expect(brief(setup().final('افتح بولي بورد وضيف رف')).join()).not.toMatch(/blender/)
+    expect(brief(setup({ activeApp: 'chrome — PolyBoard tutorial' }).final('اعمل طاولة')).join()).toMatch(/blender\.create_table/)
+  })
+  it('answers to its name in front or behind', () => {
+    expect(brief(setup().final('لمح افتح كروم'))).toEqual(['app.open {"name":"Chrome"}'])
+    expect(brief(setup().final('كمل يا لمح'))).toEqual(['!resume'])
+    expect(brief(setup().final('كمّل من مكانك'))).toEqual(['!resume'])
+  })
+  it('hears a misheard verb in front of a program, and nothing else there', () => {
+    expect(brief(setup().final('ساكل ساكل بلندر'))).toEqual(['app.close {"name":"Blender"}'])
+    expect(brief(setup().final('سكر بلندار'))).toEqual(['app.close {"name":"Blender"}'])
+    for (const text of ['شكل بلندر حلو', 'حبيت بلندر', 'نزلت بلندر مبارح']) expect(brief(setup().final(text))).toEqual([`delegate ${text}`])
+  })
+  it('an unknown name becomes no other program', () => {
+    for (const text of ['افتح بلوك', 'سكر الكنبة', 'افتح الحساب', 'افتح بورد', 'نفتح قائش', 'افتح قائش', 'افتح الباب', 'سكر الشباك']) expect(brief(setup().final(text))).toEqual([`delegate ${text}`])
+    // Latin letters: the search among installed programs decides, once the name is complete.
+    expect(setup().partial('افتح Zorbit')).toEqual([])
+    expect(brief(setup().final('افتح Zorbit'))).toEqual(['app.open {"name":"Zorbit"}'])
+  })
+  it('knows the installed programs by sound too', () => {
+    const engine = createLiveIntentEngine({ now: () => 0, hasTool: (n) => n in catalog, programs: () => ['Bambu Studio', 'Audacity'] })
+    expect(brief(engine.onFinal('u', 'افتح اوداستي'))).toEqual(['app.open {"name":"Audacity"}'])
+  })
   it('understands the spellings Whisper really produced on this PC', () => {
     const table = { ...TABLE }
     expect(brief(setup(table).final('دعها باللون البني الغامق.'))).toEqual(brief(setup(table).final('خليها باللون البني الغامق')))
@@ -100,11 +130,23 @@ describe('live partials', () => {
 })
 
 describe('interrupts', () => {
-  it.each(['توقف', 'وقف', 'استنى', 'اصبر', 'لحظة', 'ألغِ', 'كنسل', 'لا تكمل', 'اترك التحكم', 'أعطني التحكم', 'غيّر الخطة', 'كمل', 'هونت', 'stop'])('%s is recognised from the first partial, once', (text) => {
+  it.each(['توقف', 'وقف', 'استنى', 'اصبر', 'لحظة', 'ألغِ', 'كنسل', 'لا تكمل', 'اترك التحكم', 'أعطني التحكم', 'غيّر الخطة', 'هونت', 'stop'])('%s is recognised from the first partial, once', (text) => {
     const { partial, final } = setup(TABLE)
     expect(partial(text).map((k) => k.kind)).toEqual(['interrupt'])
     expect(partial(text)).toEqual([])
     expect(final(text)).toEqual([])
+  })
+  it.each(['كمل', 'يلا كمل', 'تابع العمل', 'كمل من وين ما وقفت', 'خذ التحكم'])('%s resumes, but only once the sentence is over', (text) => {
+    const { partial, final } = setup()
+    expect(partial(text)).toEqual([])
+    expect(partial(text)).toEqual([])
+    expect(brief(final(text))).toEqual(['!resume'])
+  })
+  it.each(['كمل الفيديو من الأول', 'تابع الأخبار اليوم', 'أكمل الجدول اللي بلشت فيه', 'كمل وافتح كروم', 'استمر الحفل لحد الصبح', 'واصل اللاعب طريقه للمرمى', 'افتح كروم وكمل'])('%s is no resume', (text) => {
+    const { partial, final } = setup()
+    const words = text.split(' ')
+    const heard = [...words.map((_, i) => partial(words.slice(0, i + 1).join(' '))).flat(), ...final(text)]
+    expect(brief(heard)).not.toContain('!resume')
   })
   it.each(['خلاص', 'بس', 'ارجع'])('%s needs a second look', (text) => {
     const { partial, final } = setup()
@@ -214,4 +256,21 @@ describe('streaming the development corpus word by word', () => {
     console.log(acted.join('\n'))
     expect(acted.filter((k) => !/^(وقف|أوقف)/.test(k))).toEqual([])
   })
+})
+
+describe('programs and pages by name', () => {
+  const programs = () => ['مواقيت الصلاة', 'PolyBoard 7.09a', 'Craft Anything', 'TLauncher']
+  const say = (text: string): unknown[] => createLiveIntentEngine({ now: () => 0, hasTool: () => true, programs })
+    .onFinal('u', text).map((i) => (i.kind === 'action' ? [i.tool, i.args] : i.kind))
+  it.each([
+    ['افتح جوجل على يوتيوب', 'browser.open', { url: 'https://www.youtube.com' }],
+    ['افتح يوتيوب على جوجل كروم', 'browser.open', { url: 'https://www.youtube.com' }],
+    ['افتح كروم على يوتيوب', 'browser.open', { url: 'https://www.youtube.com' }],
+    ['شغل أغنية فيروز على يوتيوب', 'browser.search', { query: 'أغنية فيروز', site: 'youtube' }],
+    ['افتح لي بوليبورت', 'app.open', { name: 'PolyBoard' }],
+    ['افتح لي برنامج مواقية الصلاة.', 'app.open', { name: 'مواقيت الصلاة' }],
+    ['افتح كرافت انيثنق', 'app.open', { name: 'Craft Anything' }],
+    ['أغلق يوتيوب', 'app.close', { name: 'يوتيوب' }],
+    ['سكر المتصفح', 'app.close', { name: 'المتصفح' }]
+  ])('%s', (text, tool, args) => expect(say(text)).toEqual([[tool, args]]))
 })

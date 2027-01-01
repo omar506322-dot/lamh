@@ -76,6 +76,12 @@ describe('where the model is found', () => {
     expect(findLocal(undefined, undefined, other)?.model).toContain('theirs')
     expect(findLocal(undefined, join(dir, 'none'), join(dir, 'none'))).toBeNull()
   })
+  it('a path that is gone or a folder leads to the model that is there', () => {
+    const own = join(runtime, 'brain', 'models', 'own.gguf')
+    expect(findLocal(join(runtime, 'brain', 'models'), runtime, other)?.model).toBe(own)
+    expect(findLocal(join(dir, 'deleted.gguf'), runtime, other)?.model).toBe(own)
+    expect(findLocal(join(other, 'models', 'theirs.gguf'), runtime, other)?.model).toBe(join(other, 'models', 'theirs.gguf'))
+  })
   it('an engine that is only half there is not used', () => {
     mkdirSync(join(runtime, '.installed'))
     writeFileSync(join(runtime, '.installed', 'llama-cuda'), '')
@@ -93,7 +99,7 @@ describe('where the model is found', () => {
     const model = createLocalModel({ getModelPath: () => undefined, runtimeDir: runtime, room: async () => room({ freeRamMb: 700, freeVramMb: 0 }), playing: () => false, onStatus: (s) => seen.push(s) })
     const error = await model.connect(new AbortController().signal).catch((e: unknown) => e)
     expect(error).toBeInstanceOf(BrainError)
-    expect(error).toMatchObject({ code: 'no_room', message: expect.stringContaining('الأوامر المباشرة شغالة') })
+    expect(error).toMatchObject({ code: 'no_room', message: expect.stringContaining('الأوامر المباشرة تعمل') })
     expect(seen.map((s) => s.state)).toEqual(['crowded'])
     expect(await model.ahead(new AbortController().signal)).toBe(false)
     await model.dispose()

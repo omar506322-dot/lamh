@@ -11,8 +11,8 @@ import { freeRamMb, freeVramMb } from '../../src/main/brain/capacity'
 import { createBus } from '../../src/main/bus'
 import { createRegistry } from '../../src/main/tools/registry'
 
-const running = execFileSync('tasklist', ['/FO', 'CSV', '/NH'], { windowsHide: true }).toString()
-const game = running.match(/"(javaw|Minecraft\.Windows|RobloxPlayerBeta)\.exe"/i)?.[1]
+// Roblox leaves a process without a window behind after it is closed; that is no game.
+const game = execFileSync('powershell.exe', ['-NoProfile', '-Command', '(Get-Process javaw, Minecraft.Windows, RobloxPlayerBeta -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0).ProcessName -join \', \''], { windowsHide: true }).toString().trim()
 if (game || freeRamMb() < 5_000) {
   console.log(`NOT RUN: ${game ? `${game} is running` : `only ${freeRamMb()} MB of memory is free`}`)
   process.exit(0)

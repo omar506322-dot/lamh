@@ -63,7 +63,7 @@ export function createChat(id: 'openrouter' | 'local', connect: (signal: AbortSi
       for await (const event of postStream(id, `${endpoint.url}/chat/completions`, endpoint.headers, body, req.signal)) {
         const choice = event.choices?.[0]
         const problem = event.error ?? choice?.error
-        if (problem) throw new BrainError(problem.code === 429 ? 'quota' : id === 'local' ? 'local_failed' : 'overloaded', `${NAMES[id]} ما قدر يكمل الرد.`, problem.message)
+        if (problem) throw new BrainError(problem.code === 429 ? 'quota' : id === 'local' ? 'local_failed' : 'overloaded', `${NAMES[id]} لم يستطع إكمال الرد.`, problem.message)
         usage = event.usage ?? usage
         const delta = choice?.delta
         if (delta?.content) yield { text: delta.content }
@@ -81,7 +81,7 @@ export function createChat(id: 'openrouter' | 'local', connect: (signal: AbortSi
       }
       if (usage) yield { usage: { provider: id, model: req.model, inputTokens: usage.prompt_tokens ?? 0, cachedTokens: usage.prompt_tokens_details?.cached_tokens ?? 0, outputTokens: usage.completion_tokens ?? 0 } }
       if (!finish) throw new BrainError(id === 'local' ? 'local_failed' : 'network', `انقطع الرد من ${NAMES[id]}.`, 'the stream ended without a finish reason')
-      if (finish === 'content_filter') throw new BrainError('refused', `${NAMES[id]} رفض هالطلب.`, finish)
+      if (finish === 'content_filter') throw new BrainError('refused', `${NAMES[id]} رفض هذا الطلب.`, finish)
       // Cut off by the length limit: the last call may be incomplete, so none of them runs.
       if (finish !== 'length') for (const c of calls.values()) if (c.name) yield { toolCall: { id: c.id || `call_${++made}_${Date.now()}`, name: c.name, args: parseArgs(c.args) } }
       yield { done: true, providerState: { provider: id, model: req.model, value: details } }

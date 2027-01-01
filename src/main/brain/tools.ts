@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { ToolRegistry, ToolSpec } from '@shared/contracts'
 import { findPrograms } from '../knowledge'
-import { normalize } from '../nlu/normalize'
+import { matchVerb } from '../nlu/lexicon'
+import { normalize, tokenize } from '../nlu/normalize'
+import { frontWindow, MODELLERS, TOOLED } from './sense'
 
 export interface WireTool { name: string; description: string; parameters: object }
 
@@ -66,16 +68,7 @@ const TOPICS: { prefixes: string[]; words: RegExp }[] = [
   { prefixes: ['file.'], words: words('ملف|مجلد|فولدر|سطح المكتب|مستند|تنزيلات|احذف|انقل|file|folder|desktop|download|pdf|txt|doc|xls') },
   { prefixes: ['ui.', 'input.', 'screen.', 'window.'], words: words('شاشة|شايف|شوف|كبسة|اضغط|انقر|اكبس|اكتب|نافذة|قائمة|واجهة|screen|click|type|press|button|window') }
 ]
-/** Programs with tools of their own. Every other one is worked by hand: read its window, then buttons and shortcuts. */
-const TOOLED = new Set(['Blender', 'Unreal Engine'])
-/** In front of these, "خزانة" or "كاميرا" means the open design, not a new object in Blender. */
-const MODELLERS = new Set(['PolyBoard', 'OptiCut', '3ds Max', 'Maya', 'Cinema 4D', 'ZBrush', 'SketchUp', 'AutoCAD', 'Revit', 'SolidWorks'])
 const BY_HAND = TOPICS.find((t) => t.prefixes.includes('ui.'))!
-/** The window in front, as the conversation reports it in the context. */
-const frontWindow = (context: string): string | null => {
-  const quoted = /^Window in front[^\n]*?: (".*")$/m.exec(context)?.[1]
-  try { return quoted ? (JSON.parse(quoted) as string) : null } catch { return null }
-}
 function topicsOf(text: string, context: string): typeof TOPICS {
   const said = normalize(text)
   let topics = TOPICS.filter((t) => t.words.test(said))
@@ -87,7 +80,10 @@ function topicsOf(text: string, context: string): typeof TOPICS {
     if (!topics.includes(BY_HAND)) topics.push(BY_HAND)
   }
   // "كبّرها شوي" says nothing about where; the conversation and the front window do.
-  return topics.length ? topics : TOPICS.slice(0, 2).filter((t) => t.words.test(normalize(context.slice(-1500))))
+  // Opening or closing something names its object itself: an unknown name must not turn into the program used before.
+  if (topics.length || tokenize(text).some((t) => /^(?:open|close)$/.test(matchVerb(t)?.lemma ?? ''))) return topics
+  const relevant = context.slice(-1500).split('\n').filter((line) => !/\[(?:failed|cancelled)\]/.test(line)).join(' ')
+  return TOPICS.slice(0, 2).filter((t) => t.words.test(normalize(relevant)))
 }
 const ALWAYS = ['app.open', 'app.close', 'window.focus', 'file.open', 'browser.search', 'screen.look']
 const OTHERWISE = ['window.list', 'window.state', 'ui.read', 'ui.act', 'input.type', 'input.hotkey', 'browser.open', 'browser.read', 'file.search']

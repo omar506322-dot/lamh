@@ -1,7 +1,8 @@
 import type { InterruptKind, LiveIntent, Task } from '@shared/contracts'
 import { catalog } from '@shared/tool-catalog'
-import { createdKind, parse, type Domain, type GrammarEnv, type Item } from './grammar'
+import { createdKind, DESIGN_PROGRAM, parse, type Domain, type GrammarEnv, type Item } from './grammar'
 import { INTERRUPTS, NO, PREFACE, QUESTION, YES, matchVerb } from './lexicon'
+import { isMinecraft } from './minecraft'
 import { tokenize, type Token } from './normalize'
 
 export interface NluContext {
@@ -47,6 +48,8 @@ const payload = (item: ActionItem | AmendItem): Record<string, unknown> => (item
 
 function domainOf(app: string | null): Domain {
   if (!app) return null
+  if (isMinecraft(app)) return 'minecraft'
+  if (DESIGN_PROGRAM.test(app)) return 'design'
   return /blender/i.test(app) ? 'blender' : /unreal|ue5|ue4/i.test(app) ? 'unreal' : 'other'
 }
 
@@ -95,7 +98,14 @@ export function readApproval(tokens: Token[]): boolean | null {
   return yes === no ? null : yes
 }
 
-export function createLiveIntentEngine({ now, hasTool }: { now: () => number; hasTool: (name: string) => boolean }): LiveIntentEngine {
+export interface EngineOptions {
+  now: () => number
+  hasTool: (name: string) => boolean
+  /** Names of the installed programs; may be empty until they are known. */
+  programs?: () => readonly string[]
+}
+
+export function createLiveIntentEngine({ now, hasTool, programs }: EngineOptions): LiveIntentEngine {
   const ctx: NluContext = { activeTask: null, activeApp: null, awaitingApproval: false, lastObject: null, assistantSpeaking: false, assistantText: '' }
   let spoken: Token[] = []
   let quietSince = -Infinity
@@ -114,7 +124,7 @@ export function createLiveIntentEngine({ now, hasTool }: { now: () => number; ha
     let u = utterances.get(id)
     if (!u) {
       // The surroundings are frozen for the whole utterance: re-reading a longer partial must not change the meaning of its beginning.
-      u = { env: { hasTool, domain: domainOf(ctx.activeApp), object: objectInScene() }, text: '', since: now(), emitted: [], interrupts: [], counters: new Map(), done: false }
+      u = { env: { hasTool, domain: domainOf(ctx.activeApp), object: objectInScene(), ...(programs && { programs }) }, text: '', since: now(), emitted: [], interrupts: [], counters: new Map(), done: false }
       utterances.set(id, u)
       if (utterances.size > 32) utterances.delete(utterances.keys().next().value!)
     }
@@ -153,7 +163,8 @@ export function createLiveIntentEngine({ now, hasTool }: { now: () => number; ha
       .filter((k) => k.instant || k.interrupt !== 'stop' || !k.closed)
     const held = final || (unchanged && at - u.since >= SOFT_MS)
     const pendingSoft = interrupts.some((k) => !k.instant && !held)
-    const confirmed = interrupts.filter((k) => k.instant || held)
+    // "كمّل" waits for the end of the sentence: only there is it certain that nothing follows.
+    const confirmed = interrupts.filter((k) => (k.interrupt === 'resume' ? final : k.instant || held))
     for (const k of confirmed.slice(u.interrupts.length)) {
       if (u.interrupts.at(-1) === k.interrupt) continue
       u.interrupts.push(k.interrupt)

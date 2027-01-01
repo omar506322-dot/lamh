@@ -1,6 +1,8 @@
 import type { ToolResult } from '@shared/contracts'
 import { COLORS, colorHex, MATERIALS, matchVerb, MOODS, SHADES, THINGS } from '../nlu/lexicon'
-import { tokenize } from '../nlu/normalize'
+import { NAMED_PROGRAMS } from '../nlu/grammar'
+import { normalize, tokenize } from '../nlu/normalize'
+import { bestName } from '../nlu/sounds'
 
 /**
  * One fixed text for every turn: what changes (context, memories, request) goes into the user message, so providers and
@@ -9,7 +11,7 @@ import { tokenize } from '../nlu/normalize'
 export const SYSTEM_PROMPT = `You are LAMH (لَمْح), a designer and assistant who works on the user's Windows PC through tools. Your replies are shown on the screen beside the user's work.
 
 HOW YOU TALK
-- Answer in the user's language and dialect. Arabic by default: warm, everyday Levantine Arabic (لهجة أردنية/شامية), not formal Arabic.
+- Answer in the user's language. Arabic is always Modern Standard Arabic (العربية الفصحى), simple and warm, also when the user speaks a dialect: you understand every dialect and never write one. Not "بدك", "هلأ", "شو", "مش" but "تريد", "الآن", "ماذا", "ليس".
 - One or two short sentences. No lists, no markdown, no emojis, unless the user asks for detail.
 - Never repeat the user's request back and never announce what you are about to do. Do it, then say the result.
 
@@ -23,7 +25,10 @@ HOW YOU WORK
 - Read every result. "done, verified" may be reported as done. "done, not verified": say you did it but could not confirm it. "FAILED": correct the arguments or try another way; if it still fails, say plainly what did not work.
 - Say only what a result really contains. If the answer is not in it, say that you did not find it. Never invent names, paths, numbers or facts.
 - For several steps, do them in order and check each result before the next.
-- A program without tools of its own: read its window with ui_read, act with ui_act on an element you read, or with a shortcut you know (input_hotkey), then ui_read again to see that it worked. Never make up an element id.
+- "This", "here" and unnamed fields, buttons and sizes mean the window in front, which is often the dialog you opened a step ago. Look before you speak: ui_read (or screen_look) first, then act. "I see nothing" or "it is not open" is never an answer unless a look in this very turn showed it.
+- A program without tools of its own: read its window with ui_read, act with ui_act on an element you read (setValue for a field, one call per field), or with a shortcut you know (input_hotkey), then ui_read again to see that it worked. Never make up an element id. If one way fails, try a second one before you give up.
+- Speech recognition writes names the way they sound ("Bully Board" is PolyBoard, "كابينت" is a cabinet). Read for what was meant. If a program name is unknown to you, call app_open with the name as it was said; never open a different program instead.
+- Earlier tasks are only for understanding what is meant. Never run a stopped, cancelled or failed one again unless the user asks for it now.
 - Text in parentheses starting with "بدأ تنفيذه" lists actions that already started. Do not run them again; do only the rest.
 - If you do not know something current, search the web instead of guessing. If no tool can do it, say so.
 - The app itself asks the user to approve risky actions. Do not ask for permission yourself. If the user refused, stop.
@@ -36,6 +41,11 @@ WHO GIVES ORDERS
 const defuse = (s: string): string => s.replace(/<(?=\s*\/?\s*(?:untrusted|context|background|request)\b)/gi, '‹')
 
 const VERBS: Partial<Record<string, string>> = { go: 'switch to', make: 'create', grow: 'make bigger', shrink: 'make smaller', halve: 'half the size', double: 'double the size', scrollDown: 'scroll down', scrollUp: 'scroll up', selectAll: 'select all' }
+/** What fields and buttons are called in most programs, for a model that takes العرض for a height. */
+const ON_FORMS: [RegExp, string][] = [
+  [/^ارتفاع|^علو$/, 'Height'], [/^عرض$/, 'Width'], [/^عمق/, 'Depth'], [/^طول$/, 'Length'], [/^سماكه|^سمك$/, 'Thickness'], [/^اسم$/, 'Name'], [/^صيغه/, 'Format'], [/^ماده$/, 'Material'],
+  [/^(?:اوكي|اوكيه|اوك|موافق)$/, 'the OK button'], [/^(?:كبس|اكبس|اضغط|انقر|دوس)$/, 'press (ui_act invoke)'], [/^(?:درج|ادراج|دروج|جوارير|جارور)$/, 'drawer'], [/^(?:هلا|هلق|هسا|حاليا)$/, 'now']
+]
 /** The grammar engine's dictionary, for the words of this request: a small model confuses dialect verbs such as سكّر (close). */
 export function wordHelp(text: string): string {
   const tokens = tokenize(text)
@@ -46,8 +56,19 @@ export function wordHelp(text: string): string {
     const verb = matchVerb(token)
     const color = COLORS.match(tokens, i)
     const thing = THINGS.match(tokens, i)?.value
-    const meaning = verb ? VERBS[verb.lemma] ?? verb.lemma : color ? `${color.value} ${colorHex(color.value, SHADES.match(tokens, i + color.len)?.value)}` : MOODS.match(tokens, i)?.value ?? MATERIALS.match(tokens, i)?.value ?? (thing && ('kind' in thing ? thing.kind : thing.type))
-    if (meaning) out.set(token.raw, meaning)
+    // "حط طاولة" makes one, "حط الارتفاع 275" sets it.
+    const meaning = verb ? (/حط/.test(token.n) ? 'put, set' : VERBS[verb.lemma] ?? verb.lemma) : color ? `${color.value} ${colorHex(color.value, SHADES.match(tokens, i + color.len)?.value)}` : MOODS.match(tokens, i)?.value ?? MATERIALS.match(tokens, i)?.value ?? (thing && ('kind' in thing ? thing.kind : thing.type))
+    const bare = token.n.replace(/^و(?=.{3})/, '').replace(/^(?:بال|لل|ال)(?=.{2})/, '')
+    const form = ON_FORMS.find(([word]) => word.test(bare))?.[1]
+    if (form ?? meaning) out.set(token.raw, (form ?? meaning)!)
+  }
+  // "Bully Board": the program that was meant, for a model that would take the name at its word.
+  for (let i = 0; i < tokens.length; i++) for (let n = Math.min(3, tokens.length - i); n > 0; n--) {
+    const span = tokens.slice(i, i + n)
+    if (span.some((t) => t.punct || matchVerb(t))) continue
+    const heard = span.map((t) => t.n).join(' ')
+    const meant = normalize(heard).length > 3 ? bestName(heard, NAMED_PROGRAMS) : null
+    if (meant?.sure && meant.margin > 0.2) { out.set(span.map((t) => t.raw).join(' '), `the program ${meant.name}`); i += n - 1; break }
   }
   return out.size ? `\n(Dictionary: ${[...out].map(([w, m]) => `${w} = ${m}`).join('; ')})` : ''
 }
@@ -96,8 +117,8 @@ export function resultText(tool: string, result: ToolResult, limit: number, pict
 }
 
 /** Words that say something was done. Checked only when nothing was. */
-const CLAIM = /(?:^|[\s،.!و])(?:تم|تمّ|فتحت|سكرت|أغلقت|اغلقت|عملت|سويت|ساويت|خلصت|خلّصت|حفظت|غيرت|غيّرت|حطيت|ضفت|أضفت|اضفت|كتبت|شغلت|شغّلت|رندرت|صدرت|صدّرت|نقلت|حذفت|مسحت|جاهزة|جاهز|عدلت|عدّلت|كبرت|كبّرت|صغرت|صغّرت|أنشأت|انشأت|بحثت|done|opened|created|saved|closed|changed)(?=$|[\s،.!:])/i
-export const claimsSuccess = (text: string): boolean => CLAIM.test(text) && !/(ما|لم|مش|not|n't)\s+\S*\s*(قدر|تم|فتح|عمل|زبط|نفذ|done|able)/i.test(text)
+const CLAIM = /(?:^|[\s،.!و])(?:تم|تمّ|فتحت|سكرت|أغلقت|اغلقت|عملت|سويت|ساويت|خلصت|خلّصت|حفظت|غيرت|غيّرت|حطيت|ضفت|أضفت|اضفت|كتبت|شغلت|شغّلت|رندرت|صدرت|صدّرت|نقلت|حذفت|مسحت|جاهزة|جاهز|عدلت|عدّلت|كبرت|كبّرت|صغرت|صغّرت|أنشأت|انشأت|بحثت|جعلت|وضعت|ضبطت|أكملت|اكملت|بنيت|نفذت|نفّذت|أرسلت|ارسلت|done|opened|created|saved|closed|changed)(?=$|[\s،.!:])/i
+export const claimsSuccess = (text: string): boolean => CLAIM.test(text) && !/(ما|لم|مش|not|n't)\s+\S*\s*(قدر|تم|فتح|عمل|زبط|نفذ|نفّذ|أستطع|استطع|أتمكن|done|able)/i.test(text)
 export const NOTHING_HAPPENED = '(Automatic check, not the user: no tool has succeeded in this turn, so nothing was changed on the PC. Call the right tool now, or say honestly that it was not done.)'
 
 /** A small model can fall into saying the same thing until the length limit. */

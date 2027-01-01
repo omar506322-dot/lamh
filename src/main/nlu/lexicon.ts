@@ -86,6 +86,8 @@ export const APPS = new Lexicon<string>([
   ['CorelDRAW', 'كورل درو|كوريل درو|كورل|coreldraw|corel draw'],
   ['InDesign', 'ان ديزاين|انديزاين|indesign'],
   ['Lightroom', 'لايت روم|لايتروم|lightroom'],
+  ['TLauncher', 'تي لانشر|تيلانشر|تي لانتشر|تي لونشر|tlauncher|t launcher|tea launcher'],
+  ['Minecraft Launcher', 'ماينكرافت لانشر|لانشر ماينكرافت|لانشر الماينكرافت|minecraft launcher'],
   ['Canva', 'كانفا|canva'],
   ['CapCut', 'كاب كت|كابكت|capcut'],
   ['QuickBooks', 'كويك بوكس|كويكبوكس|quickbooks'],
@@ -102,7 +104,17 @@ export const SITES = new Lexicon<string>([
   ['https://www.facebook.com', 'فيسبوك|فيس بوك|facebook'],
   ['https://www.instagram.com', 'انستقرام|انستغرام|انستجرام|انستا|instagram'],
   ['https://www.linkedin.com', 'لينكد ان|لينكدان|linkedin'],
-  ['https://chatgpt.com', 'شات جي بي تي|chatgpt']
+  ['https://chatgpt.com', 'شات جي بي تي|chatgpt'],
+  ['https://claude.ai', 'كلود|claude'],
+  ['https://www.tiktok.com', 'تيك توك|تكتوك|تيكتوك|tiktok'],
+  ['https://www.netflix.com', 'نتفلكس|نتفليكس|netflix'],
+  ['https://maps.google.com', 'خرائط جوجل|خرائط غوغل|جوجل ماب|جوجل مابس|google maps'],
+  ['https://translate.google.com', 'ترجمة جوجل|مترجم جوجل|ترجمة غوغل|google translate'],
+  ['https://drive.google.com', 'جوجل درايف|غوغل درايف|google drive'],
+  ['https://www.reddit.com', 'ريديت|reddit'],
+  ['https://www.twitch.tv', 'تويتش|twitch'],
+  ['https://www.amazon.com', 'امازون|أمازون|amazon'],
+  ['https://www.pinterest.com', 'بنترست|بينتريست|pinterest']
 ])
 
 export const FOLDERS = new Lexicon<string>([
@@ -358,12 +370,12 @@ export const KEYS = new Lexicon<string>([
 export const PREFACE = new Lexicon<'filler' | 'want' | 'polite'>([
   ['want', 'بدي|بدنا|بدي اياك|بدي ياك|ودي|أبي|أبغى|أبيك|أبغاك|بغيت|بغيتك|باغي|باغية|أباك|أبا|أريد|أريدك|أريد منك|عايز|عاوز|عايزك|عاوزك|عايزة|عاوزة|حاب|حابب|i want to|i want you to|i need to|بدي منك|يلزمني'],
   ['polite', 'ممكن|لو ممكن|بتقدر|تقدر|تقدري|فيك|فيكي|هل يمكنك|يمكنك|هل بإمكانك|هل ممكن|هل تستطيع|هل تقدر|can you|could you|would you'],
-  ['filler', 'لو سمحت|لو سمحتي|من فضلك|من فضلكم|رجاء|رجاءا|بليز|الله يخليك|الله يسعدك|الله يعافيك|تكفى|معلش|please|يا نكسورا|يا نيكسورا|نكسورا|نيكسورا|nexora|hey|طيب|اوكي|اوك|أوكي|ok|okay|so|يلا|يالله|هلا|هلأ|هلق|هسا|هسه|الحين|الآن|دلوقتي|دلوقت|دحين|توا|now|اه|آه|ايوا|ايوه|نعم|تمام|ماشي|زين|اممم|امم|مم|يعني|ثم|بعدين|وبعدين|بعدها|بعد كذا|بعد كده|then|and|also|كمان|برضه|برضو|أيضا|كذلك|أن|انك|انه|ان|تعال|قوم|خلينا|قلتلك|قلت لك|حكيتلك|بقولك|بقول لك|اقولك|اسمع|شوف|لي|لنا|عفوا|سوري|sorry|actually|no|خلاص|بس']
+  ['filler', 'لو سمحت|لو سمحتي|من فضلك|من فضلكم|رجاء|رجاءا|بليز|الله يخليك|الله يسعدك|الله يعافيك|تكفى|معلش|please|يا لمح|لمح|lamh|يا نكسورا|يا نيكسورا|نكسورا|نيكسورا|nexora|hey|طيب|اوكي|اوك|أوكي|ok|okay|so|يلا|يالله|هلا|هلأ|هلق|هسا|هسه|الحين|الآن|دلوقتي|دلوقت|دحين|توا|now|اه|آه|ايوا|ايوه|نعم|تمام|ماشي|زين|اممم|امم|مم|يعني|ثم|بعدين|وبعدين|بعدها|بعد كذا|بعد كده|then|and|also|كمان|برضه|برضو|أيضا|كذلك|أن|انك|انه|ان|تعال|قوم|خلينا|قلتلك|قلت لك|حكيتلك|بقولك|بقول لك|اقولك|اسمع|شوف|لي|لنا|عفوا|سوري|sorry|actually|no|خلاص|بس']
 ], false)
 
 /** Allowed after a complete command. */
 export const TAIL = new Lexicon<true>([[true,
-  'لو سمحت|لو سمحتي|من فضلك|رجاء|بليز|الله يخليك|الله يسعدك|تكفى|معلش|please|يا نكسورا|يا نيكسورا|نكسورا|نيكسورا|هلا|هلأ|هلق|هسا|هسه|الحين|الآن|دلوقتي|دلوقت|دحين|now|بسرعة|فورا|على طول|لي|لنا|طيب|يلا|كمان|برضه|برضو|بعدين|ثم|for me|لو تكرمت|تمام|أوكي|يا غالي|يا حبيبي']], false)
+  'لو سمحت|لو سمحتي|من فضلك|رجاء|بليز|الله يخليك|الله يسعدك|تكفى|معلش|please|يا لمح|لمح|lamh|يا نكسورا|يا نيكسورا|نكسورا|نيكسورا|هلا|هلأ|هلق|هسا|هسه|الحين|الآن|دلوقتي|دلوقت|دحين|now|بسرعة|فورا|على طول|لي|لنا|طيب|يلا|كمان|برضه|برضو|بعدين|ثم|for me|لو تكرمت|تمام|أوكي|يا غالي|يا حبيبي']], false)
 
 export const QUESTION = new Lexicon<true>([[true,
   'كيف|كيفية|شلون|اشلون|ازاي|إزاي|كيفاش|ليش|ليه|لماذا|لم|متى|امتى|ايمتى|وين|اين|أين|فين|شو|ايش|إيش|وش|شنو|شنهو|ماذا|ما هو|ما هي|ما معنى|ما|مين|منو|من هو|كم|هل|بتعرف|تعرف|أي|how|what|why|when|where|who|which|is|are|do|does|did|should']], false)
@@ -396,7 +408,7 @@ export const INTERRUPTS = new Lexicon<InterruptWord>([
 
 /** After an interrupt word these keep it an interrupt ("وقف كل شي هلأ"). Any other noun makes it an ordinary request ("وقف الموسيقى"). */
 export const INTERRUPT_TAIL = new Lexicon<true>([[true,
-  'شوي|شوية|شويه|لحظة|ثانية|دقيقة|واحدة|كل شي|كل شيء|كل حاجة|كله|كلها|كلشي|المهمة|مهمة|الشغل|شغل|العمل|عمل|التنفيذ|الرندر|رندر|هون|هنا|هناك|عندك|مكانك|الي بتعمله|اللي بتعمله|هالشي|هذا|هاد|ده|كده|كذا|الموضوع|العملية|الطلب|من وين وقفت|من وين ما وقفت|انت|عنها|خلاص|وقف|توقف|بس|لا|يا زلمة|يا رجل|everything|it|that|this|now|please|the task|a second|a minute|working|the render']], false)
+  'شوي|شوية|شويه|لحظة|ثانية|دقيقة|واحدة|كل شي|كل شيء|كل حاجة|كله|كلها|كلشي|المهمة|مهمة|الشغل|شغل|العمل|عمل|التنفيذ|الرندر|رندر|هون|هنا|هناك|عندك|مكانك|الي بتعمله|اللي بتعمله|هالشي|هذا|هاد|ده|كده|كذا|الموضوع|العملية|الطلب|من وين وقفت|من وين ما وقفت|من مكانك|من محلك|من عندك|يا لمح|لمح|انت|عنها|خلاص|وقف|توقف|بس|لا|يا زلمة|يا رجل|everything|it|that|this|now|please|the task|a second|a minute|working|the render']], false)
 /** If one of these comes right before, the interrupt word is being talked about, not said. */
 export const MENTION = new Lexicon<true>([[true, 'كلمة|زر|كبسة|علامة|إشارة|محطة|اسمه|اسمها|عن|يعني ايش|معنى|قال|قالت|قالوا|قالي|حكى|حكالي|يقول|مكتوب|the|word|button|said|says']], false)
 

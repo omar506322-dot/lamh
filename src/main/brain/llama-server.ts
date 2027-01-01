@@ -8,6 +8,7 @@ import { promisify } from 'node:util'
 import { freeRamMb, planFor, type Room, type Setup } from './capacity'
 import { BrainError } from './http'
 import type { Endpoint } from './providers/chat'
+import { vcRuntime } from '../voice/stt'
 import type { LocalStatus } from './types'
 
 const START_MS = 120_000
@@ -18,12 +19,17 @@ const LOOK_EVERY_MS = 15_000
 /** Below this the PC starts swapping, so an idle model goes soon; not at once, or every request would load it again. */
 const TIGHT = { ramMb: 900, afterMs: 45_000 }
 const OLLAMA = 'http://127.0.0.1:11434'
-const MISSING = 'ما لقيت نموذج ذكاء محلي على الجهاز. اختار ملف GGUF من الإعدادات، أو أضف مفتاح Gemini المجاني.'
-const NO_ROOM = 'ذاكرة الجهاز مليانة هلأ، فما شغّلت النموذج المحلي حتى ما يعلّق الجهاز. الأوامر المباشرة شغالة، وإذا سكّرت برنامج ثقيل بجاوبك.'
+const MISSING = 'لم أجد نموذج ذكاء محلياً على الجهاز. اختر ملف GGUF من الإعدادات، أو أضف مفتاح Gemini المجاني.'
+const NO_ROOM = 'ذاكرة الجهاز ممتلئة الآن، فلم أشغّل النموذج المحلي حتى لا يتجمد الجهاز. الأوامر المباشرة تعمل، وإذا أغلقت برنامجاً ثقيلاً فسأجيبك.'
 
 export interface LocalFiles { exe: string; model: string; mmproj?: string }
 
 const modelIn = (dir: string): string | undefined => (existsSync(dir) ? readdirSync(dir).filter((f) => /\.gguf$/i.test(f) && !/mmproj/i.test(f)).map((f) => join(dir, f))[0] : undefined)
+
+const chosenModel = (path: string | undefined): string | undefined => {
+  if (!path || !existsSync(path)) return undefined
+  return statSync(path).isDirectory() ? modelIn(path) : /\.gguf$/i.test(path) ? path : undefined
+}
 
 /** The engine LAMH fetched itself. The installer leaves a stamp per finished part; half an engine would run on the processor. */
 function ownEngine(runtimeDir: string): string {
@@ -42,8 +48,9 @@ export function findLocal(modelPath: string | undefined, runtimeDir?: string, ba
   } catch { /* not installed */ }
   const exe = (runtimeDir && ownEngine(runtimeDir)) || installed
   if (!exe || basename(exe).toLowerCase() !== 'llama-server.exe' || !existsSync(exe)) return null
-  const model = modelPath || (runtimeDir && modelIn(join(runtimeDir, 'brain', 'models'))) || modelIn(join(base, 'models'))
-  if (!model || !/\.gguf$/i.test(model) || !existsSync(model)) return null
+  // A path that is gone, or a folder saved as a model, must not leave the user without a brain while a model is there.
+  const model = chosenModel(modelPath) || (runtimeDir && modelIn(join(runtimeDir, 'brain', 'models'))) || modelIn(join(base, 'models'))
+  if (!model) return null
   // The picture half of a vision model sits next to it.
   const mmproj = [model.replace(/\.gguf$/i, '.mmproj.gguf'), join(dirname(model), `mmproj-${basename(model)}`)].find((f) => existsSync(f))
   return { exe, model, ...(mmproj && { mmproj }) }
@@ -156,7 +163,7 @@ export function createLocalModel({ getModelPath, runtimeDir, room, playing, fetc
     // A one-time key keeps web pages and other programs on this PC away from the model.
     const key = randomBytes(24).toString('hex')
     const { SystemRoot, PATH, Path, TEMP, TMP, LOCALAPPDATA, USERPROFILE } = process.env
-    const proc = spawn(files.exe, serverArgs(files, port, plan), { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'], env: { SystemRoot, PATH: PATH ?? Path, TEMP, TMP, LOCALAPPDATA, USERPROFILE, LLAMA_API_KEY: key } })
+    const proc = spawn(files.exe, serverArgs(files, port, plan), { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'], env: { SystemRoot, PATH: [runtimeDir && vcRuntime(runtimeDir), PATH ?? Path].filter(Boolean).join(';'), TEMP, TMP, LOCALAPPDATA, USERPROFILE, LLAMA_API_KEY: key } })
     child = proc
     let log = ''
     let gone: string | null = null
@@ -185,7 +192,7 @@ export function createLocalModel({ getModelPath, runtimeDir, room, playing, fetc
       await new Promise((r) => setTimeout(r, 100))
     }
     if (child === proc) end()
-    throw disposed ? stopped() : new BrainError('local_failed', 'النموذج المحلي ما اشتغل. يمكن ذاكرة الجهاز مليانة.', gone ?? `not ready after ${START_MS} ms`)
+    throw disposed ? stopped() : new BrainError('local_failed', 'لم يعمل النموذج المحلي. ربما كانت ذاكرة الجهاز ممتلئة.', gone ?? `not ready after ${START_MS} ms`)
   }
 
   /** A running Ollama with a model that can use tools serves as well. */
@@ -254,7 +261,7 @@ export function createLocalModel({ getModelPath, runtimeDir, room, playing, fetc
       }
       starting ??= start(path)
         .catch((e: unknown) => {
-          const error = e instanceof BrainError ? e : new BrainError('local_failed', 'النموذج المحلي ما اشتغل.', String(e))
+          const error = e instanceof BrainError ? e : new BrainError('local_failed', 'لم يعمل النموذج المحلي.', String(e))
           if (disposed) status = { state: 'stopped', vision: false }
           else set({ state: error.code === 'local_missing' ? 'missing' : error.code === 'no_room' ? 'crowded' : 'failed', vision: false, error: error.message })
           throw error

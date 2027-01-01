@@ -4,16 +4,23 @@
  */
 import type { InterruptKind } from '@shared/contracts'
 import type { ToolName } from '@shared/tool-catalog'
+import { KNOWN_APPS } from '../host/apps'
 import * as L from './lexicon'
 import { matchVerb, type Lemma, type Lexicon } from './lexicon'
-import { nounForms, parseNumber, tokenize, type Token } from './normalize'
+import { beforeBuild, finishesBuild, minecraft } from './minecraft'
+import { nounForms, normalize, parseNumber, tokenize, type Token } from './normalize'
+import { bestName, soundsLike, type NameCandidate } from './sounds'
 
-export type Domain = 'blender' | 'unreal' | 'other' | null
+export type Domain = 'blender' | 'unreal' | 'minecraft' | 'design' | 'other' | null
+/** Programs that make shelves and tables of their own: "ضيف رف" in front of one is meant for it, not for Blender. */
+export const DESIGN_PROGRAM = /^(?:polyboard|opticut|acad\b|autocad|sketchup|revit|sldworks|solidworks|3ds ?max|maya\b|cinema 4d|zbrush)/i
 export interface GrammarEnv {
   hasTool(name: string): boolean
   domain: Domain
   /** An object exists that "خليها" can refer to: its kind when known, true when not. */
   object: string | true | null
+  /** Names of the installed programs, for names the recogniser spelled its own way. */
+  programs?: () => readonly string[]
 }
 
 interface Span {
@@ -25,7 +32,8 @@ interface Span {
   contested?: boolean
 }
 export type Command =
-  | { type: 'action'; tool: ToolName; args: Record<string, unknown>; lemma: Lemma }
+  /** `openEnded`: the next word may still belong to it (a program name nobody knows). */
+  | { type: 'action'; tool: ToolName; args: Record<string, unknown>; lemma: Lemma; openEnded?: boolean }
   | { type: 'amend'; target: string; patch: Record<string, unknown>; tool: ToolName }
 export type Item =
   | (Span & Extract<Command, { type: 'action' }> & { freeText: boolean })
@@ -152,7 +160,40 @@ interface Ctx { env: GrammarEnv; domain: Domain; object: string | true | null; p
 type Out = Command[] | null
 
 const act = (lemma: Lemma, tool: ToolName, args: Record<string, unknown> = {}): Command => ({ type: 'action', tool, args, lemma })
-const scene = (x: Ctx): boolean => x.domain === 'blender' || (x.object !== null && x.domain !== 'unreal')
+const scene = (x: Ctx): boolean => x.domain === 'blender' || (x.object !== null && x.domain !== 'unreal' && x.domain !== 'minecraft' && x.domain !== 'design')
+
+/** Words for things on the screen are never a misspelt program: "افتح الصورة" is not the Photos app. */
+const COMMON: readonly Lexicon<unknown>[] = [L.FILE_WORD, L.FOLDER_WORD, L.WINDOW_WORD, L.PROJECT_WORD, L.SCENE_WORD, L.SITE_WORD, L.WEB_WORD, L.THINGS, L.PARTS, L.LIGHT_WORD, L.CAMERA_WORD, L.NEW_WORD, L.FOLDERS, L.SITES]
+
+/** Every program LAMH knows by name, installed or not. */
+export const NAMED_PROGRAMS: readonly NameCandidate[] = [...KNOWN_APPS, { name: 'TLauncher', aliases: ['تي لانشر', 'tea launcher', 't launcher'] }, { name: 'Minecraft Launcher', aliases: ['ماينكرافت لانشر'] }]
+
+/** A program whose name was written the way it sounded: "Bully Board", "بليبارد". Takes the rest of the clause or nothing. */
+function soundedApp(c: Cur, x: Ctx): string | null {
+  if (!c.tok || c.tok.punct || COMMON.some((lex) => c.peek(lex))) return null
+  const from = c.i
+  while (c.tok && !c.tok.punct && !c.peek(L.TAIL) && c.i - from < 4) c.i++
+  const match = bestName(c.rest(from, c.i), [...NAMED_PROGRAMS, ...(x.env.programs?.() ?? [])])
+  if (match?.sure) return match.name
+  c.i = from
+  return null
+}
+
+const openApp = (name: string, x: Ctx, lemma: Lemma): Command => {
+  if (name === 'Blender' && x.env.hasTool('blender.open')) return act(lemma, 'blender.open')
+  if (/^Unreal( Engine)?$/.test(name) && x.env.hasTool('unreal.open')) return act(lemma, 'unreal.open')
+  return act(lemma, 'app.open', { name })
+}
+
+/** "… على يوتيوب" behind the name of a browser. */
+function onSite(c: Cur): string | null {
+  const save = c.i
+  const word = c.take(L.PREPOSITIONS)
+  const site = c.peek(L.SITES)
+  if (site && (word || site.prep)) { c.i += site.len; return site.value }
+  c.i = save
+  return null
+}
 
 function openTarget(c: Cur, x: Ctx, lemma: Lemma): Command | null {
   c.skip(L.APP_WORD, L.PREPOSITIONS, L.TAIL)
@@ -169,11 +210,12 @@ function openTarget(c: Cur, x: Ctx, lemma: Lemma): Command | null {
     c.i = appProject
     return null
   }
-  const app = c.take(L.APPS)
+  // "افتح بورد" is half a name, not "with Word".
+  const app = c.peek(L.APPS)?.prep === 'ب' && lemma === 'open' && !c.peek(L.APPS)!.def ? null : c.take(L.APPS)
   if (app) {
-    if (app.value === 'Blender' && x.env.hasTool('blender.open')) return act(lemma, 'blender.open')
-    if (app.value === 'Unreal' && x.env.hasTool('unreal.open')) return act(lemma, 'unreal.open')
-    return act(lemma, 'app.open', { name: app.value })
+    // "افتح كروم على يوتيوب"
+    const page = /Chrome|Edge|Firefox/.test(app.value) ? onSite(c) : null
+    return page ? act(lemma, 'browser.open', { url: page }) : openApp(app.value, x, lemma)
   }
   const folderWord = c.take(L.FOLDER_WORD)
   const folder = c.take(L.FOLDERS)
@@ -185,9 +227,16 @@ function openTarget(c: Cur, x: Ctx, lemma: Lemma): Command | null {
   const siteWord = c.take(L.SITE_WORD)
   const site = c.take(L.SITES)
   if (site) {
+    // "افتح جوجل على يوتيوب" and "افتح يوتيوب على جوجل": Google is the browser, the other one is the page.
+    const from = c.i
+    const browser = (c.skip(L.PREPOSITIONS), c.take(L.APPS)?.value)
+    if (browser && /Chrome|Edge|Firefox/.test(browser)) return act(lemma, 'browser.open', { url: site.value })
+    c.i = from
+    const other = onSite(c)
+    if (other) return act(lemma, 'browser.open', { url: /google\.com\/?$/.test(other) ? site.value : other })
     const save = c.i
     c.skip(L.PREPOSITIONS)
-    if (!c.take(L.WEB_WORD) && !(c.peek(L.APPS) && /Chrome|Edge|Firefox/.test(c.take(L.APPS)!.value))) c.i = save
+    if (!c.take(L.WEB_WORD)) c.i = save
     return act(lemma, 'browser.open', { url: site.value })
   }
   const t = c.tok
@@ -195,11 +244,15 @@ function openTarget(c: Cur, x: Ctx, lemma: Lemma): Command | null {
   if (/^https?:\/\//.test(t.n)) { c.i++; return act(lemma, 'browser.open', { url: t.raw }) }
   if (/^[a-z]:\\/.test(t.n)) { c.i++; return act(lemma, 'file.open', { path: t.raw }) }
   if (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|net|org|io|dev|ai|app|jo|om|sa|ae|eg|edu|gov|me|co|tv)(\/|$)/.test(t.n)) { c.i++; return act(lemma, 'browser.open', { url: `https://${t.raw}` }) }
+  if (!siteWord) {
+    const sounded = soundedApp(c, x)
+    if (sounded) return openApp(sounded, x, lemma)
+  }
   // A product name we do not know, but written in Latin letters: the host's app search decides.
   if (!siteWord && lemma === 'open' && /^[a-z]/.test(t.n) && !t.n.includes('.')) {
     const from = c.i
     while (c.tok && /^[a-z0-9]/.test(c.tok.n) && !c.peek(L.TAIL)) c.i++
-    return act(lemma, 'app.open', { name: c.rest(from, c.i) })
+    return { ...act(lemma, 'app.open', { name: c.rest(from, c.i) }), openEnded: true } as Command
   }
   return null
 }
@@ -217,13 +270,15 @@ function open(c: Cur, x: Ctx, lemma: Lemma): Out {
   }
 }
 
-function close(c: Cur): Out {
+function close(c: Cur, x: Ctx): Out {
   const out: Command[] = []
   for (;;) {
     c.skip(L.APP_WORD, L.WINDOW_WORD, L.TAIL)
-    const app = c.take(L.APPS)
-    if (!app) return null
-    out.push(act('close', 'app.close', { name: app.value }))
+    const from = c.i
+    // A page is closed by what it is called: "أغلق يوتيوب".
+    const name = c.take(L.APPS)?.value ?? (c.take(L.SITES) || c.take(L.WEB_WORD) ? c.rest(from, c.i) : soundedApp(c, x))
+    if (!name) return null
+    out.push(act('close', 'app.close', { name }))
     if (c.finish()) return out
     if (isConjOnly(c.tok)) c.i++
     else if (!c.peek(L.APPS)?.conj) return null
@@ -296,7 +351,7 @@ function make(c: Cur, x: Ctx): Out {
     const app = c.take(L.APPS)
     return c.finish() && (app ? app.value === 'Blender' : x.domain === 'blender') ? [act('make', 'blender.new')] : null
   }
-  if (x.domain === 'unreal') return null
+  if (x.domain === 'unreal' || ((x.domain === 'minecraft' || x.domain === 'design') && !c.t.some((_, i) => L.APPS.match(c.t, i)?.value === 'Blender'))) return null
   c.skip(L.MODEL_WORD, L.TAIL)
   const thing = c.take(L.THINGS)
   if (!thing) return null
@@ -493,6 +548,22 @@ function search(c: Cur): Out {
   return [act('search', 'browser.search', { query, ...(site && { site }) })]
 }
 
+/** "شغل أغنية فيروز على يوتيوب": what is to be opened there has to be found first. */
+function findOn(c: Cur): Out {
+  let to = c.end
+  while (to > c.i && c.t[to - 1]!.punct) to--
+  const from = c.i
+  for (let k = from + 1; k < to; k++) {
+    c.i = k
+    const site = onSite(c)
+    if (!site || c.i < to || !/youtube/.test(site)) continue
+    c.i = c.end
+    return [act('search', 'browser.search', { query: c.rest(from, k), site: 'youtube' })]
+  }
+  c.i = from
+  return null
+}
+
 function type(c: Cur): Out {
   const save = c.i
   if (c.tok && /^(كلمه|جمله|النص|نص)$/.test(c.tok.n)) c.i++
@@ -562,9 +633,15 @@ function scroll(c: Cur, down: boolean): Out {
 
 function handle(lemma: Lemma, c: Cur, x: Ctx): Out {
   switch (lemma) {
-    case 'open': return open(c, x, lemma)
+    case 'open': {
+      const from = c.i
+      const opened = open(c, x, lemma)
+      if (opened) return opened
+      c.i = from
+      return findOn(c)
+    }
     case 'go': return open(c, x, lemma)
-    case 'close': return close(c)
+    case 'close': return close(c, x)
     case 'make': return make(c, x)
     case 'set': case 'change': return setLook(c, x, lemma)
     case 'grow': case 'shrink': case 'double': case 'halve': return resize(c, x, lemma)
@@ -671,6 +748,17 @@ function readHead(t: readonly Token[], from: number, end: number): Head {
 }
 
 const REFERS_TO_SELF = /^[أ]/
+const SOUNDED_VERBS: readonly [Lemma, string[]][] = [['open', ['افتح', 'فتح', 'شغل', 'شغلي']], ['close', ['سكر', 'سكري', 'اغلق', 'قفل']]]
+
+/** "ساكل بلندر": the verb was misheard, but it sounds like one and a program name follows, and nothing else. */
+function soundedVerb(t: readonly Token[], from: number, end: number, text: string, x: Ctx): Out {
+  const heard = t[from]!
+  let i = from + 1
+  while (i < end && t[i]!.n === heard.n) i++
+  if (heard.punct || heard.quoted || i >= end || normalize(heard.n).length < 3 || !(L.APPS.match(t, i, end) || L.APP_WORD.match(t, i, end))) return null
+  for (const [lemma, forms] of SOUNDED_VERBS) if (forms.some((f) => soundsLike(f, heard.n) >= 0.72)) return handle(lemma, new Cur(t, i, end, text), x)
+  return null
+}
 
 function parseClause(t: readonly Token[], from: number, end: number, asked: boolean, text: string, x: Omit<Ctx, 'pronoun' | 'verb'>, previous: Lemma | null): { kind: 'commands'; commands: Command[]; correction: boolean } | { kind: 'negated'; lemma: Lemma | null } | { kind: 'empty' } | { kind: 'unknown' } {
   const h = readHead(t, from, end)
@@ -680,13 +768,15 @@ function parseClause(t: readonly Token[], from: number, end: number, asked: bool
   if (asked && !h.polite && (h.person !== 'present' || REFERS_TO_SELF.test(t[h.i]!.raw))) return { kind: 'unknown' }
   const ctx: Ctx = { ...x, pronoun: h.pronoun, verb: h.lemma !== null }
   const cur = (i: number) => new Cur(t, i, end, text)
-  let commands: Out = null
-  if (h.lemma) commands = handle(h.lemma, cur(h.i + 1), ctx)
+  const head = h.lemma || !h.correction ? h : { ...h, lemma: previous }
+  let commands: Out = minecraft(t, h.lemma ? h.i + 1 : h.i, end, head, text, x.domain === 'minecraft')?.map(({ tool, args, lemma, openEnded }) => ({ ...act(lemma, tool, args), ...(openEnded && { openEnded }) }) as Command) ?? null
+  if (commands) { /* said to the game */ }
+  else if (h.lemma) commands = handle(h.lemma, cur(h.i + 1), ctx)
   else {
     // "ارجع لكروم" is navigation; bare "ارجع" was already taken as an interrupt.
     if (/^(ارجع|ارجعي)$/.test(t[h.i]!.n)) commands = open(cur(h.i + 1), ctx, 'go')
     if (!commands && h.correction && previous) commands = handle(previous, cur(h.i), ctx)
-    if (!commands) commands = setLook(cur(h.i), ctx, 'set')
+    if (!commands) commands = setLook(cur(h.i), ctx, 'set') ?? soundedVerb(t, h.i, end, text, ctx)
   }
   if (!commands || !commands.every((k) => x.env.hasTool(k.tool))) return { kind: 'unknown' }
   return { kind: 'commands', commands, correction: h.correction }
@@ -753,10 +843,11 @@ export function parse(text: string, env: GrammarEnv): Parsed {
     let hard = p
     while (hard < t.length && !/^[.;?!:\n]$/.test(t[hard]!.n)) hard++
     const asked = t[hard]?.n === '?'
-    const interrupt = t[p]!.quoted ? null : readInterrupt(t, p, hard)
-    if (interrupt && !(asked && interrupt.next >= hard)) {
+    const words = domain === 'minecraft' ? beforeBuild(t, p, hard) : hard
+    const interrupt = t[p]!.quoted || (domain === 'minecraft' && finishesBuild(t, p, hard)) ? null : readInterrupt(t, p, words)
+    if (interrupt && !(asked && interrupt.next >= words) && (words === hard || STOPS.has(interrupt.word.kind))) {
       items.push({ type: 'interrupt', interrupt: interrupt.word.kind, instant: interrupt.word.instant, start: t[p]!.start, end: t[interrupt.next - 1]!.end, closed: interrupt.next < t.length })
-      p = interrupt.next
+      p = interrupt.next === words ? hard : interrupt.next
       if (STOPS.has(interrupt.word.kind)) previous = null
       continue
     }
@@ -797,21 +888,39 @@ export function parse(text: string, env: GrammarEnv): Parsed {
       for (const command of result.commands) {
         if (command.type === 'action') {
           previous = command.lemma
-          items.push({ ...span, ...command, freeText: FREE_TEXT.has(command.lemma) })
+          items.push({ ...span, ...command, freeText: FREE_TEXT.has(command.lemma) || command.openEnded === true })
           if (command.tool.startsWith('blender.')) domain = 'blender'
           else if (command.tool.startsWith('unreal.')) domain = 'unreal'
+          else if (command.tool.startsWith('minecraft.')) domain = 'minecraft'
+          else if (command.tool === 'app.open' && DESIGN_PROGRAM.test(String(command.args.name))) domain = 'design'
           if (command.lemma === 'make' && /create_|add_object/.test(command.tool)) object = createdKind(command) ?? object
         } else items.push({ ...span, ...command })
       }
     }
     p = end
   }
-  return { tokens: t, items: dedupe(items) }
+  return { tokens: t, items: dedupe(onlyWholeResume(items)) }
 }
 
 export function createdKind(command: { tool: string; args: Record<string, unknown> }): string | null {
   if (command.tool === 'blender.create_table') return 'table'
   return typeof command.args.kind === 'string' && command.tool.startsWith('blender.') ? command.args.kind : null
+}
+
+/**
+ * "كمّل" brings paused work back only when it is all that was said. In "كمل الجدول اللي بلشت فيه" or "تابع الأخبار" the word
+ * belongs to a request of its own.
+ */
+function onlyWholeResume(items: Item[]): Item[] {
+  if (items.every((k) => k.type === 'interrupt')) return items
+  const out: Item[] = []
+  let start: number | null = null
+  for (const item of items) {
+    if (item.type === 'interrupt' && item.interrupt === 'resume') { start ??= item.start; continue }
+    out.push(start !== null && item.type === 'unknown' ? { ...item, start } : item)
+    start = null
+  }
+  return out
 }
 
 /** The stop word is the topic, not an order: "زر توقف", "لا توقف", "قال لي وقف", "شو يعني كنسل". */

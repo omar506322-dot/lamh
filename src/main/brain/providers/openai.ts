@@ -50,11 +50,11 @@ export function createOpenAI(getKey: () => string, base = 'https://api.openai.co
           case 'response.failed':
           case 'error': {
             const problem = event.response?.error ?? event
-            throw new BrainError(/rate_limit/.test(problem.code ?? '') ? 'quota' : 'overloaded', 'OpenAI ما قدر يكمل الرد.', `${problem.code}: ${problem.message}`)
+            throw new BrainError(/rate_limit/.test(problem.code ?? '') ? 'quota' : 'overloaded', 'OpenAI لم يستطع إكمال الرد.', `${problem.code}: ${problem.message}`)
           }
           case 'response.incomplete':
           case 'response.completed': {
-            if (event.response.incomplete_details?.reason === 'content_filter') throw new BrainError('refused', 'OpenAI رفض هالطلب.', 'content_filter')
+            if (event.response.incomplete_details?.reason === 'content_filter') throw new BrainError('refused', 'OpenAI رفض هذا الطلب.', 'content_filter')
             const usage = event.response.usage
             if (usage) yield { usage: { provider: 'openai', model: req.model, inputTokens: usage.input_tokens, cachedTokens: usage.input_tokens_details?.cached_tokens ?? 0, outputTokens: usage.output_tokens } }
             yield { done: true, providerState: { provider: 'openai', model: req.model, value: items } }

@@ -28,7 +28,7 @@ describe('looking up something real', () => {
   it('answers with the size in force, the materials, details for a builder and a picture', async () => {
     const { get, calls } = wire()
     const r = await run(get, 'Eiffel Tower')
-    expect(r).toMatchObject({ ok: true, verified: true, summary: 'لقيت مرجع عن برج إيفل: الارتفاع 330 متر.', image: `data:image/jpeg;base64,${JPEG.toString('base64')}` })
+    expect(r).toMatchObject({ ok: true, verified: true, summary: 'وجدت مرجعاً عن برج إيفل: الارتفاع 330 متر.', image: `data:image/jpeg;base64,${JPEG.toString('base64')}` })
     expect(r.data).toContain('height: 330 m')
     expect(r.data).toContain('made of: wrought iron, steel, puddled iron')
     expect(r.data).toContain('Its base is square')
@@ -44,7 +44,7 @@ describe('looking up something real', () => {
   })
   it('says so when there is nothing, instead of taking the nearest page', async () => {
     const r = await run(wire().get, 'برج زعبوطلان')
-    expect(r).toMatchObject({ ok: true, summary: expect.stringContaining('ما لقيت مرجع') })
+    expect(r).toMatchObject({ ok: true, summary: expect.stringContaining('لم أجد مرجعاً') })
     expect(r.image).toBeUndefined()
   })
   it('asks once for the same thing', async () => {
@@ -72,7 +72,7 @@ describe('nothing holds up the building', () => {
     expect(r.image).toBeUndefined()
   })
   it('goes on without the service, and says so', async () => {
-    expect(await run(wire(() => new Response('', { status: 429 })).get, 'Eiffel Tower')).toMatchObject({ ok: false, error: 'HTTP 429', summary: expect.stringContaining('بعتمد على اللي بعرفه') })
+    expect(await run(wire(() => new Response('', { status: 429 })).get, 'Eiffel Tower')).toMatchObject({ ok: false, error: 'HTTP 429', summary: expect.stringContaining('فسأعتمد على ما أعرفه') })
     expect(await run(wire((_, s) => never(s)).get, 'Eiffel Tower', { budgetMs: 40 })).toMatchObject({ ok: false })
   })
   it('stops when the user stops', async () => {

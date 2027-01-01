@@ -1,3 +1,5 @@
-export { createLiveIntentEngine, type LiveIntentEngine, type NluContext } from './engine'
+export { addressee, type Address, type Situation } from './address'
+export { createLiveIntentEngine, readApproval, type EngineOptions, type LiveIntentEngine, type NluContext } from './engine'
+export { bestName, soundsLike, type NameCandidate, type NameMatch } from './sounds'
 export { normalize, tokenize, parseNumber } from './normalize'
 export { colorHex } from './lexicon'

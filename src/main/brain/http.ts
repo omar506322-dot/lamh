@@ -27,18 +27,18 @@ export function errorFor(provider: BrainProviderId, status: number, body: string
   } catch { /* not JSON: a proxy or gateway page */ }
   detail = `HTTP ${status} ${detail}`
   const wait = retryAfter && Number.isFinite(Number(retryAfter)) ? Number(retryAfter) * 1000 : undefined
-  if (provider === 'local') return new BrainError('local_failed', 'النموذج المحلي ما قدر يجاوب.', detail)
+  if (provider === 'local') return new BrainError('local_failed', 'لم يستطع النموذج المحلي أن يجيب.', detail)
   // Google answers a wrong key with 400, not 401.
-  if (status === 401 || status === 403 || /api[ _]key not valid/i.test(detail)) return new BrainError('auth', `مفتاح ${name} مش صحيح أو ما إله صلاحية. راجعه من الإعدادات.`, detail)
-  if (status === 402 || /credit balance|insufficient_quota/i.test(detail)) return new BrainError('billing', `ما في رصيد بحساب ${name}.`, detail)
-  if (status === 429) return new BrainError('quota', `وصلنا حد الاستخدام عند ${name}. جرّب بعد شوي.`, detail, wait)
-  if (status === 404) return new BrainError('model', `النموذج المختار مش متوفر عند ${name}.`, detail)
-  if (status >= 500 || status === 408) return new BrainError('overloaded', `${name} مشغول هلأ.`, detail, wait)
-  return new BrainError('bad_request', `${name} ما قبل الطلب.`, detail)
+  if (status === 401 || status === 403 || /api[ _]key not valid/i.test(detail)) return new BrainError('auth', `مفتاح ${name} غير صحيح أو لا يملك الصلاحية. راجعه في الإعدادات.`, detail)
+  if (status === 402 || /credit balance|insufficient_quota/i.test(detail)) return new BrainError('billing', `لا يوجد رصيد في حساب ${name}.`, detail)
+  if (status === 429) return new BrainError('quota', `بلغنا حد الاستخدام لدى ${name}. حاول بعد قليل.`, detail, wait)
+  if (status === 404) return new BrainError('model', `النموذج المختار غير متوفر لدى ${name}.`, detail)
+  if (status >= 500 || status === 408) return new BrainError('overloaded', `${name} مشغول الآن.`, detail, wait)
+  return new BrainError('bad_request', `لم يقبل ${name} الطلب.`, detail)
 }
 
 const unreachable = (provider: BrainProviderId, detail: string): BrainError =>
-  provider === 'local' ? new BrainError('local_failed', 'النموذج المحلي وقف عن الرد.', detail) : new BrainError('network', `ما قدرت أوصل لـ ${NAMES[provider]}. تأكد من الإنترنت.`, detail)
+  provider === 'local' ? new BrainError('local_failed', 'توقف النموذج المحلي عن الرد.', detail) : new BrainError('network', `تعذّر الوصول إلى ${NAMES[provider]}. تأكد من اتصال الإنترنت.`, detail)
 
 /** POSTs JSON and yields the payload of every server-sent event. Ends quietly at the end of the stream. */
 export async function* postStream(provider: BrainProviderId, url: string, headers: Record<string, string>, body: unknown, signal: AbortSignal): AsyncGenerator<any> {

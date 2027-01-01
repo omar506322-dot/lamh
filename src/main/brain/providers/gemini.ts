@@ -60,8 +60,8 @@ export function createGemini(getKey: () => string, base = 'https://generativelan
       let finish: string | undefined
       let usage: any
       for await (const event of postStream('gemini', `${base}/models/${encodeURIComponent(req.model)}:streamGenerateContent?alt=sse`, { 'x-goog-api-key': getKey() }, body, req.signal)) {
-        if (event.error) throw new BrainError(event.error.code === 429 ? 'quota' : 'overloaded', 'Gemini ما قدر يكمل الرد.', event.error.message)
-        if (event.promptFeedback?.blockReason) throw new BrainError('refused', 'Gemini رفض هالطلب.', event.promptFeedback.blockReason)
+        if (event.error) throw new BrainError(event.error.code === 429 ? 'quota' : 'overloaded', 'Gemini لم يستطع إكمال الرد.', event.error.message)
+        if (event.promptFeedback?.blockReason) throw new BrainError('refused', 'Gemini رفض هذا الطلب.', event.promptFeedback.blockReason)
         usage = event.usageMetadata ?? usage
         const candidate = event.candidates?.[0]
         for (const part of candidate?.content?.parts ?? []) {
@@ -83,7 +83,7 @@ export function createGemini(getKey: () => string, base = 'https://generativelan
       if (!finish) throw new BrainError('network', 'انقطع الرد من Gemini.', 'the stream ended without a finish reason')
       if (finish !== 'STOP' && finish !== 'MAX_TOKENS') {
         const again = finish === 'MALFORMED_FUNCTION_CALL' || finish === 'UNEXPECTED_TOOL_CALL' || finish === 'MALFORMED_RESPONSE'
-        throw new BrainError(again ? 'overloaded' : 'refused', again ? 'رد Gemini وصل مش مفهوم.' : 'Gemini رفض هالطلب.', finish)
+        throw new BrainError(again ? 'overloaded' : 'refused', again ? 'وصل رد Gemini غير مفهوم.' : 'Gemini رفض هذا الطلب.', finish)
       }
       yield { done: true, providerState: { provider: 'gemini', model: req.model, value: parts } }
     }

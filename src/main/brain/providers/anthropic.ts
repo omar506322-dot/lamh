@@ -95,12 +95,12 @@ export function createAnthropic(getKey: () => string, base = 'https://api.anthro
             ended = true
             break
           case 'error':
-            throw new BrainError(event.error?.type === 'rate_limit_error' ? 'quota' : 'overloaded', 'Claude مشغول هلأ.', `${event.error?.type}: ${event.error?.message}`)
+            throw new BrainError(event.error?.type === 'rate_limit_error' ? 'quota' : 'overloaded', 'Claude مشغول الآن.', `${event.error?.type}: ${event.error?.message}`)
         }
       }
       yield { usage: { provider: 'anthropic', model: req.model, inputTokens: input, cachedTokens: cached, outputTokens: output } }
       if (!ended) throw new BrainError('network', 'انقطع الرد من Claude.', 'the stream ended without message_stop')
-      if (stop === 'refusal') throw new BrainError('refused', 'Claude رفض هالطلب.', 'refusal')
+      if (stop === 'refusal') throw new BrainError('refused', 'Claude رفض هذا الطلب.', 'refusal')
       const calls = stop === 'tool_use' ? blocks.filter((b) => b?.type === 'tool_use') : []
       for (const b of calls) yield { toolCall: { id: b.id as string, name: b.name as string, args: b.input } }
       // A call cut off by the length limit was not run, so it cannot be replayed: it would have no result.

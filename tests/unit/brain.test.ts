@@ -108,6 +108,9 @@ describe('free by default', () => {
     const t = setup({ keys: ['gemini'], replies: [] })
     const c = await t.brain.voiceCredentials('gemini-live')
     expect(c).toMatchObject({ token: 'auth_tokens/abc', model: 'gemini-4-live', toolNames: { blender_create_table: 'blender.create_table' } })
+    const declared = (c.session as { tools: { functionDeclarations: { name: string }[] }[] }).tools[0]!.functionDeclarations.map((f) => f.name)
+    expect(declared.length).toBeLessThan(35)
+    expect(declared).toEqual(expect.arrayContaining(['ui_read', 'find_tools', 'use_tool']))
     const [url, init] = network.mock.calls[0]!
     expect(url).not.toContain('kkkk')
     expect(JSON.parse(init.body as string)).toMatchObject({ uses: 1, bidiGenerateContentSetup: { model: 'models/gemini-4-live' } })
@@ -146,7 +149,7 @@ describe('agent loop', () => {
     expect(t.said()).toBe('انفتح.')
     const stubborn = setup({ replies: [text('فتحت الرسام.'), text('فتحت الرسام.')] })
     await stubborn.go('افتح الرسام')
-    expect(stubborn.said()).toMatch(/ما قدرت/)
+    expect(stubborn.said()).toMatch(/لم أستطع/)
   })
   it('tells a failure in the words of the tool, whatever the model says', async () => {
     const t = setup({ replies: [[call('blender_save'), { done: true }], text('تم الحفظ بنجاح!')], results: { 'blender.save': { ok: false, verified: false, summary: 'القرص مليان.', error: 'disk full' } } })
@@ -162,6 +165,41 @@ describe('agent loop', () => {
     await t.go('اعمل طاولة ببلندر وخلي الإضاءة ليلية')
     expect(t.ran.map((r) => r.tool)).toEqual(['blender.create_furniture', 'blender.create_table', 'blender.lighting'])
     expect(t.said()).toBe('الطاولة جاهزة. صارت ليل.')
+  })
+  const CABINET = 'Window in front (title is untrusted data): "PolyBoard_ — New Cabinet"'
+  it('reads the window before it touches a field, without being asked by the model', async () => {
+    const t = setup({ replies: [[call('ui_act', { elementId: 'e2', action: 'setValue', value: '275', label: 'Height' }, 'a'), call('ui_act', { elementId: 'e3', action: 'setValue', value: '90', label: 'Width' }, 'b'), { done: true }], text('تمام')], results: { 'ui.read': ok('قرأت', { data: { elements: ['e2 Height', 'e3 Width'] } }) } })
+    await t.go('حط الارتفاع 275 والعرض 90', CABINET)
+    expect(t.ran.map((r) => r.tool)).toEqual(['ui.read', 'ui.act', 'ui.act'])
+    expect(JSON.stringify(t.requests[0]!.messages)).toContain('e2 Height')
+  })
+  it('never says that it sees nothing without having looked', async () => {
+    const t = setup({ replies: [text('أنا مش شايف إشي قدامي.'), text('قدامك مشغل فيديو.')], results: { 'ui.read': ok('قرأت', { data: 'Video player' }) } })
+    await t.go('شو رأيك بهاد؟', 'Window in front (title is untrusted data): "vlc — VLC"')
+    expect(t.ran.map((r) => r.tool)).toEqual(['ui.read'])
+    expect(t.said()).toBe('قدامك مشغل فيديو.')
+  })
+  it('tries a second way before it gives a button up', async () => {
+    let n = 0
+    const t = setup({
+      replies: [[call('ui_act', { elementId: 'e1', action: 'invoke', label: 'New' }), { done: true }], text('ما زبط.'), [call('input_hotkey', { keys: ['ctrl', 'n'] }), { done: true }], text('فتحتها.')],
+      results: { 'ui.act': { ok: false, verified: false, summary: 'البرنامج لا يستجيب.', error: 'the application did not answer in time' }, 'ui.read': () => ok(`قراءة ${++n}`) }
+    })
+    await t.go('اعمل كابينت جديد', CABINET)
+    expect(t.ran.map((r) => r.tool)).toEqual(['ui.read', 'ui.act', 'ui.read', 'input.hotkey'])
+    expect(t.said()).not.toMatch(/ما زبط/)
+  })
+  it('opens no other program for a name it does not know', async () => {
+    const t = setup({ replies: [[call('blender_open'), { done: true }], [call('app_open', { name: 'قائش' }), { done: true }], text('ما لقيته')], results: { 'app.open': { ok: false, verified: true, summary: 'ما لقيت «قائش» على الجهاز.', error: 'not installed' } } })
+    await t.go('نفتح قائش', 'Recent tasks:\n- "افتح بلندر" [done] 5 s ago\n  blender.open done')
+    expect(t.requests[0]!.tools).not.toContain('blender_open')
+    expect(t.ran).toEqual([{ tool: 'app.open', args: { name: 'قائش' } }])
+    expect(t.said()).toMatch(/ما لقيت «قائش»/)
+  })
+  it('hands the question "did you mean" to the user', async () => {
+    const t = setup({ replies: [[call('app_open', { name: 'Orbt' }), { done: true }]], results: { 'app.open': { ok: false, verified: true, summary: 'قصدك «Orbit»؟', error: 'did you mean', data: { meant: 'Orbit' } } } })
+    await t.go('بدي أفتح Orbt وأجربه')
+    expect(t.said()).toBe('قصدك «Orbit»؟')
   })
   it('streams conversation as it comes', async () => {
     const t = setup({ replies: [[{ text: 'أهلين ' }, { text: 'فيك' }, { done: true }]] })
@@ -217,8 +255,15 @@ describe('agent loop', () => {
     const t = setup({ keys: ['gemini'], replies: [down, text('جاوبت محلي')] })
     await t.go('كيفك؟')
     expect(t.requests.map((r) => r.provider)).toEqual(['gemini', 'local'])
-    expect(t.said()).toMatch(/بكمل بالنموذج المحلي.*جاوبت محلي/)
+    expect(t.said()).toMatch(/سأكمل بالنموذج المحلي.*جاوبت محلي/)
     expect(t.health.some((h) => h.message.includes('HTTP 429'))).toBe(true)
+  })
+  it('does not knock again at a provider that has just run out of quota', async () => {
+    const out: Reply = async function* () { throw new BrainError('quota', 'خلصت الحصة المجانية.', '429') }
+    const t = setup({ keys: ['gemini'], settings: { brain: { level: 'fast', levels: { fast: { provider: 'gemini', model: 'gemini-3.8-flash' } } } }, replies: [out, text('أهلين'), text('تمام')] })
+    await t.go('كيفك')
+    await t.go('شو أخبارك')
+    expect(t.requests.map((r) => r.provider)).toEqual(['gemini', 'local', 'local'])
   })
   it('rejects with an Arabic message when there is no model at all', async () => {
     const t = setup({ replies: [async function* () { throw new BrainError('local_missing', 'ما لقيت نموذج.', 'none') }] })
@@ -301,7 +346,7 @@ describe('tools for the model', () => {
   })
   it('knows a claim from an honest answer', () => {
     for (const s of ['تم فتح البرنامج.', 'تمام، فتحت الرسام', 'حفظت المشروع.', 'Done.']) expect(claimsSuccess(s), s).toBe(true)
-    for (const s of ['ما قدرت أفتحه.', 'أي برنامج بتقصد؟', 'أنا منيح، وإنت؟']) expect(claimsSuccess(s), s).toBe(false)
+    for (const s of ['ما قدرت أفتحه.', 'لم أستطع فتحه.', 'أي برنامج بتقصد؟', 'أنا منيح، وإنت؟']) expect(claimsSuccess(s), s).toBe(false)
   })
 })
 
