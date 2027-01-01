@@ -1,7 +1,7 @@
 /** Builds, changes and takes away: finds the place in front of the player, sends the commands and believes only the game's answers. */
 import type { Bus, HostClient, LiveIntent, ToolContext, ToolResult, WindowInfo } from '@shared/contracts'
 import type { ToolArgs } from '@shared/tool-catalog'
-import { blockIn, clearPlants, compile, compileChange, footing, write, type Dialect, type Fill, type Site } from './compile'
+import { blockIn, clearPlants, compile, compileChange, footing, toWorld, write, type Dialect, type Fill, type Site } from './compile'
 import { atLeast, findMaterial, idOf, isPlant, plainer, readVersion, type State } from './blocks'
 import { boundsOf, Canvas, pack, type Box, type Cells } from './canvas'
 import { CHEATS_BEDROCK, connectBedrock, createGameLink, createLinkConsole, createTypedConsole } from './bedrock'
@@ -252,6 +252,8 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
     let [dx, dz] = [mx, -mz]
     for (let i = 0; i < turns; i++) [dx, dz] = [-dz, dx]
     const site: Site = { x: Math.round(at.x - dx), y: Math.floor(me.y + 0.01), z: Math.round(at.z - dz), turns }
+    const aside = beside(cells, site, s.world, me.dimension)
+    if (aside) { site.x += aside.x; site.z += aside.z; at.x += aside.x; at.z += aside.z }
     const heights: number[] = []
     for (const [px, pz] of [[mx, b.z1 + 3], [b.x1, b.z2], [b.x2, mz]] as const) {
       let [ox, oz] = [px, -pz]
@@ -262,6 +264,20 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
     if (heights.length) site.y = heights.sort((p, q) => p - q)[Math.floor(heights.length / 2)]!
     if (s.edition === 'java' && heights.length && !foreign()) await overlook(s, me, { x: at.x, y: site.y + b.y2 / 3, z: at.z }, away - (b.z2 - b.z1) / 2, ctx)
     return { site, dimension: me.dimension, flat: heights.length > 0 && heights.every((h) => h === heights[0]) }
+  }
+  /** How far to the side a new build has to go so that it does not grow into one that stands already. */
+  function beside(cells: Cells, site: Site, world: string, dimension: string): { x: number; z: number } | null {
+    const area = (c: Cells, at: Site): { x1: number; x2: number; z1: number; z2: number } => {
+      const b = boundsOf(c.keys())!
+      const [p, q] = [toWorld(at, b.x1, 0, b.z1), toWorld(at, b.x2, 0, b.z2)]
+      return { x1: Math.min(p[0], q[0]), x2: Math.max(p[0], q[0]), z1: Math.min(p[2], q[2]), z2: Math.max(p[2], q[2]) }
+    }
+    const others = builds.filter((o) => o.placed.size && o.site && !o.site.anchor && o.world === world && (!o.dimension || o.dimension === dimension)).map((o) => area(o.placed, o.site!))
+    const own = area(cells, site)
+    const free = (d: number): boolean => others.every((o) => { const [x, z] = site.turns % 2 ? [0, d] : [d, 0]; return own.x1 + x > o.x2 + 2 || own.x2 + x < o.x1 - 2 || own.z1 + z > o.z2 + 2 || own.z2 + z < o.z1 - 2 })
+    if (free(0)) return null
+    for (let d = 1; d <= 64; d++) for (const way of [d, -d]) if (free(way)) return site.turns % 2 ? { x: 0, z: way } : { x: way, z: 0 }
+    return null
   }
   /** A hill between the player and the place would hide everything: then the player is put on top of it, looking at the place. */
   async function overlook(s: Session, me: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }, near: number, ctx: ToolContext): Promise<void> {

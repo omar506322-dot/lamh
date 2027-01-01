@@ -14,7 +14,7 @@ sealed unsafe class InputInjector
     /// Units per burst and the pause after it. Injected characters cannot be recalled from the target's queue, so the
     /// pace is what bounds how much text can still appear after a halt.
     /// </summary>
-    const int TypeBurst = 4, FastBurst = 32, TypePauseMs = 6;
+    const int TypeBurst = 4, FastBurst = 128, TypePauseMs = 6;
 
     readonly HashSet<KeyMap.Key> _heldKeys = [];
     readonly HashSet<string> _heldButtons = [];
@@ -173,14 +173,15 @@ sealed unsafe class InputInjector
         for (; dx != 0; dx -= Math.Sign(dx)) { var data = Math.Sign(dx) * 120; ticket.Inject(() => Send([Mouse(MOUSEEVENTF_HWHEEL, data: data)])); ticket.Sleep(12); }
     }
 
-    public void Hotkey(Gate.Ticket ticket, string[] names)
+    /// <param name="fast">A short press, for a program that reads key messages instead of looking at the keyboard once per frame.</param>
+    public void Hotkey(Gate.Ticket ticket, string[] names, bool fast = false)
     {
         var keys = names.Select(KeyMap.Resolve).Distinct().ToArray();
         if (KeyMap.IsReserved(keys)) throw new RpcException(ErrorCode.InvalidParams, "this shortcut belongs to NEXORA itself");
         GuardForeground();
         WaitForUserModifiers(ticket);
         // Modifiers go down first whatever order they were given in.
-        Hold(ticket, [.. keys.Where(k => KeyMap.IsModifier(k.Vk)), .. keys.Where(k => !KeyMap.IsModifier(k.Vk))], () => ticket.Sleep(FrameMs));
+        Hold(ticket, [.. keys.Where(k => KeyMap.IsModifier(k.Vk)), .. keys.Where(k => !KeyMap.IsModifier(k.Vk))], () => ticket.Sleep(fast ? 1 : FrameMs));
     }
 
     /// <summary>Presses an unassigned key: it means nothing to any application but counts as input from this process.</summary>

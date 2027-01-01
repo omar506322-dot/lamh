@@ -47,13 +47,15 @@ export const pause = (ms: number, signal: AbortSignal): Promise<void> => new Pro
 const foot = (r: Rect): Rect => ({ x: r.x, y: Math.round(r.y + r.height * 0.86), width: r.width, height: Math.round(r.height * 0.14) })
 
 /** Milliseconds. The chat opens on the game's next tick (50) and the frame after it; what is typed earlier is lost. */
-export interface Pace { opening: number; poll: number; answer: number; /** Between commands that need no typing, so that the building can be watched. */ show: number }
-export const PACE: Pace = { opening: 110, poll: 25, answer: 2500, show: 45 }
+export interface Pace { opening: number; poll: number; answer: number; /** Between commands that need no typing, so that the building can be watched. */ show: number; /** The same for Bedrock, which looks at the keyboard once per frame. */ echoing?: number }
+export const PACE: Pace = { opening: 60, echoing: 110, poll: 10, answer: 2500, show: 45 }
 
 export interface ChatOptions { host: HostClient; pace?: Pace; window: WindowInfo; commandKey: string; chatKey: string; /** The letter of the key that opens the chat lands in the chat: "ف" on an Arabic keyboard. */ echoes?: boolean; menu: string[]; paused: string[] }
 
 export function createChat({ host, window, commandKey, chatKey, echoes, menu, paused, pace = PACE }: ChatOptions) {
-  let { opening } = pace
+  const first = (echoes ? pace.echoing : undefined) ?? pace.opening
+  const fast = !echoes
+  let opening = first
   let written = ''
   const front = async (ctx: ToolContext): Promise<void> => {
     const { window: now } = await host.call('windows.active', {}, { signal: ctx.signal })
@@ -86,19 +88,19 @@ export function createChat({ host, window, commandKey, chatKey, echoes, menu, pa
     async leave(ctx: ToolContext): Promise<void> { await front(ctx); await host.call('input.hotkey', { epoch: ctx.epoch, keys: ['escape'] }, { signal: ctx.signal }); await pause(500, ctx.signal) },
     slower(): void { opening = Math.min(400, opening + 70) },
     /** A single slow moment does not slow the whole building. */
-    faster(): void { opening = Math.max(pace.opening, opening - 15) },
+    faster(): void { opening = Math.max(first, opening - 15) },
     async write(command: string, ctx: ToolContext): Promise<void> {
       await front(ctx)
       written = command
       // The command key opens the chat with "/" already in it: if the first letters are lost, nobody else ever reads the rest.
-      await host.call('input.hotkey', { epoch: ctx.epoch, keys: [commandKey || chatKey] }, { signal: ctx.signal })
+      await host.call('input.hotkey', { epoch: ctx.epoch, keys: [commandKey || chatKey], fast }, { signal: ctx.signal })
       await pause(opening, ctx.signal)
       if (echoes) for (let i = 0; i < 2; i++) await host.call('input.hotkey', { epoch: ctx.epoch, keys: ['backspace'] }, { signal: ctx.signal })
-      await host.call('input.type', { epoch: ctx.epoch, text: commandKey ? command : `/${command}`, fast: true }, { signal: ctx.signal })
+      await host.call('input.type', { epoch: ctx.epoch, text: commandKey ? command : `/${command}`, fast }, { signal: ctx.signal })
     },
     async send(ctx: ToolContext): Promise<void> {
       await front(ctx)
-      await host.call('input.hotkey', { epoch: ctx.epoch, keys: ['enter'] }, { signal: ctx.signal })
+      await host.call('input.hotkey', { epoch: ctx.epoch, keys: ['enter'], fast }, { signal: ctx.signal })
       written = ''
     }
   }

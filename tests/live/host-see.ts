@@ -26,6 +26,10 @@ host.onNotification((n) => {
   host.call('host.halt', { epoch: 2, reason: 'the user is back' }).catch(() => undefined)
 })
 await host.start()
+// Where the time goes, for each kind of call.
+const spent = new Map<string, number[]>()
+const call = host.call.bind(host)
+host.call = (async (method: any, params: any, options: any) => { const t = performance.now(); try { return await call(method, params, options) } finally { const l = spent.get(method) ?? []; l.push(performance.now() - t); spent.set(method, l) } }) as typeof host.call
 const bus = createBus()
 bus.on('voice', (e) => { if (e.type === 'assistant_text') console.log('      says:', e.text) })
 const game = createMinecraftTools({ host, bus })
@@ -100,6 +104,7 @@ for (const [name, arg] of JSON.parse(process.argv[2] ?? '[]') as [string, any][]
   const { image: _i, ...rest } = r
   console.log(`${r.ok ? 'ok' : 'FAILED'}${r.verified ? ' verified' : ''}  ${name} ${JSON.stringify(arg)} → ${Math.round(performance.now() - at)} ms ${r.summary} ${r.error ?? ''} ${JSON.stringify(rest.data ?? '').slice(0, 700)}`)
 }
+for (const [m, l] of spent) console.log(`  ${m}: ${l.length} ×, median ${l.sort((x, y) => x - y)[l.length >> 1]!.toFixed(0)} ms, all ${(l.reduce((x, y) => x + y, 0) / 1000).toFixed(1)} s`)
 game.dispose()
 await host.dispose()
 process.exit(stop.signal.aborted ? 3 : 0)

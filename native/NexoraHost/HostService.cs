@@ -231,7 +231,7 @@ sealed class HostService
                     return new { typed = _input.Type(t, text, a.Has("fast") && a.Bool("fast")) };
                 });
                 break;
-            case "input.hotkey": Mutate(id, a, t => { _input.Hotkey(t, a.OptStrings("keys") is { Length: > 0 } k ? k : throw new RpcException(ErrorCode.InvalidParams, "keys must not be empty")); return Ok; }); break;
+            case "input.hotkey": Mutate(id, a, t => { _input.Hotkey(t, a.OptStrings("keys") is { Length: > 0 } k ? k : throw new RpcException(ErrorCode.InvalidParams, "keys must not be empty"), a.Has("fast") && a.Bool("fast")); return Ok; }); break;
             case "input.scroll":
                 Mutate(id, a, t => { _cursor.Show(); _input.Scroll(t, a.Has("x") ? a.Coordinate("x") : null, a.Has("y") ? a.Coordinate("y") : null, a.Int("dx", 0, -100, 100), a.Int("dy", 0, -100, 100)); return Ok; });
                 break;

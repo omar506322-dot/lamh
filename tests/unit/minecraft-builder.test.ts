@@ -66,6 +66,14 @@ describe('building in a running game', () => {
     expect(Math.min(...ys)).toBeLessThan(62)
   })
 
+  it('a second build stands beside the first, not inside it', async () => {
+    const r = rig()
+    await r.run('minecraft.build', { design: 'cottage' })
+    const before = r.world.blocks.size
+    expect(await r.run('minecraft.build', { design: 'lighthouse' })).toMatchObject({ ok: true, verified: true, data: { blocked: 0 } })
+    expect(r.world.blocks.size).toBeGreaterThan(before + 200)
+  })
+
   it('a hill in the way: the player is put on top of it, looking at the place; otherwise nobody is moved', async () => {
     const hill = new StandInWorld('26.4')
     hill.ground = (_x, z) => (z === -2 || z === -1 ? 70 : 64)
