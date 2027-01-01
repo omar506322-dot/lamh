@@ -708,35 +708,20 @@ def op_compose(args):
         root = bpy.data.objects.new(args.get("name") or "Model", None)
         scene.collection.objects.link(root)
         names.append(root.name)
+        used = {}
         for i, part in enumerate(args["parts"]):
-            look = {k: part[k] for k in ("color", "material", "roughness") if part.get(k) is not None}
-            own = []
-            obj = model.create_primitive(scene, own, part["kind"], part.get("name"), part.get("text"), None, look, next_seed() + i)
-            names.extend(own)
-            bpy.context.view_layer.update()
-            box = [Vector(c) for c in obj.bound_box]
-            low, high = Vector(map(min, *box)), Vector(map(max, *box))
-            extent = high - low
-            turn = Euler([math.radians(v) for v in part.get("rotation") or (0, 0, 0)])
-            size = part.get("size")
-            if size and part["kind"] != "text":
-                obj.scale = [max(size[k], 0.001) / extent[k] if extent[k] > 1e-5 else 1 for k in range(3)]
-            elif part["kind"] == "text":
-                turn = Euler((math.pi / 2 + turn.x, turn.y, turn.z))
-                if size:
-                    obj.scale = [size[0] / max(extent.x, 1e-5)] * 3
-            obj.rotation_euler = turn
-            middle = Vector(a * b for a, b in zip((low + high) / 2, obj.scale))
-            obj.location = Vector(part.get("location") or (0, 0, 0)) - turn.to_matrix() @ middle
-            obj.parent = root
-            del obj["nx_group"]
-            obj["nx_part"] = "part"
+            for obj in model.create_part(scene, names, part, next_seed() + i, used):
+                obj.parent = root
         root["nx_group"] = True
         bpy.context.view_layer.update()
         box = model.bounds(model.family(root))
         # It stands on the floor, whatever heights were given.
         for child in root.children:
             child.location.z -= box[0].z
+        if args.get("height"):
+            root.scale = [args["height"] / max(box[1].z - box[0].z, 1e-6)] * 3
+        elif args.get("factor"):
+            root.scale = [args["factor"]] * 3
         return root
 
     return create(f"Model {args.get('name') or 'object'}", args, build)

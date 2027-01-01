@@ -11,7 +11,7 @@ import unicodedata
 
 import bmesh
 import bpy
-from mathutils import Matrix, Quaternion, Vector
+from mathutils import Euler, Matrix, Quaternion, Vector
 
 STAGE = "LAMH Stage"
 CAMERA = "LAMH Camera"
@@ -845,6 +845,245 @@ def create_primitive(scene, names, kind, name=None, text=None, scale=None, look=
     obj["nx_lift"] = lift
     obj.location.z = lift
     return obj
+
+
+# ───────────────────────────── designed parts ─────────────────────────────
+
+
+def spline(points, steps=8, closed=False):
+    """A soft curve through every point (Catmull-Rom). Works for 2D and 3D."""
+    pts = [Vector(p) for p in points]
+    if len(pts) < 3:
+        return pts
+    out = []
+    count = len(pts) if closed else len(pts) - 1
+    at = (lambda i: pts[i % len(pts)]) if closed else (lambda i: pts[min(max(i, 0), len(pts) - 1)])
+    for i in range(count):
+        a, b, c, d = at(i - 1), at(i), at(i + 1), at(i + 2)
+        # Centripetal knots: no loops or overshoots where the points are unevenly spaced.
+        t1 = max((b - a).length, 1e-6) ** 0.5
+        t2 = t1 + max((c - b).length, 1e-6) ** 0.5
+        t3 = t2 + max((d - c).length, 1e-6) ** 0.5
+        for k in range(steps):
+            t = t1 + (t2 - t1) * k / steps
+            p = a.lerp(b, t / t1)
+            q = b.lerp(c, (t - t1) / (t2 - t1))
+            r = c.lerp(d, (t - t2) / (t3 - t2))
+            u = p.lerp(q, t / t2)
+            v = q.lerp(r, (t - t1) / (t3 - t1))
+            out.append(u.lerp(v, (t - t1) / (t2 - t1)))
+    if not closed:
+        out.append(pts[-1])
+    return out
+
+
+def soften(obj, width, angle=38):
+    """Real edges are never knife-sharp: they catch the light."""
+    if width > 1e-6:
+        bevel = obj.modifiers.new("Bevel", "BEVEL")
+        bevel.width, bevel.segments, bevel.limit_method, bevel.angle_limit = width, 3, "ANGLE", math.radians(angle)
+        bevel.harden_normals = False
+    obj.modifiers.new("Weighted Normal", "WEIGHTED_NORMAL").keep_sharp = True
+
+
+def lathe(name, profile, wall=0.0, smooth=False, seed=0, segments=96):
+    """Turned like on a potter's wheel: [radius, height] from the bottom up. `wall` makes a hollow vessel, open at the top."""
+    pts = [Vector((max(float(r), 0.0), float(z))) for r, z in profile]
+    line = [Vector(p[:2]) for p in (spline(pts, 8) if smooth else pts)]
+    for p in line:
+        p.x = max(p.x, 0.0)
+    if wall > 0:
+        inner = []
+        for i, p in enumerate(line):
+            along = line[min(i + 1, len(line) - 1)] - line[max(i - 1, 0)]
+            normal = Vector((-along.y, along.x)).normalized() if along.length > 1e-9 else Vector((-1, 0))
+            inner.append(Vector((p.x + normal.x * wall, p.y + normal.y * wall)))
+        floor = line[0].y + wall
+        kept = [q for q in inner if q.x > wall * 0.5 and q.y >= floor - 1e-6]
+        # A straight wall has no point of its own where the floor begins.
+        below = [q for q in inner if q.x > wall * 0.5 and q.y < floor - 1e-6]
+        if below:
+            kept.insert(0, Vector((below[-1].x, floor)))
+        inner = kept or [Vector((max(line[-1].x - wall, 1e-4), line[-1].y))]
+        # The rim is level and rounded, and the inside ends in a flat floor.
+        inner[-1] = Vector((max(line[-1].x - wall, 1e-4), line[-1].y))
+        low = min(inner, key=lambda q: q.y)
+        line = line + list(reversed(inner)) + [Vector((low.x * 0.6, max(floor, low.y - wall * 0.2)))]
+    # A section that ends where it began is a ring, open in the middle.
+    loop = len(line) > 3 and (line[0] - line[-1]).length < 1e-7
+    if loop:
+        line.pop()
+    bm = bmesh.new()
+    rows = []
+    for p in line:
+        if p.x < 1e-5:
+            rows.append([bm.verts.new((0, 0, p.y))])
+        else:
+            rows.append([bm.verts.new((p.x * math.cos(2 * math.pi * i / segments), p.x * math.sin(2 * math.pi * i / segments), p.y)) for i in range(segments)])
+    for low, high in list(zip(rows, rows[1:])) + ([(rows[-1], rows[0])] if loop else []):
+        if len(low) == 1 and len(high) == 1:
+            continue
+        for i in range(segments):
+            j = (i + 1) % segments
+            if len(low) == 1:
+                bm.faces.new((low[0], high[j], high[i]))
+            elif len(high) == 1:
+                bm.faces.new((low[i], low[j], high[0]))
+            else:
+                bm.faces.new((low[i], low[j], high[j], high[i]))
+    for ring in () if loop else (rows[0], rows[-1]):
+        if len(ring) > 1:
+            bm.faces.new(ring)
+    return finish(name, bm, "Z", seed=seed)
+
+
+def tube(name, path, radius, smooth=True, closed=False, flat=1.0, seed=0, sides=20):
+    """A bent pipe: handles, branches, cables, rails. `radius` may be a list, one for every point of the path."""
+    pts = [Vector(p) for p in path]
+    radii = list(radius) if isinstance(radius, (list, tuple)) else [radius] * len(pts)
+    radii = (radii + [radii[-1]] * len(pts))[:len(pts)]
+    if smooth and len(pts) > 2:
+        steps = 8
+        line = spline(pts, steps, closed)
+        thick = [v.x for v in spline([Vector((r, i, 0)) for i, r in enumerate(radii)], steps, closed)]
+    else:
+        line, thick = pts, radii
+    count = len(line)
+    tangents = []
+    for i in range(count):
+        a = line[(i - 1) % count] if closed else line[max(i - 1, 0)]
+        b = line[(i + 1) % count] if closed else line[min(i + 1, count - 1)]
+        tangents.append((b - a).normalized() if (b - a).length > 1e-9 else Vector((0, 0, 1)))
+    side = tangents[0].orthogonal().normalized()
+    if abs(tangents[0].y) < 0.95:
+        side = tangents[0].cross(Vector((0, 1, 0))).normalized()
+    rings = []
+    for i, p in enumerate(line):
+        # The frame is carried along, so the pipe never twists.
+        side = (side - tangents[i] * side.dot(tangents[i]))
+        side = side.normalized() if side.length > 1e-6 else tangents[i].orthogonal().normalized()
+        up = tangents[i].cross(side)
+        r = max(thick[i], 1e-5)
+        rings.append([p + side * r * math.cos(2 * math.pi * k / sides) + up * r * flat * math.sin(2 * math.pi * k / sides) for k in range(sides)])
+    return build(name, rings, "X", seed=seed, loop=closed)
+
+
+def prism(name, outline, height, taper=1.0, smooth=False, seed=0, puff=False):
+    """A flat outline given a thickness: fins, signs, gears, roofs, blades. `taper` is the size of the far side."""
+    pts = [Vector(p[:2]) for p in outline]
+    if smooth:
+        pts = [Vector(p[:2]) for p in spline(pts, 6, True)]
+    mid = Vector((sum(p.x for p in pts) / len(pts), sum(p.y for p in pts) / len(pts)))
+    if puff:
+        rings = []
+        for i in range(1, 24):
+            a = math.pi * (i / 24 - 0.5)
+            k = math.cos(a) ** 0.72
+            rings.append([Vector((mid.x + (p.x - mid.x) * k, mid.y + (p.y - mid.y) * k, height / 2 * math.sin(a))) for p in pts])
+        return build(name, rings, "X", seed=seed)
+    bm = bmesh.new()
+    low = [bm.verts.new((p.x, p.y, -height / 2)) for p in pts]
+    bm.faces.new(low)
+    if taper <= 1e-3:
+        tip = bm.verts.new((mid.x, mid.y, height / 2))
+        for i, v in enumerate(low):
+            bm.faces.new((v, low[(i + 1) % len(low)], tip))
+    else:
+        high = [bm.verts.new((mid.x + (p.x - mid.x) * taper, mid.y + (p.y - mid.y) * taper, height / 2)) for p in pts]
+        bm.faces.new(high)
+        for i in range(len(low)):
+            j = (i + 1) % len(low)
+            bm.faces.new((low[i], low[j], high[j], high[i]))
+    return finish(name, bm, "X", seed=seed)
+
+
+def create_part(scene, names, part, seed=0, used=None):
+    """One part of a designed model at its true size. Returns every copy that `mirror` and `around` ask for."""
+    kind = part["kind"]
+    look = {k: part[k] for k in ("color", "material", "roughness") if part.get(k) is not None}
+    label = part.get("name") or kind.capitalize()
+    place = Vector(part.get("location") or (0, 0, 0))
+    turn = Euler([math.radians(v) for v in part.get("rotation") or (0, 0, 0)])
+    size = part.get("size")
+    if kind in ("lathe", "tube", "prism", "cube", "cylinder"):
+        soft = bool(part.get("smooth"))
+        if kind == "lathe":
+            mesh = lathe(label, part["profile"], part.get("wall") or 0.0, soft, seed)
+        elif kind == "tube":
+            mesh = tube(label, part["path"], part.get("radius") or 0.01, part.get("smooth") is not False, bool(part.get("closed")), part.get("flat") or 1.0, seed)
+        elif kind == "prism":
+            mesh = prism(label, part["outline"], part.get("height") or 0.02, 1.0 if part.get("taper") is None else part["taper"], soft, seed, bool(part.get("puff")))
+        else:
+            w, d, h = (max(abs(v), 1e-4) for v in size or (1, 1, 1))
+            least = min(w, d, h)
+            r = min(part["round"] if part.get("round") is not None else least * 0.06, least / 2.02)
+            if kind == "cube":
+                corner = min(r, w / 2, d / 2)
+                mesh = build(label, slab(lambda i: rounded_rect(w - 2 * i, d - 2 * i, max(corner - i, 1e-5), 5), h, r, r, 5), "XYZ"[max(range(3), key=lambda k: (w, d, h)[k])], seed=seed)
+            else:
+                mesh = build(label, slab(lambda i: [(x * (w / 2 - i), y * (d / 2 - i)) for x, y in circle(1, 72)], h, r, r, 5), "Z", seed=seed)
+        obj = bpy.data.objects.new(label, mesh)
+        scene.collection.objects.link(obj)
+        names.append(obj.name)
+        if kind in ("lathe", "tube", "prism"):
+            span = [max(v.co[k] for v in mesh.vertices) - min(v.co[k] for v in mesh.vertices) for k in range(3)]
+            # A thin sheet keeps its thickness, and a vessel its rim.
+            least = min([s for s in span if s > 1e-6] + ([part["wall"]] if part.get("wall") else []))
+            mesh.set_sharp_from_angle(angle=math.radians(50))
+            soften(obj, 0 if kind == "tube" else part["round"] if part.get("round") is not None else min(least * 0.22, max(span) * 0.012))
+        else:
+            obj.modifiers.new("Weighted Normal", "WEIGHTED_NORMAL").keep_sharp = True
+        chosen = look.get("material") or "plastic"
+        # Parts that look the same share one material: eighty of them would each be compiled on their own.
+        used = {} if used is None else used
+        same = (chosen, look.get("color") or (None if look.get("material") else "#4f7cc4"), look.get("roughness"))
+        if same not in used:
+            used[same] = make_material(*same, chosen=bool(look.get("color")))
+        mesh.materials.append(used[same])
+        obj.rotation_euler = turn
+        obj.location = place
+    else:
+        own = []
+        obj = create_primitive(scene, own, kind, part.get("name"), part.get("text"), None, look, seed)
+        names.extend(own)
+        bpy.context.view_layer.update()
+        box = [Vector(c) for c in obj.bound_box]
+        low, high = Vector(map(min, *box)), Vector(map(max, *box))
+        extent = high - low
+        if kind == "text":
+            turn = Euler((math.pi / 2 + turn.x, turn.y, turn.z))
+            if size:
+                obj.scale = [size[0] / max(extent.x, 1e-5)] * 3
+        elif size:
+            obj.scale = [max(size[k], 0.001) / extent[k] if extent[k] > 1e-5 else 1 for k in range(3)]
+        obj.rotation_euler = turn
+        middle = Vector(a * b for a, b in zip((low + high) / 2, obj.scale))
+        obj.location = place - turn.to_matrix() @ middle
+        obj.pop("nx_group", None)
+    obj["nx_part"] = part.get("role") or "part"
+    obj["nx_label"] = label.lower()
+    made = [obj]
+    if part.get("mirror") and obj.type == "MESH":
+        twin = obj.copy()
+        twin.data = obj.data.copy()
+        twin.data.transform(Matrix.Scale(-1, 4, Vector((1, 0, 0))))
+        twin.data.flip_normals()
+        twin.location.x = -obj.location.x
+        twin.rotation_euler = (obj.rotation_euler.x, -obj.rotation_euler.y, -obj.rotation_euler.z)
+        scene.collection.objects.link(twin)
+        names.append(twin.name)
+        made.append(twin)
+    count = int(part.get("around") or 1)
+    if count > 1:
+        for one in list(made):
+            matrix = Matrix.LocRotScale(one.location, one.rotation_euler, one.scale)
+            for i in range(1, count):
+                copy = one.copy()
+                copy.matrix_world = Matrix.Rotation(2 * math.pi * i / count, 4, "Z") @ matrix
+                scene.collection.objects.link(copy)
+                names.append(copy.name)
+                made.append(copy)
+    return made
 
 
 # ───────────────────────────── scene queries ─────────────────────────────

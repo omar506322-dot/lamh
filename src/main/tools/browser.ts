@@ -273,7 +273,7 @@ export function createBrowserTools({ userDataDir, bus, host, openExternal, chann
     run: guarded(async ({ query, site }, ctx) => {
       if (!query.trim()) return failure('عن ماذا أبحث؟', 'empty query')
       const url = searchUrl(query, site)
-      const where = site === 'youtube' ? 'يوتيوب' : 'غوغل'
+      const where = site === 'youtube' ? 'يوتيوب' : site === 'images' ? 'صور غوغل' : 'غوغل'
       if (theirs) return openTheirs(url, `هذه نتائج ${quote(query)} في ${where}.`, ctx)
       const { target, status } = await visit(url, ctx)
       const at = await describe(target)

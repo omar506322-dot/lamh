@@ -24,5 +24,6 @@ describe('something real is looked up, something imagined is built at once', () 
     'اعمل كرسي أزرق وبعدين صور المشهد رندر سريع', 'ابني سيارة حمرا', 'ابني قلعة طايرة فيها شلال', 'build a small wooden house'
   ])('%s → at once', (text) => expect(subjectOf(text)).toEqual({ kind: 'plain' }))
 
-  it.each(['ابني كبسولة الزمن', 'اعملي مجسم للكنافة'])('%s → left to the model', (text) => expect(subjectOf(text)).toEqual({ kind: 'open' }))
+  it.each([['ابني كبسولة الزمن', 'كبسولة الزمن'], ['اعملي مجسم للكنافة', 'كنافة'], ['ابني لي مكنسة كبيرة', 'مكنسة'], ['سوي غسالة وخلي الإضاءة ليلية', 'غسالة']])('%s → left to the model, looked up as %s', (text, subject) => expect(subjectOf(text)).toEqual({ kind: 'open', subject }))
+  it('another word of the sentence is not the thing', () => expect(subjectOf('اعمل طاولة ببلندر وخلي الإضاءة ليلية')).toEqual({ kind: 'open' }))
 })

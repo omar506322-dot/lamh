@@ -109,7 +109,7 @@ describe('free by default', () => {
     const c = await t.brain.voiceCredentials('gemini-live')
     expect(c).toMatchObject({ token: 'auth_tokens/abc', model: 'gemini-4-live', toolNames: { blender_create_table: 'blender.create_table' } })
     const declared = (c.session as { tools: { functionDeclarations: { name: string }[] }[] }).tools[0]!.functionDeclarations.map((f) => f.name)
-    expect(declared.length).toBeLessThan(42)
+    expect(declared.length).toBeLessThan(46)
     expect(declared).toEqual(expect.arrayContaining(['ui_read', 'find_tools', 'use_tool']))
     const [url, init] = network.mock.calls[0]!
     expect(url).not.toContain('kkkk')
@@ -424,12 +424,31 @@ describe('real things are looked up before they are built', () => {
   it('looks first, sends the name only, and gives the model the facts and the picture', async () => {
     const { go, ran, requests } = setup({ replies: [[call('blender_add_object', { kind: 'cone' }), { done: true }], text('خلصت')], results: { 'reference.find': found } })
     await go('ابنيلي برج ايفل ببلندر')
-    expect(ran[0]).toEqual({ tool: 'reference.find', args: { subject: 'Eiffel Tower' } })
+    expect(ran.slice(0, 2)).toEqual([{ tool: 'browser.search', args: { query: 'Eiffel Tower', site: 'images' } }, { tool: 'reference.find', args: { subject: 'Eiffel Tower' } }])
     const first = requests[0]!.messages[1]!
-    expect(first.role === 'user' && first.content.map((p) => p.type)).toEqual(['text', 'text', 'image'])
+    expect(first.role === 'user' && first.content.map((p) => p.type)).toEqual(['text', 'text', 'image', 'text'])
     expect(JSON.stringify(first)).toContain('height: 330 m')
     expect(requests[0]!.tools).not.toContain('reference_find')
     expect(requests).toHaveLength(2)
+  })
+  const blender = 'Window in front (title is untrusted data): "blender — Blender 5.3"'
+  it('opens pictures of a thing nobody listed, lets the model on this PC see them, and does not open them twice', async () => {
+    const { go, ran, requests } = setup({ replies: [[call('blender_make', { thing: 'robot' }), { done: true }], text('خلصت')], results: { 'screen.look': ok('نظرت', { image: picture }) } })
+    await go('ابني لي غسالة', blender)
+    expect(ran).toEqual([{ tool: 'browser.search', args: { query: 'غسالة', site: 'images' } }, { tool: 'screen.look', args: { target: 'active', ocr: false } }, { tool: 'blender.make', args: { thing: 'robot', imagined: true } }])
+    expect(JSON.stringify(requests[0]!.messages)).toContain('Build it in Blender now')
+    expect(requests[0]!.tools).toEqual(expect.arrayContaining(['blender_make', 'blender_compose']))
+    expect(requests[0]!.tools.some((t) => t.startsWith('minecraft_'))).toBe(false)
+  })
+  it('the screen of the user stays on this PC when a model in the cloud thinks', async () => {
+    const { go, ran } = setup({ replies: [text('تمام')], provider: 'gemini', keys: ['gemini'], settings: { brain: { level: 'pro' } } })
+    await go('ابني لي غسالة', blender)
+    expect(ran.map((r) => r.tool)).not.toContain('screen.look')
+  })
+  it('neither a lamp nor the game stands in for what was named', async () => {
+    const { go, ran } = setup({ replies: [[call('minecraft_build', { kind: 'house' }, 'a'), { done: true }], [call('blender_create_furniture', { kind: 'lamp' }, 'b'), { done: true }], [call('blender_make', { thing: 'mug' }, 'c'), { done: true }], text('خلصت')] })
+    await go('ابني لي غسالة', blender)
+    expect(ran.map((r) => r.tool).filter((t) => !/search|look/.test(t))).toEqual(['blender.make'])
   })
   it('builds plain and imagined things at once', async () => {
     const { go, ran, requests } = setup({ replies: [[call('blender_create_table'), { done: true }], text('خلصت')] })
@@ -447,6 +466,7 @@ describe('real things are looked up before they are built', () => {
     await go('اعملي مجسم للكنافة')
     expect(ran).toEqual([])
     expect(requests[0]!.tools.filter((t) => t !== 'find_tools' && t !== 'remember').at(-1)).toBe('reference_find')
+    expect(JSON.stringify(requests[0]!.messages)).not.toContain('Build it in Blender now')
   })
 })
 

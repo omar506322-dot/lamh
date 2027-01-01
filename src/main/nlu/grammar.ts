@@ -9,7 +9,7 @@ import * as L from './lexicon'
 import { matchVerb, type Lemma, type Lexicon } from './lexicon'
 import { answering, cabinetry, volume, endsInAnswer, isSize } from './desk'
 import { beforeBuild, bringing, catalogQuestion, GAME, kindAt, finishesBuild, looseBuild, minecraft, onlyTalk, startsBringing, unrealBuilding } from './minecraft'
-import { modelling } from './modelling'
+import { DESIGNED, modelling, sameThing } from './modelling'
 import { nounForms, normalize, parseNumber, tokenize, type Token } from './normalize'
 import { reword } from './reword'
 import { bestName, soundsLike, type NameCandidate } from './sounds'
@@ -428,6 +428,16 @@ function make(c: Cur, x: Ctx): Out {
 
 const pick = (look: Look, key: keyof Look): Look => (look[key] === undefined ? {} : { [key]: look[key] })
 
+/** The thing in the scene by its name: "الطاولة", "الصاروخ". */
+function madeThing(c: Cur): string | null {
+  const designed = c.peek(DESIGNED)
+  const plain = c.peek(L.THINGS)
+  if (designed && designed.len >= (plain?.len ?? 0)) { c.i += designed.len; return designed.value }
+  if (!plain) return null
+  c.i += plain.len
+  return plain.value.type === 'table' ? 'table' : plain.value.kind
+}
+
 /** "خليها حمرا", "غير لون الأرجل للذهبي", "الأرجل سودا", "خلي السطح خشب والأرجل معدن", "خليها أكبر". */
 function setLook(c: Cur, x: Ctx, lemma: Lemma): Out {
   c.skip(L.TAIL)
@@ -453,15 +463,14 @@ function setLook(c: Cur, x: Ctx, lemma: Lemma): Out {
     const part = c.take(L.PARTS)
     if (part) target = part.value
     else {
-      const thing = c.take(L.THINGS)
-      if (thing) {
-        const kind = thing.value.type === 'table' ? 'table' : thing.value.kind
-        if (typeof x.object === 'string' && x.object !== kind) return null
+      const kind = madeThing(c)
+      if (kind) {
+        if (typeof x.object === 'string' && !sameThing(x.object, kind)) return null
         target = 'all'
       }
     }
     // "سطح الطاولة", "أرجل الكرسي": the owner adds nothing.
-    if (part && part.value !== 'all') c.take(L.THINGS)
+    if (part && part.value !== 'all') madeThing(c)
     if (!target && out.length) return null
     c.skip(L.COLOR_WORD, L.SIZE_WORD, L.PREPOSITIONS)
     const cmp = c.take(L.COMPARE)
@@ -487,12 +496,9 @@ function resize(c: Cur, x: Ctx, lemma: Lemma): Out {
   if (!scene(x) || x.object === null) return null
   c.skip(L.SIZE_WORD, L.PREPOSITIONS)
   const part = c.take(L.PARTS)
-  const thing = part ? null : c.take(L.THINGS)
-  if (thing) {
-    const kind = thing.value.type === 'table' ? 'table' : thing.value.kind
-    if (typeof x.object === 'string' && x.object !== kind) return null
-  }
-  if (!part && !thing && !x.pronoun && c.t[c.i - 1] && !/(ها|ه)$/.test(c.t[c.i - 1]!.n)) return null
+  const kind = part ? null : madeThing(c)
+  if (kind && typeof x.object === 'string' && !sameThing(x.object, kind)) return null
+  if (!part && !kind && !x.pronoun && c.t[c.i - 1] && !/(ها|ه)$/.test(c.t[c.i - 1]!.n)) return null
   const scale = lemma === 'double' ? 2 : lemma === 'halve' ? 0.5 : readFactor(c, lemma === 'grow')
   return c.finish() ? [{ type: 'amend', target: part?.value ?? 'all', patch: { scale }, tool: 'blender.transform' }] : null
 }
@@ -501,7 +507,7 @@ function objectTarget(c: Cur, x: Ctx): string | null {
   c.skip(L.TAIL)
   const part = c.take(L.PARTS)
   if (part) return part.value
-  if (c.take(L.THINGS)) return 'all'
+  if (madeThing(c)) return 'all'
   return x.pronoun ? 'all' : null
 }
 
@@ -906,6 +912,7 @@ export function parse(text: string, env: GrammarEnv): Parsed {
     const run = (end: number) => parseClause(t, p, end, asked && end === hard, text, base, previous)
     const gaming = domain === 'minecraft' || t.some((_, i) => GAME.match(t, i, hard))
     const free = FREE_TEXT.has(readHead(t, p, hard).lemma ?? 'open')
+    const making = readHead(t, p, hard).lemma === 'make'
     let end = hard
     for (let j = p + 1; j < hard && !wholeQuestion; j++) {
       const tok = t[j]!
@@ -913,7 +920,7 @@ export function parse(text: string, env: GrammarEnv): Parsed {
       const then = gaming ? L.NEXT.match(t, j, hard) : null
       if (then && parseClause(t, j + then.len, hard, false, text, base, previous).kind === 'commands') { end = j; break }
       // "وردة", "طاحونة ماء": the name of something to build is no verb and no "not".
-      const name = gaming ? kindAt(t, j, hard) : 0
+      const name = (gaming ? kindAt(t, j, hard) : 0) || (making ? DESIGNED.match(t, j, hard)?.len ?? 0 : 0)
       if (name) { j += name - 1; continue }
       if (tok.punct) {
         if (startsClause(t, j + 1, hard)) { end = j; break }
@@ -958,7 +965,7 @@ export function parse(text: string, env: GrammarEnv): Parsed {
           else if (command.tool.startsWith('unreal.')) domain = 'unreal'
           else if (command.tool.startsWith('minecraft.')) domain = 'minecraft'
           else if (command.tool === 'app.open' && DESIGN_PROGRAM.test(String(command.args.name))) domain = 'design'
-          if (command.lemma === 'make' && /create_|add_object/.test(command.tool)) object = createdKind(command) ?? object
+          if (command.lemma === 'make' && /create_|add_object|\.make$/.test(command.tool)) object = createdKind(command) ?? object
         } else items.push({ ...span, ...command })
       }
     }
@@ -989,6 +996,7 @@ function inMinecraft(t: readonly Token[], parsed: Item[], env: GrammarEnv): Item
 
 export function createdKind(command: { tool: string; args: Record<string, unknown> }): string | null {
   if (command.tool === 'blender.create_table') return 'table'
+  if (command.tool === 'blender.make') return String(command.args.thing)
   return typeof command.args.kind === 'string' && command.tool.startsWith('blender.') ? command.args.kind : null
 }
 

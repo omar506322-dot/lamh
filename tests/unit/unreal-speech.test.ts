@@ -24,7 +24,7 @@ describe('speaking to Unreal', () => {
   })
   it('the name of the program is enough anywhere, and another program is not taken', () => {
     expect(started('chrome — x', 'ابني بيت في انريل')).toEqual([['unreal.build', { design: 'cottage' }]])
-    expect(started('chrome — x', 'ابني بيت في بلندر')).toEqual([])
+    expect(started('chrome — x', 'ابني بيت في بلندر')).toEqual([['blender.make', { thing: 'house' }]])
   })
   it('designs in Blender and brings it over in one breath', () => {
     expect(started('chrome — x', 'صمم طاولة في بلندر وانقلها إلى أنريل')).toEqual([['blender.create_table', {}], ['unreal.import', {}]])

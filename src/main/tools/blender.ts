@@ -10,15 +10,19 @@ import { existsSync, readdirSync } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, open, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { type Server, type Socket, createServer } from 'node:net'
 import { constants, homedir, setPriority, tmpdir } from 'node:os'
+import { setTimeout as pause } from 'node:timers/promises'
 import { basename, dirname, extname, isAbsolute, join, normalize, resolve } from 'node:path'
 import type { Bus, HostClient, ToolContext, ToolResult, ToolSpec } from '@shared/contracts'
 import { type ToolArgs, type ToolName, implement } from '@shared/tool-catalog'
 import { alive } from '../common'
 import { quote } from '../host/text'
+import { buildThing, THINGS_BUILT } from '@shared/blender/things'
 import type { ModelLibrary } from './blender-library'
 
 const MIN_VERSION = [5, 0] as const
 const START_TIMEOUT = 120_000
+/** How long the pictures of a thing stay in front before it is built. */
+const LOOKING_MS = 1_800
 
 // ───────────────────────────── pure helpers ─────────────────────────────
 
@@ -441,6 +445,8 @@ interface BlenderOptions {
   people?: { dir: string; ready(): boolean; install(): Promise<void> }
   /** Finished models of real things. */
   library?: ModelLibrary
+  /** Shows pictures of a real thing to the user before it is built. false: there are none to see. */
+  pictures?: (thing: string, ctx: ToolContext) => Promise<boolean>
 }
 
 export interface BlenderTools {
@@ -873,9 +879,28 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
       return done((data.created as SeenGroup).parts.length > 0, `وضعت ${quote(found.name)} أمامك، وهو مجسم واقعي مجاني من Poly Haven.`, { ...data, source: found.page })
     }),
 
+    define('blender.make', async ({ thing, name, color, second, material, roughness, height_cm, size, location, imagined }, ctx) => {
+      const { ar, look } = THINGS_BUILT[thing]!
+      void connected(ctx).catch(() => undefined)
+      // Like a designer: its pictures first, on the screen of the user, then the building.
+      const looked = !imagined && !!options.pictures && (await options.pictures(name ?? ar, ctx).catch(() => false))
+      const session = await connected(ctx)
+      if (looked) {
+        await pause(LOOKING_MS, undefined, { signal: ctx.signal }).catch(() => { throw CANCELLED() })
+        await focus(session, ctx).catch(() => false)
+      }
+      const parts = buildThing(thing, { color, second, material }).map((p) => (roughness !== undefined && p.role === 'main' ? { ...p, roughness } : p))
+      const factor = size === 'small' ? 0.6 : size === 'large' ? 1.7 : undefined
+      const data = await call('compose', { name: name ?? look, parts, ...(height_cm && { height: height_cm / 100 }), ...(!height_cm && factor && { factor }), ...(location && { location }) }, ctx, 120_000)
+      const seen = data.created as SeenGroup
+      const right = seen.parts.length >= parts.length && (!height_cm || Math.abs((seen.size?.[2] ?? 0) - height_cm / 100) < height_cm / 2000)
+      return done(right, `${looked ? `فتحت لك صور ${quote(name ?? ar)} في غوغل، ثم بنيت المجسم` : `بنيت ${quote(name ?? ar)}`} من ${seen.parts.length} قطعة.`, data)
+    }),
+
     define('blender.compose', async (args, ctx) => {
+      await focus(await connected(ctx), ctx).catch(() => false)
       const data = await call('compose', args, ctx, 120_000)
-      return done((data.created as SeenGroup).parts.length >= args.parts.length, `صمّمت ${quote(args.name)} من ${args.parts.length} قطعة.`, data)
+      return done((data.created as SeenGroup).parts.length >= args.parts.length, `صمّمت ${quote(args.name)} من ${(data.created as SeenGroup).parts.length} قطعة.`, data)
     }),
 
     define('blender.add_object', async (args, ctx) => {
@@ -884,7 +909,7 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
       const look = { color: args.color, material: args.material, roughness: args.roughness }
       const placed = !args.location || args.location.every((v, i) => Math.abs(v - seen[0]!.location[i]!) < 0.001)
       const words = lookWords(look)
-      return done(lookMatches(look, seen) && placed && (!args.text || seen[0]!.text === args.text), `ضفت ${PRIMITIVES[args.kind]}${words ? `، ${words}` : ''}.`, data)
+      return done(lookMatches(look, seen) && placed && (!args.text || seen[0]!.text === args.text), `أضفت ${PRIMITIVES[args.kind]}${words ? `، ${words}` : ''}.`, data)
     }),
 
     define('blender.set_look', async (args, ctx) => {
@@ -896,7 +921,7 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
     define('blender.transform', async (args, ctx) => {
       const data = await call('transform', args, ctx)
       const moved = (data.changed as { before: SeenGroup; after: SeenGroup }[]).every(({ before, after }) => JSON.stringify([before.size, before.center, before.parts.map((p) => p.location)]) !== JSON.stringify([after.size, after.center, after.parts.map((p) => p.location)]))
-      const bigger = typeof args.scale === 'number' ? (args.scale > 1 ? 'كبرته' : 'صغرته') : args.scale ? 'غيرت حجمه' : args.rotate ? 'لفيته' : 'حركته'
+      const bigger = typeof args.scale === 'number' ? (args.scale > 1 ? 'كبرته' : 'صغرته') : args.scale ? 'غيرت حجمه' : args.rotate ? 'أدرته' : 'حركته'
       return done(moved && data.changed.length > 0, `${bigger}.`, data)
     }),
 

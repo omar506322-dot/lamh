@@ -1,9 +1,9 @@
 /** Starts everything and connects it. No logic of its own beyond the session and the bridge to the windows. */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { app, ipcMain, Menu, nativeImage, safeStorage, screen, shell, Tray, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { app, ipcMain, Menu, nativeImage, net, safeStorage, screen, shell, Tray, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
-import type { BrainProviderId, BusEvents, NexoraApi, Settings, SystemSample, VoiceEvent } from '@shared/contracts'
+import type { BrainProviderId, BusEvents, NexoraApi, Settings, SystemSample, ToolContext, VoiceEvent } from '@shared/contracts'
 import { createBrain } from './brain'
 import { totalVramMb } from './brain/capacity'
 import { findLocal } from './brain/llama-server'
@@ -90,7 +90,8 @@ async function start(): Promise<void> {
   const folder = (name: 'home' | 'desktop' | 'documents' | 'downloads' | 'pictures' | 'music' | 'videos'): string => app.getPath(name)
   const roots = { home: folder('home'), desktop: folder('desktop'), documents: folder('documents'), downloads: folder('downloads'), pictures: folder('pictures'), music: folder('music'), videos: folder('videos'), data, protect: [app.isPackaged ? dirname(process.execPath) : root] }
   const mcp = createMcpHub({ getSettings: settings, registry, bus })
-  const blender = createBlenderTools({ bus, host, bridgePath: resource('blender/nexora_bridge.py', 'integrations/blender/nexora_bridge.py'), outputDir: join(roots.pictures, 'LAMH'), folders: roots, library: createModelLibrary(join(data, 'models')), people: { dir: join(runtimeDir, 'people'), ready: () => runtime.ready('people'), install: () => runtime.install('people') } })
+  const pictures = async (query: string, ctx: ToolContext): Promise<boolean> => net.isOnline() && !!(await registry.get('browser.search')?.run({ query, site: 'images' }, ctx))?.ok
+  const blender = createBlenderTools({ bus, host, bridgePath: resource('blender/nexora_bridge.py', 'integrations/blender/nexora_bridge.py'), outputDir: join(roots.pictures, 'LAMH'), folders: roots, library: createModelLibrary(join(data, 'models')), pictures, people: { dir: join(runtimeDir, 'people'), ready: () => runtime.ready('people'), install: () => runtime.install('people') } })
   const minecraft = createMinecraftTools({ host, bus })
   const encyclopedia = createCloudBook({ file: join(data, 'encyclopedia', 'minecraft.txt'), auto: () => settings().autoUpdate, log: (m, d) => trace('minecraft', m, d) })
   const browser = createBrowserTools({ userDataDir: join(data, 'browser'), bus, host, openExternal: (url) => shell.openExternal(url) })

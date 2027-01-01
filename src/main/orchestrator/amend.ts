@@ -12,7 +12,8 @@ const isEmpty = (o: object): boolean => Object.keys(o).length === 0
 const SLOTS: Record<string, Record<string, string[]>> = {
   'blender.create_table': { all: ['top', 'legs'], top: ['top'], legs: ['legs'], accent: ['legs'] },
   'blender.create_furniture': { all: ['main'], top: ['main'], legs: ['accent'], accent: ['accent'] },
-  'blender.add_object': { all: [''], top: [''] }
+  'blender.add_object': { all: [''], top: [''] },
+  'blender.make': { all: [''], top: [''] }
 }
 export const createsObject = (tool: string): boolean => Object.hasOwn(SLOTS, tool)
 

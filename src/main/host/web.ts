@@ -49,8 +49,8 @@ export function assessUrl(url: URL): Assessment | null {
   return null
 }
 
-export const searchUrl = (query: string, site: 'google' | 'youtube' = 'google'): string =>
-  site === 'youtube' ? `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}` : `https://www.google.com/search?q=${encodeURIComponent(query)}`
+export const searchUrl = (query: string, site: 'google' | 'images' | 'youtube' = 'google'): string =>
+  site === 'youtube' ? `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}` : `https://www.google.com/search?${site === 'images' ? 'udm=2&' : ''}q=${encodeURIComponent(query)}`
 
 /** The site wants to be sure a person is there. That is for the user to answer; NEXORA neither solves nor avoids it. */
 export const isHumanCheck = (url: string, status: number): boolean => status === 429 || (URL.canParse(url) && /^\/sorry(\/|$)/.test(new URL(url).pathname))

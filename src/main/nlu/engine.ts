@@ -1,4 +1,5 @@
 import type { InterruptKind, LiveIntent, Task } from '@shared/contracts'
+import { THING_NAMES } from '@shared/blender/things'
 import { catalog } from '@shared/tool-catalog'
 import { createdKind, DESIGN_PROGRAM, parse, type Domain, type GrammarEnv, type Item } from './grammar'
 import { answering } from './desk'
@@ -55,7 +56,7 @@ function domainOf(app: string | null): Domain {
 }
 
 /** Waiting for the end of the sentence is felt here; that the words stayed the same for a moment, or went on to something else, is enough. */
-const SWIFT: ReadonlySet<string> = new Set(['app.close', 'ui.answer', 'minecraft.build', 'polyboard.add', 'polyboard.remove'])
+const SWIFT: ReadonlySet<string> = new Set(['app.close', 'ui.answer', 'minecraft.build', 'blender.make', 'polyboard.add', 'polyboard.remove'])
 
 /** Relative changes (scale, move, rotate) cannot be applied twice, so they wait for the final text. */
 const mayStartEarly = (item: ActionItem | AmendItem, settled: boolean): boolean => {
@@ -118,7 +119,7 @@ export function createLiveIntentEngine({ now, hasTool, programs }: EngineOptions
 
   const objectInScene = (): string | true | null => {
     if (ctx.lastObject) {
-      const known = KINDS.find((k) => ctx.lastObject!.toLowerCase().includes(k))
+      const known = THING_NAMES.find((k) => k === ctx.lastObject) ?? KINDS.find((k) => ctx.lastObject!.toLowerCase().includes(k))
       return known ?? true
     }
     const made = ctx.activeTask?.steps.findLast((s) => createdKind(s) && s.status !== 'cancelled' && s.status !== 'failed')

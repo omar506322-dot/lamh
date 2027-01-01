@@ -21,6 +21,16 @@ export const frontWindow = (context: string): string | null => {
 
 /** The game itself is in front, not its launcher, whose buttons are pressed like those of any program. */
 export const inMinecraft = (context: string): boolean => { const front = frontWindow(context); return !!front && isMinecraft(front) && !/launcher/i.test(front) }
+/** Is the thing that is wished for built in Blender? When Blender is named or in front; and something real also when no other place for it is open. */
+export function buildsInBlender(request: string, context: string, real: boolean): boolean {
+  const named = findPrograms(request, null)
+  if (named.length) return named.some((p) => p.id === 'Blender')
+  const front = frontWindow(context)
+  const here = findPrograms('', front)
+  if (here.some((p) => p.id === 'Blender')) return true
+  return real && !here.some((p) => TOOLED.has(p.id) || MODELLERS.has(p.id)) && !/minecraft|ماينكرافت/i.test(context)
+}
+
 const HANDS = /^(?:ui|input)\./
 /**
  * In the game everything is built by typing commands. A model without an answer opens the inventory and places single
@@ -104,6 +114,8 @@ const PLURALS = /(?:كل|جميع|all|every)/
  * for a program it does know; opening the wrong one is worse than asking. Returns what to tell the model, or null.
  */
 export function wrongProgram(tool: string, args: Record<string, unknown>, request: string, context: string): string | null {
+  // "ابني لي شعار روبلوكس" in Blender once ended with blocks in a game that was not even open.
+  if (/^minecraft\.(?:build|go|change)$/.test(tool) && !inMinecraft(context) && !mentions(tokenize(request), 'Minecraft') && buildsInBlender(request, context, true)) return 'The user did not mention Minecraft and is not in it. Nothing was run. Build it in Blender: blender_make when the thing is in its list, otherwise your own design with blender_compose.'
   const called = tool === 'blender.open' || tool.startsWith('blender.') ? 'Blender' : tool === 'unreal.open' ? 'Unreal Engine' : (tool === 'app.open' || tool === 'app.close') && typeof args.name === 'string' ? args.name : null
   if (!called) return null
   const tokens = tokenize(request)
@@ -203,7 +215,7 @@ export function unasked(tool: string, args: Record<string, unknown>, request: st
     const kind = tool === 'blender.create_table' ? 'table' : String(args.kind)
     const words = tokenize(request)
     const named = words.flatMap((_, i) => { const t = THINGS.match(words, i)?.value; return t ? [t.type === 'furniture' ? t.kind : t.type] : [] })
-    return named.some((n) => n === kind) || MORE_FURNITURE.test(said) ? null : `Nothing was made: the user did not ask for a ${kind}. Make exactly the thing they named: look for it with blender_find_model by its English name, or model it with blender_compose.`
+    return named.some((n) => n === kind) || MORE_FURNITURE.test(said) ? null : `Nothing was made: the user did not ask for a ${kind}. Make exactly the thing they named: with blender_make when it is in its list, otherwise model it with blender_compose, or look for it with blender_find_model by its English name.`
   }
   if (tool !== 'ui.act') return null
   const tokens = tokenize(request)

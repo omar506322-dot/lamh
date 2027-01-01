@@ -9,7 +9,7 @@ export type Subject =
   /** Look it up now. */
   | { kind: 'real'; subject: string }
   /** Something is being made whose name the lists do not know: the model may look it up. */
-  | { kind: 'open' }
+  | { kind: 'open'; subject?: string }
   /** Plain or invented, or nothing is being made. */
   | { kind: 'plain' }
 
@@ -83,6 +83,19 @@ function describes(tokens: Token[], i: number): number {
   return 0
 }
 
+/** What is to be made, in the words of the user: "تمثال ديك" in "ابني لي تمثال ديك كبير وخلي الإضاءة ليلية". */
+function nameIn(rest: Token[]): string | null {
+  const name: string[] = []
+  for (let i = 0; i < rest.length && name.length < 4; i++) {
+    const t = rest[i]!
+    const belongs = !t.punct && (!describes(rest, i) || listed(NAMED_HEADS, t.n))
+    if (!name.length && (matchVerb(t) || THINGS.match(rest, i))) return null
+    if (belongs) name.push(name.length ? t.raw : t.raw.replace(/^(?:لل|ال|بال)(?=...)/, ''))
+    else if (name.length) break
+  }
+  return name.length ? name.join(' ') : null
+}
+
 export function subjectOf(text: string): Subject {
   const said = normalize(text)
   const tokens = tokenize(text)
@@ -127,5 +140,6 @@ export function subjectOf(text: string): Subject {
     for (let i = at; i < rest.length && name.length < 4 && !rest[i]!.punct && !listed(ENDS, rest[i]!.n) && !PROGRAM.test(rest[i]!.n); i++) if (!ASKED.test(rest[i]!.n)) name.push(rest[i]!.raw)
     if (name.length) return { kind: 'real', subject: name.join(' ') }
   }
-  return { kind: 'open' }
+  const name = nameIn(rest)
+  return name ? { kind: 'open', subject: name } : { kind: 'open' }
 }
