@@ -30,7 +30,7 @@ function rig(provider: CloudProvider, open: OpenLink, speakReplies = true) {
     openMic: async (o) => {
       mic = o
       micOpen = true
-      return { track: () => ({ stop: () => undefined }) as unknown as MediaStreamTrack, close: () => { micOpen = false } }
+      return { pcSound: () => undefined, track: () => ({ stop: () => undefined }) as unknown as MediaStreamTrack, close: () => { micOpen = false } }
     }
   })
   const hear = async (ms: number, level: number): Promise<void> => {

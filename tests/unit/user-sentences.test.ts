@@ -61,6 +61,7 @@ it.each([
   [BLENDER, 'سوي لي مجسم إنسان واقعي', ['blender.create_human {}']],
   [BLENDER, 'اعمل رجل واقعي', ['blender.create_human {"gender":"male"}']],
   [CHROME, 'اعمل لي رجلاً واقعياً', ['blender.create_human {"gender":"male"}']],
+  [CHROME, 'أغلط بلندر', ['app.close {"name":"Blender"}']],
   [CHROME, 'سوي لي امرأة واقعية', ['blender.create_human {"gender":"female"}']]
 ])('%s «%s»', (app, text, wanted) => {
   const { all, done } = hear(app, text)

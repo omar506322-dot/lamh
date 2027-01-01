@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EnergyDetector } from '../../src/renderer/audio/detector'
-import { deviceKey, echoModes, firstEcho, pickDevice } from '../../src/renderer/audio/mic'
+import { LeakGauge } from '../../src/renderer/audio/leak'
+import { deviceKey, openMic, pickDevice } from '../../src/renderer/audio/mic'
 import { fromPcm16Base64, meter, toPcm16Base64 } from '../../src/renderer/audio/pcm'
 import { createPlayer } from '../../src/renderer/audio/player'
 import { Resampler } from '../../src/renderer/audio/resample'
@@ -114,23 +115,72 @@ describe('Player', () => {
 })
 
 describe('removing what the PC plays from the microphone', () => {
-  const on = { echoCancellation: true, ignorePcSound: true }
-  it('asks for the sound of every program only when that is wanted', () => {
-    expect(echoModes(on)).toEqual(['all', true])
-    expect(echoModes({ ...on, ignorePcSound: false })).toEqual([true])
-    expect(echoModes({ ...on, echoCancellation: false })).toEqual([false])
+  /** Loudness of somebody talking, new every 200 ms, with pauses; the same seed says the same. */
+  const voice = (seed: number, loud: number) => (i: number): number => {
+    const r = Math.abs(Math.sin((Math.floor(i / 6) + 1) * 12.9898 * seed) * 43758.5453) % 1
+    return r < 0.25 ? loud * 0.03 : loud * (0.2 + r)
+  }
+  const MINUTE = 1875
+  const video = voice(3, 0.4)
+  const heard = (mic: (i: number) => number, pc = video): boolean => {
+    const g = new LeakGauge()
+    for (let i = 0; i < MINUTE; i++) g.push(mic(i), pc(i))
+    return g.leaks
+  }
+  it('knows speakers from headphones by loudness alone', () => {
+    expect(heard((i) => video(i - 5) * 0.06 + 0.0005), 'speakers').toBe(true)
+    expect(heard(() => 0.0005), 'headphones, silent room').toBe(false)
+    expect(heard((i) => 0.002 * (1 + Math.sin(i * 1.7) * 0.3)), 'headphones, a fan').toBe(false)
   })
-  it('falls back where Windows cannot do it, but not when there is no permission', async () => {
-    const asked: unknown[] = []
-    const ask = (error?: DOMException) => async (mode: unknown) => {
-      asked.push(mode)
-      if (error && mode !== true) throw error
-      return 'mic'
+  it('never takes a person who talks over a video with headphones for the video', () => {
+    for (let seed = 5; seed < 105; seed++) expect(heard(voice(seed, 0.06)), `voice ${seed}`).toBe(false)
+  })
+
+  describe('in the microphone itself', () => {
+    afterEach(() => { vi.unstubAllGlobals() })
+    async function open(more: object = {}) {
+      const asked: unknown[] = []
+      const gains: { gain: { value: number } }[] = []
+      let window: (w: Float32Array) => void = () => undefined
+      class Plug { connect<T>(to: T): T { return to } disconnect(): void { /* nothing is connected */ } }
+      vi.stubGlobal('AudioContext', class { audioWorklet = { addModule: async () => undefined }; resume = async () => undefined; close = async () => undefined })
+      vi.stubGlobal('GainNode', class extends Plug { gain: { value: number }; constructor(_: unknown, o?: { gain: number }) { super(); this.gain = { value: o?.gain ?? 1 }; gains.push(this) } })
+      vi.stubGlobal('MediaStreamAudioSourceNode', Plug)
+      vi.stubGlobal('AudioWorkletNode', class { port = { set onmessage(f: (e: { data: Float32Array }) => void) { window = (data) => f({ data }) } } })
+      vi.stubGlobal('navigator', { mediaDevices: {
+        addEventListener: () => undefined, removeEventListener: () => undefined,
+        enumerateDevices: async () => [{ kind: 'audioinput', deviceId: 'default', groupId: 'g' }],
+        getUserMedia: async ({ audio }: { audio: { echoCancellation: unknown } }) => {
+          asked.push(audio.echoCancellation)
+          const tracks = [{ readyState: 'live', stop: () => undefined, addEventListener: () => undefined }]
+          return { getTracks: () => tracks, getAudioTracks: () => tracks }
+        }
+      } })
+      const mic = await openMic({ deviceId: 'default', echoCancellation: true, ignorePcSound: true, noiseSuppression: true, onWindow: () => undefined, onProblem: () => undefined, ...more })
+      const play = async (level: (i: number) => number): Promise<void> => {
+        for (let i = 0; i < MINUTE; i++) { mic.pcSound(video(i)); window(new Float32Array(512).fill(level(i))) }
+        await new Promise((r) => setTimeout(r, 0))
+        window(new Float32Array(512))
+      }
+      const [, plain, without] = gains
+      return { asked, play, hears: () => [plain!.gain.value, without!.gain.value] }
     }
-    await expect(firstEcho(echoModes(on), ask())).resolves.toEqual({ got: 'mic', mode: 'all' })
-    await expect(firstEcho(echoModes(on), ask(new DOMException('', 'OverconstrainedError')))).resolves.toEqual({ got: 'mic', mode: true })
-    expect(asked).toEqual([{ exact: 'all' }, { exact: 'all' }, true])
-    await expect(firstEcho(echoModes(on), ask(new DOMException('', 'NotAllowedError')))).rejects.toThrow()
-    expect(asked).toHaveLength(4)
+    it('stays with the plain microphone while a video plays into headphones', async () => {
+      const m = await open()
+      await m.play(voice(7, 0.06))
+      expect(m.asked).toEqual([true])
+      expect(m.hears()).toEqual([1, 0])
+    })
+    it('takes the one without the PC while the video comes out of speakers', async () => {
+      const m = await open()
+      await m.play((i) => video(i - 5) * 0.06)
+      expect(m.asked).toEqual([true, { exact: 'all' }])
+      expect(m.hears()).toEqual([0, 1])
+    })
+    it('does not do so when the user switched it off', async () => {
+      const m = await open({ ignorePcSound: false })
+      await m.play((i) => video(i - 5) * 0.06)
+      expect(m.asked).toEqual([true])
+    })
   })
 })

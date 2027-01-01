@@ -57,7 +57,7 @@ function createLocalClient(api: NexoraApi, settings: Settings): VoiceClient {
         onEnd: (id, interrupted) => api.audio.playback({ type: 'end', id, interrupted })
       })
       player = out
-      off = [api.audio.onPlay(out.push), api.audio.onFlush(out.flush)]
+      off = [api.audio.onPlay(out.push), api.audio.onFlush(out.flush), api.on('pcSound', ({ level }) => mic?.pcSound(level))]
       timer = setInterval(() => onLevel?.({ mic: meter(micRms), out: meter(out.level()) }), LEVEL_MS)
       try {
         await listen()

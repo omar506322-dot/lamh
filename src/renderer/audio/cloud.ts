@@ -262,7 +262,10 @@ export function createCloudVoice({ provider, api, settings: initial, open, openM
           link?.settingsChanged?.()
         }),
         // The level of the other programs, measured by the host. Nothing of their sound itself comes here.
-        api.on('pcSound', ({ level }) => segmenter.setPcSound(settings.voice.ignorePcSound ? level : 0)),
+        api.on('pcSound', ({ level }) => {
+          segmenter.setPcSound(settings.voice.ignorePcSound ? level : 0)
+          mic?.pcSound(level)
+        }),
         () => globalThis.removeEventListener?.('online', back)
       ]
       meterTimer = setInterval(() => onLevel?.({ mic: meter(micRms), out: meter(link?.level() ?? 0) }), LEVEL_MS)

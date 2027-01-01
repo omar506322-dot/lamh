@@ -769,7 +769,7 @@ function readHead(t: readonly Token[], from: number, end: number): Head {
 }
 
 const REFERS_TO_SELF = /^[أ]/
-const SOUNDED_VERBS: readonly [Lemma, string[]][] = [['open', ['افتح', 'فتح', 'شغل', 'شغلي']], ['close', ['سكر', 'سكري', 'اغلق', 'قفل']]]
+const SOUNDED_VERBS: readonly [Lemma, string[]][] = [['open', ['افتح', 'فتح', 'شغل', 'شغلي']], ['close', ['سكر', 'سكري', 'اغلق', 'اغلط', 'اغلت', 'اقلق', 'قفل']]]
 
 /** "ساكل بلندر": the verb was misheard, but it sounds like one and a program name follows, and nothing else. */
 function soundedVerb(t: readonly Token[], from: number, end: number, text: string, x: Ctx): Out {

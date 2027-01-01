@@ -26,7 +26,7 @@ const send = (m: FromEngine): void => {
 }
 
 /** One detector per sensitivity: the threshold is fixed when sherpa creates it. The lowest setting still hears a normal voice. */
-function createDetector(sherpa: SherpaModule, model: string, sensitivity: number): (w: Float32Array) => boolean {
+export function createDetector(sherpa: SherpaModule, model: string, sensitivity: number): (w: Float32Array) => boolean {
   const vad = new sherpa.Vad(
     {
       sileroVad: { model, threshold: sensitivity < 0.5 ? 0.6 - 0.2 * sensitivity : 0.75 - 0.5 * sensitivity, minSpeechDuration: 0.03, minSilenceDuration: 0.06, windowSize: WINDOW, maxSpeechDuration: 3600 },

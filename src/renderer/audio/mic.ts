@@ -1,11 +1,13 @@
 /** The microphone: opens it, follows device changes, and delivers 32 ms windows of 16 kHz mono audio. */
+import { rmsOf } from '../../main/voice/segmenter'
 import captureUrl from './capture.worklet?worker&url'
+import { LeakGauge } from './leak'
 
 export interface MicOptions {
   /** 'default' follows whatever Windows uses. */
   deviceId: string
   echoCancellation: boolean
-  /** Also takes out what the other programs of this PC play. */
+  /** Also takes out what the other programs of this PC play, where it reaches the microphone at all. */
   ignorePcSound: boolean
   noiseSuppression: boolean
   onWindow(window: Float32Array): void
@@ -14,6 +16,8 @@ export interface MicOptions {
 }
 
 export interface Mic {
+  /** How loud the programs that talk are now, 0..1. */
+  pcSound(level: number): void
   /** The microphone as a track that stays the same when the device changes, late by `delay` seconds. */
   track(delay: number): MediaStreamTrack
   close(): void
@@ -32,29 +36,8 @@ export function pickDevice(devices: readonly Device[], wanted: string): string |
 export const deviceKey = (devices: readonly Device[], id: string): string =>
   `${id}/${devices.find((d) => d.kind === 'audioinput' && d.deviceId === id)?.groupId ?? ''}`
 
-type Echo = Pick<MicOptions, 'echoCancellation' | 'ignorePcSound'>
-
-/**
- * What to remove from the microphone, best first. Plain `true` knows only the sound of this app; 'all' compares with
- * everything the PC plays. Windows 10 does not offer it, and it may fail when the outputs change.
- */
-export const echoModes = (o: Echo): (boolean | 'all')[] => (o.echoCancellation && o.ignorePcSound ? ['all', true] : [o.echoCancellation])
-
-/** Asks for the microphone with the best echo removal that this PC can do. */
-export async function firstEcho<T>(modes: readonly (boolean | 'all')[], ask: (mode: boolean | { exact: 'all' }) => Promise<T>): Promise<{ got: T; mode: boolean | 'all' }> {
-  for (const mode of modes.slice(0, -1)) {
-    try {
-      return { got: await ask(mode === 'all' ? { exact: 'all' } : mode), mode }
-    } catch (e) {
-      // No permission and no microphone stay the same with any mode.
-      if (e instanceof DOMException && ['NotAllowedError', 'NotFoundError'].includes(e.name)) throw e
-    }
-  }
-  const mode = modes.at(-1) ?? false
-  return { got: await ask(mode === 'all' ? { exact: 'all' } : mode), mode }
-}
-/** A microphone that ends this soon after opening was broken by the comparison with the PC's sound. */
-const BROKEN_MS = 10_000
+/** A video pauses between its sentences. */
+const PC_TAIL_MS = 3000
 
 export function micError(e: unknown): string {
   const name = e instanceof DOMException ? e.name : ''
@@ -69,41 +52,83 @@ export async function openMic(o: MicOptions): Promise<Mic> {
   let closed = false
   let stream: MediaStream | null = null
   let source: MediaStreamAudioSourceNode | null = null
+  /** The same microphone without any sound of the PC. It also swallows the user while something plays, so it is the exception. */
+  let clean: { stream: MediaStream; source: MediaStreamAudioSourceNode } | null = null
+  let opening = false
+  let broken = false
+  let pcLevel = 0
+  let pcAt = -Infinity
+  const gauge = new LeakGauge()
   let key = ''
-  let modes = echoModes(o)
   let busy: Promise<void> = Promise.resolve()
   let timer: ReturnType<typeof setTimeout> | undefined
   // Everything downstream hangs on this node, so swapping the device never touches it.
   const input = new GainNode(ctx)
+  const plain = new GainNode(ctx)
+  const without = new GainNode(ctx, { gain: 0 })
+  plain.connect(input)
+  without.connect(input)
 
+  const dropClean = (): void => {
+    clean?.source.disconnect()
+    for (const t of clean?.stream.getTracks() ?? []) t.stop()
+    clean = null
+    plain.gain.value = 1
+    without.gain.value = 0
+  }
   const release = (): void => {
+    dropClean()
+    gauge.reset()
     source?.disconnect()
     source = null
     for (const t of stream?.getTracks() ?? []) t.stop()
     stream = null
     key = ''
   }
+  const ask = (id: string, echoCancellation: boolean | { exact: 'all' }): Promise<MediaStream> => navigator.mediaDevices.getUserMedia({
+    audio: {
+      ...(id === 'default' ? {} : { deviceId: { exact: id } }),
+      echoCancellation: echoCancellation as boolean, noiseSuppression: o.noiseSuppression, autoGainControl: true, channelCount: 1
+    }
+  })
+  /** Opened beside the plain one once it is known that the PC can be heard. Windows 10 does not offer it. */
+  const openClean = async (): Promise<void> => {
+    const of = stream
+    opening = true
+    try {
+      const got = await ask(key.split('/')[0]!, { exact: 'all' })
+      if (closed || stream !== of) return got.getTracks().forEach((t) => t.stop())
+      clean = { stream: got, source: new MediaStreamAudioSourceNode(ctx, { mediaStream: got }) }
+      clean.source.connect(without)
+      got.getAudioTracks()[0]!.addEventListener('ended', () => { if (clean?.stream === got) { broken = true; dropClean() } })
+    } catch {
+      broken = true
+    } finally {
+      opening = false
+    }
+  }
+  /** Which of the two is heard: without the PC only while a program talks that reaches the microphone. */
+  const choose = (rms: number): void => {
+    if (!o.echoCancellation || !o.ignorePcSound) return
+    if (!gauge.leaks) return gauge.push(rms, pcLevel)
+    if (!clean && !opening && !broken) void openClean()
+    const wanted = clean && performance.now() - pcAt < PC_TAIL_MS ? 1 : 0
+    if (without.gain.value === wanted) return
+    without.gain.value = wanted
+    plain.gain.value = 1 - wanted
+  }
   const open = async (): Promise<void> => {
     const devices = await navigator.mediaDevices.enumerateDevices()
     const id = pickDevice(devices, o.deviceId)
     if (id === null) throw new DOMException('no microphone', 'NotFoundError')
-    const { got: next, mode } = await firstEcho(modes, (echoCancellation) => navigator.mediaDevices.getUserMedia({
-      audio: {
-        ...(id === 'default' ? {} : { deviceId: { exact: id } }),
-        echoCancellation, noiseSuppression: o.noiseSuppression, autoGainControl: true, channelCount: 1
-      }
-    }))
+    const next = await ask(id, o.echoCancellation)
     if (closed) return next.getTracks().forEach((t) => t.stop())
     release()
     stream = next
     key = deviceKey(devices, id)
-    const openedAt = performance.now()
-    next.getAudioTracks()[0]!.addEventListener('ended', () => {
-      if (mode === 'all' && performance.now() - openedAt < BROKEN_MS) modes = modes.slice(1)
-      check()
-    })
+    next.getAudioTracks()[0]!.addEventListener('ended', check)
     source = new MediaStreamAudioSourceNode(ctx, { mediaStream: next })
-    source.connect(input)
+    source.connect(plain)
   }
   /** Reopens when the device in use is gone, the chosen one is back, or Windows has another default. */
   const refresh = async (): Promise<void> => {
@@ -114,7 +139,13 @@ export async function openMic(o: MicOptions): Promise<Mic> {
       if (key) o.onProblem('انفصل الميكروفون. أعد توصيله وسأكمل تلقائياً.')
       return release()
     }
-    if (stream?.getAudioTracks()[0]?.readyState === 'live' && key === deviceKey(devices, id)) return
+    if (stream?.getAudioTracks()[0]?.readyState === 'live' && key === deviceKey(devices, id)) {
+      // Perhaps headphones were plugged in or taken off: what reaches the microphone is measured again.
+      dropClean()
+      gauge.reset()
+      broken = false
+      return
+    }
     await open()
   }
   // One unplug fires several events, and Windows needs a moment before the new device can be opened.
@@ -133,7 +164,11 @@ export async function openMic(o: MicOptions): Promise<Mic> {
   try {
     await ctx.audioWorklet.addModule(captureUrl)
     const capture = new AudioWorkletNode(ctx, 'nexora-capture', { numberOfInputs: 1, numberOfOutputs: 0 })
-    capture.port.onmessage = (e: MessageEvent<Float32Array>) => { if (!closed && stream) o.onWindow(e.data) }
+    capture.port.onmessage = (e: MessageEvent<Float32Array>) => {
+      if (closed || !stream) return
+      choose(rmsOf(e.data))
+      o.onWindow(e.data)
+    }
     input.connect(capture)
     await open()
     await ctx.resume()
@@ -148,6 +183,10 @@ export async function openMic(o: MicOptions): Promise<Mic> {
       const out = new MediaStreamAudioDestinationNode(ctx, { channelCount: 1 })
       input.connect(late).connect(out)
       return out.stream.getAudioTracks()[0]!
+    },
+    pcSound(level) {
+      pcLevel = level
+      if (level > 0) pcAt = performance.now()
     },
     close
   }
