@@ -12,6 +12,8 @@ const root = resolve(import.meta.dirname, '../..')
 const require = createRequire(join(root, 'package.json'))
 const { _electron } = require('playwright-core')
 const first = process.argv[2] === 'first-run'
+/** PACKED=release/win-unpacked/LAMH.exe tries the built program instead of the source. */
+const packed = process.env.PACKED && resolve(process.env.PACKED)
 const out = join(root, 'test-results', first ? 'first-run' : 'notch')
 rmSync(join(out, 'data'), { recursive: true, force: true })
 mkdirSync(join(out, 'data'), { recursive: true })
@@ -27,8 +29,8 @@ const started = Date.now()
 const since = () => `${Date.now() - started} ms`
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const app = await _electron.launch({
-  executablePath: require('electron'), env, timeout: 30_000,
-  args: [root, '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${join(out, 'silence.wav')}`, '--mute-audio']
+  executablePath: packed ?? require('electron'), env, timeout: 30_000,
+  args: [...(packed ? [] : [root]), '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${join(out, 'silence.wav')}`, '--mute-audio']
 })
 const guard = setTimeout(() => { console.log('took too long'); app.process().kill(); process.exit(1) }, first ? 580_000 : 100_000)
 const errors = []

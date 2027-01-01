@@ -81,7 +81,11 @@ describe('the session of 31 December, as it should have gone', () => {
     expect(await session().hear(line)).toMatchObject({ ran: wanted, asked: [] })
   })
 
-  it.each(['صمم لي تاخت', 'وصمم لي كرباي.', 'نفتح قائش', 'شهد تطبيق Polyboard', 'دياك تحط الارتفاع 275 والعرض 90', 'حسنا بوليبورد، حط ارتفاع الخزانة 275', 'حط ارتفاع الخزانة 275 وعرضها 90', 'حط الارتفاع 275 وحط العرض 90'])('«%s» needs thinking: it goes to the brain and starts nothing by itself', async (line) => {
+  it.each(['دياك تحط الارتفاع 275 والعرض 90', 'حط الارتفاع 275 وحط العرض 90'])('«%s» is filled in at once, without the brain', async (line) => {
+    expect(await session().hear(line, { app: DIALOG })).toMatchObject({ ran: ['ui.act {"action":"setValue","value":"275","label":"Height"}', 'ui.act {"action":"setValue","value":"90","label":"Width"}'], asked: [] })
+  })
+
+  it.each(['صمم لي تاخت', 'وصمم لي كرباي.', 'نفتح قائش', 'شهد تطبيق Polyboard', 'حسنا بوليبورد، حط ارتفاع الخزانة 275', 'حط ارتفاع الخزانة 275 وعرضها 90'])('«%s» needs thinking: it goes to the brain and starts nothing by itself', async (line) => {
     const r = await session().hear(line, { app: DIALOG })
     expect(r.ran).toEqual([])
     expect(r.asked).toHaveLength(1)

@@ -34,6 +34,9 @@ const WORDED = new Set(['button', 'splitbutton', 'tabitem', 'listitem', 'menuite
 const TICKS = new Set(['checkbox', 'radio'])
 export const isField = (n: UiNode) => FIELDS.has(n.role) || n.actions.includes('setValue')
 
+/** A list that says nothing about what is in it: property lists such as PolyBoard's sizes draw their rows themselves. All they ever show is the one field that is being typed into. */
+const isSilentList = (n: SeenNode) => /^(?:list|tree|table|datagrid)$/.test(n.role) && n.enabled && !n.children?.some((c) => !isField(c) && !/^(?:scrollbar|button|header)$/.test(c.role)) && n.bounds.width >= 120 && n.bounds.height >= 60
+
 /** Does the program tell too little about itself to be used by name? */
 export function needsPixels(root: UiNode): boolean {
   let useful = 0
@@ -48,7 +51,7 @@ export function needsPixels(root: UiNode): boolean {
     n.children?.forEach(walk)
   }
   walk(root)
-  return nameless || useful < 6
+  return nameless || useful < 6 || flat(root).some(isSilentList)
 }
 
 // ── Numbers and units ──
@@ -105,6 +108,35 @@ export function sameValue(wanted: string, shown: string): boolean {
 
 // ── Joining picture and program ──
 
+interface Row { top: number; height: number; x: number; label: string; value?: string }
+/** The rows drawn in a list, and where the values begin when it has names on the left and values on the right. */
+function rowsOf(lines: SeenLine[]): { rows: Row[]; column: number | null } {
+  const groups: SeenLine[][] = []
+  for (const l of [...lines].sort((a, b) => middle(a.bounds).y - middle(b.bounds).y)) {
+    const last = groups.at(-1)
+    if (last && Math.abs(middle(last[0]!.bounds).y - middle(l.bounds).y) < 0.5 * Math.min(last[0]!.bounds.height, l.bounds.height)) last.push(l)
+    else groups.push([l])
+  }
+  for (const g of groups) g.sort((a, b) => a.bounds.x - b.bounds.x)
+  const starts = groups.filter((g) => g.length === 2).map((g) => g[1]!.bounds.x).sort((a, b) => a - b)
+  const usual = starts[starts.length >> 1]
+  const column = usual !== undefined && starts.length >= 2 && starts.filter((x) => Math.abs(x - usual) < 10).length >= 0.7 * groups.filter((g) => g.length > 1).length ? usual : null
+  const rows = groups.map((g): Row => {
+    const top = Math.min(...g.map((l) => l.bounds.y))
+    const row = { top, height: Math.max(...g.map((l) => bottom(l.bounds))) - top, x: g[0]!.bounds.x }
+    if (column === null) return { ...row, label: joined(g) }
+    const left = g.filter((l) => l.bounds.x < column - 10)
+    const value = joined(g.filter((l) => l.bounds.x >= column - 10))
+    if (left.length !== 1 || value) return { ...row, label: joined(left), ...(value && { value }) }
+    // "Positioning Overall" was read as one line: it is two when a space falls right where the values begin.
+    const { text, bounds: b } = left[0]!
+    const each = b.width / Math.max(1, text.length)
+    const cut = [...text.matchAll(/ /g)].map((m) => m.index).find((i) => Math.abs(b.x + (i + 0.5) * each - column) <= 8)
+    return right(b) > column + 10 && cut !== undefined ? { ...row, label: text.slice(0, cut), value: text.slice(cut + 1) } : { ...row, label: text }
+  })
+  return { rows, column }
+}
+
 export type IdOf = (role: string, name: string, bounds: Rect) => string
 
 const joined = (lines: SeenLine[]) => [...lines].sort((a, b) => (Math.abs(a.bounds.y - b.bounds.y) > a.bounds.height / 2 ? a.bounds.y - b.bounds.y : a.bounds.x - b.bounds.x)).map((l) => l.text).join(' ')
@@ -116,6 +148,34 @@ export function combine(root: SeenNode, lines: SeenLine[], boxes: SeenBox[], idO
   const patch = (n: SeenNode, p: Partial<SeenNode>) => patches.set(n.elementId, { ...patches.get(n.elementId), ...p })
   const smallest = (at: Rect, of: SeenNode[]) => of.filter((n) => holds(n.bounds, at)).sort((a, b) => area(a.bounds) - area(b.bounds))[0]
 
+  // ── Lists that draw their own rows ──
+  const added: SeenNode[] = []
+  const add = (role: string, name: string, bounds: Rect, more: Partial<SeenNode> = {}) => {
+    const n: SeenNode = { elementId: '', role, name, enabled: true, bounds, actions: role === 'edit' ? ['setValue', 'invoke'] : ['invoke'], seen: true, ...more }
+    added.push(n)
+    return n
+  }
+  const silent = nodes.filter(isSilentList)
+  for (const list of silent) {
+    const { rows, column } = rowsOf(lines.filter((l) => compact(l.text) && holds(list.bounds, l.bounds)))
+    const names = new Set<string>()
+    let section = ''
+    for (const r of rows) {
+      const y = { y: r.top, height: r.height }
+      if (column === null || r.value === undefined || !r.label) {
+        section = (r.label || r.value || '').replace(/^[^\p{L}\p{N}]+/u, '')
+        add(column === null ? 'listitem' : 'text', section, { ...y, x: r.x, width: right(list.bounds) - r.x - 20 })
+        continue
+      }
+      // "Present" stands under Top, Bottom and Back; the first one keeps its short name.
+      const name = names.has(compact(r.label)) && section ? `${section} ${r.label}` : r.label
+      names.add(compact(r.label))
+      const unit = parseAmount(r.value)?.unit
+      add('edit', name, { ...y, x: column - 2, width: right(list.bounds) - column - 16 }, { value: r.value, ...(unit && { unit }) })
+    }
+  }
+  const inList = (b: Rect) => silent.some((n) => holds(n.bounds, b))
+
   // ── Lines the program already told, or that belong into one of its controls ──
   const fields = nodes.filter((n) => isField(n) && n.role !== 'document' && area(n.bounds) > 0)
   const worded = nodes.filter((n) => !n.name && WORDED.has(n.role))
@@ -123,7 +183,7 @@ export function combine(root: SeenNode, lines: SeenLine[], boxes: SeenBox[], idO
   let free: SeenLine[] = []
   for (const line of lines) {
     const text = compact(line.text)
-    if (!text) continue
+    if (!text || inList(line.bounds)) continue
     if (nodes.some((n) => holds(n.bounds, line.bounds) && [n.name, n.value ?? ''].some((s) => s && compact(s).includes(text)))) continue
     const owner = smallest(line.bounds, fields) ?? smallest(line.bounds, worded)
     if (owner) inside.set(owner, [...(inside.get(owner) ?? []), line])
@@ -136,14 +196,8 @@ export function combine(root: SeenNode, lines: SeenLine[], boxes: SeenBox[], idO
 
   // ── Boxes ──
   const controls = nodes.filter((n) => n.actions.length > 0 && !['window', 'pane', 'document', 'list', 'tree', 'group'].includes(n.role))
-  const fresh = boxes.filter((b) => !controls.some((n) => overlap(n.bounds, b.bounds) > 0.5 * Math.min(area(n.bounds), area(b.bounds))))
+  const fresh = boxes.filter((b) => !inList(b.bounds) && !controls.some((n) => overlap(n.bounds, b.bounds) > 0.5 * Math.min(area(n.bounds), area(b.bounds))))
   const separate = fresh.filter((b) => !fresh.some((o) => o !== b && area(o.bounds) > area(b.bounds) && overlap(o.bounds, b.bounds) > 0.9 * area(b.bounds) && area(b.bounds) > 0.6 * area(o.bounds)))
-  const added: SeenNode[] = []
-  const add = (role: string, name: string, bounds: Rect, more: Partial<SeenNode> = {}) => {
-    const n: SeenNode = { elementId: '', role, name, enabled: true, bounds, actions: role === 'edit' ? ['setValue', 'invoke'] : ['invoke'], seen: true, ...more }
-    added.push(n)
-    return n
-  }
   const ticks: SeenBox[] = []
   for (const box of separate) {
     const { width: w, height: h } = box.bounds
@@ -183,12 +237,13 @@ export function combine(root: SeenNode, lines: SeenLine[], boxes: SeenBox[], idO
       .map((l) => ({ l, gap: f.bounds.y - bottom(l.bounds) }))
       .filter(({ l, gap }) => gap >= -3 && gap < 1.4 * Math.max(12, l.bounds.height) && (Math.abs(l.bounds.x - f.bounds.x) < 14 || Math.abs(right(l.bounds) - right(f.bounds)) < 14 || Math.abs(middle(l.bounds).x - middle(f.bounds).x) < 14))
       .sort((a, b) => a.gap - b.gap)[0]?.l
-  const nameless = forms.filter((f) => !f.name)
+  const nameless = forms.filter((f) => !f.name && !inList(f.bounds))
   const labelAt = (f: SeenNode, side: 'left' | 'right') => beside(f, side).find((l) => !isUnit(l.text) && compact(l.text))
   // All fields of a form have their labels on the same side; Arabic forms on the right.
   const count = (side: 'left' | 'right') => nameless.filter((f) => labelAt(f, side)).length
   const sides = count('right') > count('left') ? (['right', 'left'] as const) : (['left', 'right'] as const)
   for (const f of forms) {
+    if (inList(f.bounds)) continue
     const unit = [...beside(f, 'right').slice(0, 1), ...beside(f, 'left').slice(0, 1)].find((l) => isUnit(l.text) && (l.bounds.x - right(f.bounds) < 40 || f.bounds.x - right(l.bounds) < 40))
     if (unit) used.add(unit)
     const top = above(f)
@@ -258,7 +313,8 @@ function findNamed(label: string, nodes: SeenNode[], action: string): { best: Se
   const score = (n: SeenNode) => {
     const name = compact(n.name)
     if (!name || !n.enabled) return 0
-    if (name === wanted) return 40
+    // "New" and "New..." can stand next to each other and do different things.
+    if (name === wanted) return fold(n.name).trim() === fold(label).trim() ? 41 : 40
     if (almost(name, wanted)) return 30
     const own = fold(n.name).split(/[^\p{L}\p{N}]+/u)
     if (wantedWords.every((w) => own.includes(w))) return 20

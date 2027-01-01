@@ -43,7 +43,7 @@ function renderNode(n: SeenNode): string {
   // Card numbers and codes that the user typed into a page are not for the model.
   const value = n.value && n.actions.includes('setValue') && isProtectedName(n.name, true) ? '(hidden)' : n.value
   const actions = n.actions.length ? ` [${n.actions.join(',')}]` : ''
-  return `${n.elementId} ${n.role} ${text(n.name)}${value ? ` = ${text(value)}` : ''}${n.unit ? ` ${n.unit}` : ''}${actions}${n.enabled ? '' : ' disabled'} @${c.x},${c.y}`
+  return `${n.elementId} ${n.role} ${text(n.name)}${value ? ` = ${text(value)}` : ''}${n.unit && !value?.endsWith(n.unit) ? ` ${n.unit}` : ''}${actions}${n.enabled ? '' : ' disabled'} @${c.x},${c.y}`
 }
 
 /** One line per element: the model needs ids, roles, names, values and a point to click, not JSON punctuation. */

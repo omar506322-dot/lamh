@@ -1,4 +1,5 @@
 /**
+ * Other sizes than 275 and 90, which the program remembers and shows by itself.
  * "افتح بولي بورد" → "سوي كابينت جديد" → "حط الارتفاع 275 والعرض 90", in the real PolyBoard: node tests/live/host-run.mjs host-polyboard
  * The dialog is cancelled and the program closed; nothing is saved. Does nothing when PolyBoard is already open.
  */
@@ -14,20 +15,20 @@ try {
   const main = await s.use('ui.read', { window: 'PolyBoard_ — PolyBoard 7.09a – Pro-PP Version' })
   s.check('its window can be read', main.ok, s.elements(main).slice(0, 1500))
 
-  const dialog = await s.use('ui.act', { elementId: '?', action: 'invoke', label: 'New Cabinet' })
-  s.check('New Cabinet opens a dialog and the answer brings its fields', dialog.ok && dialog.verified && /height/i.test(s.elements(dialog)), s.elements(dialog))
+  const dialog = await s.use('ui.act', { elementId: '?', action: 'invoke', label: 'New' })
+  s.check('the button New opens the dialog and the answer brings its fields', dialog.ok && dialog.verified && /height/i.test(s.elements(dialog)), s.elements(dialog))
   const list = await s.use('window.list', {})
   s.check('the dialog is in the list of windows', /New Cabinet/.test(String(list.data)), list.data)
   for (const window of ['active', 'New Cabinet', 'PolyBoard']) {
     const read = await s.use('ui.read', { window })
     s.check(`ui.read("${window}") sees the fields`, read.ok && /height/i.test(s.elements(read)))
   }
-  for (const [label, value] of [['Height', '275'], ['Width', '90']] as const) {
+  for (const [label, value] of [['Height', '241'], ['Width', '83']] as const) {
     const r = await s.use('ui.act', { elementId: '?', action: 'setValue', value, label })
     s.check(`${label} is ${value}, read back from the dialog`, r.ok && r.verified, r.data)
   }
   const after = await s.use('ui.read', {})
-  s.check('both values stand in the dialog together', /height"? = "275/i.test(s.elements(after)) && /width"? = "90/i.test(s.elements(after)), s.elements(after))
+  s.check('both values stand in the dialog together', /height"? = "241/i.test(s.elements(after)) && /width"? = "83/i.test(s.elements(after)), s.elements(after))
 } catch (e) {
   s.check('run', false, String(e))
 } finally {

@@ -32,6 +32,24 @@ describe('a picture becomes elements', () => {
     expect(field(nodes, 'Width')?.elementId).toBe('e2')
     expect(nodes.filter((n) => n.role === 'edit')).toHaveLength(5)
   })
+  it('a list that draws its rows itself: PolyBoard 7 keeps the sizes of a cabinet in one', () => {
+    const list: SeenNode = { elementId: 'p', role: 'list', name: 'PropertyList', enabled: true, bounds: { x: 12, y: 188, width: 300, height: 502 }, actions: [] }
+    const buttons = Array.from({ length: 9 }, (_, i): SeenNode => ({ elementId: `b${i}`, role: 'button', name: `View ${i}`, enabled: true, bounds: { x: 340 + 22 * i, y: 50, width: 20, height: 20 }, actions: ['invoke'] }))
+    expect(needsPixels(root(927, 739, buttons))).toBe(false)
+    expect(needsPixels(root(927, 739, [...buttons, list]))).toBe(true)
+    const nodes = look('propertyList', [...buttons, list])
+    expect(['Height', 'Width', 'Depth', 'الارتفاع'].map((l) => field(nodes, l)).map((n) => [n?.role, n?.value, n?.unit])).toEqual([['edit', '275.00 cm', 'cm'], ['edit', '90.00 cm', 'cm'], ['edit', '60.00 cm', 'cm'], ['edit', '275.00 cm', 'cm']])
+    expect(field(nodes, 'Height')!.bounds.x).toBeGreaterThan(100)
+    expect(field(nodes, 'Back Positioning')?.value).toBe('Inner')
+    expect(nodes.filter((n) => n.name === 'Present')).toHaveLength(1)
+    expect(nodes.find((n) => n.name === 'Reference Dimensions')?.role).toBe('text')
+    expect(wordingFor('275', field(nodes, 'Height')!)).toBe('275')
+    expect(wordingFor('2750 mm', field(nodes, 'Height')!)).toBe('275')
+    // After Tab the next row is open for typing, and the program shows that one field.
+    const open: SeenNode = { elementId: 'open', role: 'edit', name: '', value: '90.00 cm', enabled: true, bounds: { x: 109, y: 241, width: 202, height: 13 }, actions: ['setValue'] }
+    const typing = look('propertyList', [...buttons, { ...list, children: [open] }])
+    expect(['Height', 'Width', 'Depth'].map((l) => field(typing, l)?.value)).toEqual(['275.00 cm', '90.00 cm', '60.00 cm'])
+  })
   it('a unit beside a field is its unit, not its name', () => {
     const line = (text: string, x: number, y: number, width: number): SeenLine => ({ text, bounds: { x, y, width, height: 14 } })
     const nodes = flat(combine(root(400, 200), [line('Height', 10, 23, 40), line('mm', 206, 23, 20), line('Width (cm):', 10, 63, 60)], [{ bounds: { x: 100, y: 20, width: 100, height: 20 }, shade: 255 }, { bounds: { x: 100, y: 60, width: 100, height: 20 }, shade: 255 }], (r, n) => r + n))

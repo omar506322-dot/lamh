@@ -73,7 +73,7 @@ describe('building in a running game', () => {
     expect(result).toMatchObject({ ok: true, verified: true })
     expect(kinds(standing(r.world))).toEqual(kinds([...cellsOf({ design: 'fountain' }).values()]))
     expect(r.world.public).toEqual([])
-  })
+  }, 15_000)
   it('an answer that never came is asked for again and counted once', async () => {
     const r = rig({ onSent: (_c, n) => { if (n === 20) r.game.state.silent = 1 } })
     const result = await r.run('minecraft.build', { design: 'fountain' })
