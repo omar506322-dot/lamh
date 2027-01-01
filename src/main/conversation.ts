@@ -7,6 +7,7 @@ import { knowledgeFor } from './knowledge'
 import { addressee, readApproval, tokenize, type LiveIntentEngine } from './nlu'
 import type { Orchestrator } from './orchestrator'
 import { isBlind } from './brain/sense'
+import { needsEyes, readForm } from './brain/form'
 import { withoutStarted } from './brain/levels'
 import { FIND_TOOL, USE_TOOL, voiceToolsFor, voiceToolCall } from './brain/voice-tools'
 
@@ -231,7 +232,22 @@ export function createConversation({ bus, engine, orchestrator, registry, brain,
       }
       return orchestrator.run({ tool, args, taskId: mine.taskId, origin })
     }
-    brain.run({ text, context: context(), background: knowledgeFor(text, activeApp), signal, onText, runTool })
+    /** Sizes and buttons that were said in full need no model, only hands. false: somebody has to look and think after all. */
+    const byHand = async (): Promise<boolean> => {
+      const moves = resumed || !registry.get('ui.act') ? null : readForm(text, activeApp)
+      if (!moves) return false
+      const results: string[] = []
+      for (const move of moves) {
+        const r = await runTool('ui.act', move)
+        if (signal.aborted) return true
+        if (!r.ok && needsEyes(r.error)) return false
+        results.push(r.summary)
+        if (!r.ok) break
+      }
+      onText(results.join(' '))
+      return true
+    }
+    byHand().then((finished) => { if (!finished && !signal.aborted) return brain.run({ text, context: context(), background: knowledgeFor(text, activeApp), signal, onText, runTool }) })
       .catch((e: unknown) => {
         if (signal.aborted) return
         const message = e instanceof Error ? e.message : String(e)

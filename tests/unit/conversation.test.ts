@@ -67,7 +67,7 @@ function setup(options: { brain?: BrainPort['run']; provider?: 'local' | 'gemini
     return utteranceId
   }
   const answer = (tool: ToolName, fn: (args: any) => ToolResult | null) => { answers.set(tool, fn) }
-  return { told, answer, bus, calls, slow, said, speaker, run, steer, orchestrator, conversation, machine, speak, voice, notify, toolResult, names: () => calls.map((c) => c.tool) }
+  return { registry, told, answer, bus, calls, slow, said, speaker, run, steer, orchestrator, conversation, machine, speak, voice, notify, toolResult, names: () => calls.map((c) => c.tool) }
 }
 
 describe('conversation', () => {
@@ -271,5 +271,30 @@ describe('conversation', () => {
     t.conversation.text('شو رأيك نشتغل على موقع جديد؟')
     await tick(5)
     expect(t.said).toEqual(['هذا النموذج مدفوع، ووضع المجاني فقط شغّال.'])
+  })
+})
+
+describe('sizes said in full', () => {
+  const withForm = (result: (args: { label: string }) => ToolResult) => {
+    const t = setup()
+    const filled: unknown[] = []
+    t.registry.register(implement('ui.act', { run: async (args: never) => { filled.push(args); return result(args) } } as never))
+    t.conversation.setActiveApp('PolyBoard 7.09a')
+    return { ...t, filled }
+  }
+  it('are filled in at once, without the model', async () => {
+    const t = withForm(({ label }) => ({ ok: true, verified: true, summary: `${label}.` }))
+    await t.speak('حط الارتفاع 275 والعرض 90')
+    await tick(50)
+    expect(t.filled).toEqual([{ action: 'setValue', label: 'Height', value: '275' }, { action: 'setValue', label: 'Width', value: '90' }])
+    expect(t.run).not.toHaveBeenCalled()
+    expect(t.said).toEqual(['Height. Width.'])
+  })
+  it('go to the model when the window has no such field', async () => {
+    const t = withForm(() => ({ ok: false, verified: false, summary: 'لم أجد.', error: 'no element with this label' }))
+    await t.speak('حط الارتفاع 275 والعرض 90')
+    await tick(50)
+    expect(t.filled).toHaveLength(1)
+    expect(t.run).toHaveBeenCalledTimes(1)
   })
 })

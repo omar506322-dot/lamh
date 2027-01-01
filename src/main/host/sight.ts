@@ -234,8 +234,24 @@ function almost(a: string, b: string): boolean {
   return row[b.length]! <= most
 }
 
+/** What the same field or button is called in programs of another language. */
+const SAME = [['height', 'الارتفاع', 'hauteur', 'höhe'], ['width', 'العرض', 'largeur', 'breite'], ['depth', 'العمق', 'profondeur', 'tiefe'], ['thickness', 'السماكة', 'épaisseur'], ['length', 'الطول', 'longueur', 'länge'], ['name', 'الاسم', 'nom'], ['material', 'المادة', 'matériau'], ['quantity', 'الكمية', 'العدد', 'quantité'], ['ok', 'موافق', 'حسناً'], ['cancel', 'إلغاء الأمر', 'إلغاء', 'annuler', 'abbrechen'], ['apply', 'تطبيق', 'appliquer'], ['next', 'التالي', 'suivant'], ['back', 'السابق', 'رجوع'], ['yes', 'نعم'], ['no', 'لا'], ['save', 'حفظ'], ['close', 'إغلاق'], ['open', 'فتح'], ['search', 'بحث']]
+/** A model repeats the line it read: Edit "Height". */
+const bare = (label: string): string => /^[\p{L} ]{3,20}\s*["«“]([^"»”]+)["»”]$/u.exec(label.trim())?.[1] ?? label
+function otherNames(label: string): string[] {
+  const wanted = compact(label)
+  return SAME.find((group) => group.some((name) => [compact(name), compact(name).replace(/^ال/, '')].includes(wanted)))?.filter((name) => compact(name) !== wanted) ?? []
+}
+
 /** The elements a visible label means, best first. More than one equally good hit with different names is a question. */
 export function findByLabel(label: string, nodes: SeenNode[], action: string): { best: SeenNode | null; rivals: SeenNode[] } {
+  const said = bare(label)
+  let hit = findNamed(said, nodes, action)
+  for (const name of hit.best ? [] : otherNames(said)) if ((hit = findNamed(name, nodes, action)).best) break
+  return hit
+}
+
+function findNamed(label: string, nodes: SeenNode[], action: string): { best: SeenNode | null; rivals: SeenNode[] } {
   const wanted = compact(label)
   if (!wanted) return { best: null, rivals: [] }
   const wantedWords = fold(label).split(/[^\p{L}\p{N}]+/u).filter(Boolean)

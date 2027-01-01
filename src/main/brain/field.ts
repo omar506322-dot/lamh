@@ -1,10 +1,10 @@
 /** The numbers of a request belong to fields. A small model writes the width into the height, or types into nothing. */
 import { parseNumber, tokenize } from '../nlu/normalize'
 
-const FIELDS = { width: /^(?:ال|بال|وال|لل|و|ب)?عرض(?:ها|ه|و)?$|^width$/, height: /^(?:ال|بال|وال|لل|و|ب)?(?:ارتفاع|علو)(?:ها|ه|و)?$|^height$/, depth: /^(?:ال|بال|وال|لل|و|ب)?عمق(?:ها|ه|و)?$|^depth$/ }
-type Field = keyof typeof FIELDS
+const FIELDS = { width: /^(?:ال|بال|وال|لل|و|ب)?عرض(?:ها|ه|و)?$|^width$/, height: /^(?:ال|بال|وال|لل|و|ب)?(?:ارتفاع|علو)(?:ها|ه|و)?$|^height$/, depth: /^(?:ال|بال|وال|لل|و|ب)?عمق(?:ها|ه|و)?$|^depth$/, thickness: /^(?:ال|بال|وال|لل|و|ب)?(?:سماكه|سمك|سماكت)(?:ها|ه|و)?$|^thickness$/, length: /^(?:ال|بال|وال|لل|و|ب)?طول(?:ها|ه|و)?$|^length$/ }
+export type Field = keyof typeof FIELDS
 const NAMES = Object.keys(FIELDS) as Field[]
-const fieldOf = (word: string): Field | undefined => NAMES.find((f) => FIELDS[f].test(word))
+export const fieldOf = (word: string): Field | undefined => NAMES.find((f) => FIELDS[f].test(word))
 
 /** "الارتفاع 275 والعرض 90" → height 275, width 90. Only a number close behind the name belongs to it. */
 export function sizesIn(request: string): Partial<Record<Field, number>> {
