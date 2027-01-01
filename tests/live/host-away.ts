@@ -19,6 +19,8 @@ Add-Type 'using System; using System.Runtime.InteropServices; public class Idle 
 export function busy(): string | null {
   const out = spawnSync('powershell.exe', ['-NoProfile', '-Command', '-'], { input: `${PROBE}\n`, encoding: 'utf8', windowsHide: true }).stdout.trim().split('\n').at(-1) ?? ''
   const [idle, games] = out.split('|')
+  // Behind the lock screen nothing can be seen or pressed.
+  if (/LogonUI\.exe/i.test(spawnSync('tasklist', ['/fi', 'imagename eq LogonUI.exe', '/nh'], { encoding: 'utf8', windowsHide: true }).stdout)) return 'the screen is locked'
   if (!(Number(idle) >= IDLE_SECONDS)) return `the user was active ${idle} s ago`
   if (games?.trim()) return `a game is running: ${games.trim()}`
   return freemem() < 3 * 2 ** 30 ? 'less than 3 GB of memory is free' : null
