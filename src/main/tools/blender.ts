@@ -549,7 +549,7 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
     const { dirty, file } = s.state
     if (!dirty) await rm(keep, { force: true }).catch(() => {})
     if (disposed || (!dirty && !file)) {
-      health(false, 'Blender مسكّر')
+      health(false, 'Blender مغلق')
       return null
     }
     let copy: string | null = null
@@ -564,7 +564,7 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
       }
     }
     const how = s.closing ? 'أُغلق' : 'توقف فجأة'
-    const message = !dirty ? 'Blender مسكّر' : copy ? `Blender ${how} وفيه عمل غير محفوظ. حفظت نسخة منه، وسأعيدها حين نفتحه.` : `Blender ${how} وفيه عمل غير محفوظ، ولم أجد نسخة منه.`
+    const message = !dirty ? 'Blender مغلق' : copy ? `Blender ${how} وفيه عمل غير محفوظ. حفظت نسخة منه، وسأعيدها حين نفتحه.` : `Blender ${how} وفيه عمل غير محفوظ، ولم أجد نسخة منه.`
     health(false, message)
     if (dirty && !s.asked) bus.emit('voice', { type: 'assistant_text', text: message, done: true, at: Date.now() })
     return { file, unsaved: dirty, copy, crashed: !s.closing }
@@ -572,7 +572,7 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
 
   /** The file to open instead of an empty scene, and what the user is told about it. */
   async function restore(before: Lost, instead: boolean): Promise<{ file?: string; news: string }> {
-    const how = before.crashed ? 'توقف فجأة' : 'كان مسكّر'
+    const how = before.crashed ? 'توقف فجأة' : 'كان مغلقاً'
     const saved = before.file && existsSync(before.file) ? before.file : undefined
     if (before.unsaved && before.copy) {
       // Its own new file in the user's folder: the project on disk stays as they last saved it.

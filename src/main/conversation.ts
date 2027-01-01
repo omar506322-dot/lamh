@@ -60,6 +60,8 @@ const RECHECK_MS = 270
 /** News older than this is no longer worth saying. */
 const NEWS_TTL_MS = 12_000
 const MAX_TURNS = 12
+/** Somebody who thinks for a moment in the middle of a sentence goes on within this time. */
+const GOES_ON_MS = 2500
 
 interface Turn { controller: AbortController; taskId?: string }
 interface Question { tool: string; args: Record<string, unknown>; at: number; /** "احفظ التغييرات؟": yes saves, no does not. */ saving?: boolean }
@@ -123,6 +125,8 @@ export function createConversation({ bus, engine, orchestrator, registry, brain,
   const latest = new Map<string, Task>()
   /** "قصدك PolyBoard؟" waiting for a yes. */
   let question: Question | null = null
+  /** The last sentence, in case the next one is its other half. */
+  let half: { text: string; at: number; did: string[]; ours: boolean; turn: Turn | null } | null = null
   let askedAt = -Infinity
   let actedAt = -Infinity
   /** What the running or last utterance says so far, for judging what a cloud model makes of it. */
@@ -184,11 +188,35 @@ export function createConversation({ bus, engine, orchestrator, registry, brain,
     return true
   }
 
+  /** What the running sentence has already started. */
+  const done: string[] = []
+  const nameOf = (i: LiveIntent): string[] => (i.kind === 'action' ? [`${i.tool} ${JSON.stringify(i.args)}`] : i.kind === 'delegate' ? [] : [i.kind])
+  /** "طير ..." and after a breath "... لمكان فاضي": what makes no sense alone is read together with what was said just before. */
+  function together(id: string, text: string, intents: LiveIntent[]): LiveIntent[] | null {
+    const before = half
+    half = null
+    if (!before || speechAt - before.at > GOES_ON_MS || done.length || intents.some((i) => i.kind !== 'delegate')) return null
+    const whole = `${before.text} ${text}`
+    const all = engine.onFinal(`${id}+`, whole)
+    const more = all.filter((i) => i.kind === 'action' && !before.did.includes(nameOf(i)[0]!))
+    if (more.length && !all.some((i) => i.kind === 'delegate')) {
+      // The model was still thinking about the first half.
+      if (before.turn && turn === before.turn) before.turn.controller.abort()
+      return more
+    }
+    // Neither half was a request by itself, but the whole is one.
+    const rest = all.find((i) => i.kind === 'delegate')
+    return rest && !before.ours && !meantForUs(text).addressed && meantForUs(whole).addressed ? [rest] : null
+  }
+
   /** false: a finished sentence that was not meant for LAMH. */
   function hear(id: string, text: string, final: boolean): boolean {
     if (final && answered(id, text)) return true
     const started = performance.now()
-    const intents = final ? engine.onFinal(id, text) : engine.onPartial(id, text)
+    let intents = final ? engine.onFinal(id, text) : engine.onPartial(id, text)
+    const spoken = final && !isTyped(id) && !cloud()
+    const joined = spoken ? together(id, text, intents) : null
+    if (joined) intents = joined
     if (intents.length) metric('intent.ms', performance.now() - started)
     let ours = true
     for (const intent of intents) {
@@ -197,10 +225,13 @@ export function createConversation({ bus, engine, orchestrator, registry, brain,
       // Commands are strict enough by themselves; what is left for the brain may be a video or somebody else in the room.
       // A lone "أوكي" out of a video presses nothing.
       if (intent.kind === 'action' && intent.tool === 'ui.answer' && intent.args.ifAsked && !isTyped(id) && (pcSound?.() ?? 0) > 0.02) { ours = false; continue }
-      if (intent.kind === 'delegate' && !isTyped(id) && !meantForUs(text).addressed) { ours = false; continue }
+      if (intent.kind === 'delegate' && !isTyped(id) && !joined && !meantForUs(text).addressed) { ours = false; continue }
       bus.emit('intent', intent)
       if (!orchestrator.handleIntent(intent)) think(intent as Extract<LiveIntent, { kind: 'delegate' }>)
     }
+    if (spoken && !joined && !intents.some((i) => i.kind === 'interrupt')) half = { text, at: now(), did: [...done.splice(0), ...intents.flatMap(nameOf)], ours, turn }
+    else if (final) done.length = 0
+    else done.push(...intents.flatMap(nameOf))
     return ours || intents.length > 1
   }
 

@@ -27,6 +27,7 @@ function hear(app: string, text: string): { all: LiveIntent[]; done: string[]; a
 it.each([
   [CHROME, 'افتح بولي بورد لا سكره', ['app.open {"name":"PolyBoard"}', 'app.close {"name":"PolyBoard"}']],
   [CHROME, 'افتح بولي بورد وسكره', ['app.open {"name":"PolyBoard"}', 'app.close {"name":"PolyBoard"}']],
+  [CHROME, 'سكرتي لانشر افتح بوليبورد', ['app.close {"name":"TLauncher"}', 'app.open {"name":"PolyBoard"}']],
   [CHROME, 'سكر كله', ['app.close {"name":"all"}']],
   [CHROME, 'افتح الريل انجن', ['unreal.open {}']],
   [CHROME, 'كبّر الصوت', ['input.hotkey {"keys":["volumeup"],"times":6}']],

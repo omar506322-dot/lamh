@@ -142,7 +142,9 @@ export function createLiveIntentEngine({ now, hasTool, programs }: EngineOptions
     return `${id}:${name}#${n}`
   }
 
-  function process(id: string, text: string, final: boolean): LiveIntent[] {
+  function process(id: string, said: string, final: boolean): LiveIntent[] {
+    // "سكر تي لانشر" is written as "سكرتي لانشر".
+    const text = said.replace(/(سكر|سكّر|افتح|شغل|شغّل)تي لا?(?=نشر)/g, '$1 تي لا')
     const u = open(id)
     if (u.done) return []
     if (final) u.done = true
