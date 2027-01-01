@@ -99,6 +99,8 @@ export function beforeBuild(t: readonly Token[], from: number, end: number): num
 
 /** `from` is the word after the verb, or the first word when there is no verb the grammar knows. */
 export function minecraft(t: readonly Token[], from: number, end: number, head: MinecraftHead, text: string, inGame: boolean): MinecraftCommand[] | null {
+  // "ابنِ قلعة": elsewhere the same letters are somebody's son.
+  if (!head.lemma && /^(?:ابن|ابنلي|شيد|شيدلي)$/.test(t[from]?.n ?? '')) { from++; head = { ...head, lemma: 'make' } }
   // Where the game was named adds nothing more once it is known.
   let named = false
   const words: Token[] = []
@@ -113,6 +115,7 @@ export function minecraft(t: readonly Token[], from: number, end: number, head: 
     words.push(t[i]!)
   }
   if (!named && !inGame) return null
+  if (words[0]?.n === 'تراجع' && words[1]?.n === 'عن' && (BUILDING.match(words, 2) ?? DESIGN.match(words, 2))?.len === words.length - 2) return [{ tool: 'minecraft.undo', args: {}, lemma: 'make' }]
   // Another program in the same sentence, or a word in quotation marks, is not for this table.
   if (words.some((w, i) => w.quoted || L.APPS.match(words, i))) return null
   const w = new Words(words, text)

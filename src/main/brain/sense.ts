@@ -155,14 +155,17 @@ export function onlyProgram(request: string): boolean {
 const COMMITS = /(?:^|[^\p{L}])(?:ok|apply|create|export|save|finish|confirm|submit|موافق|حسنا|تطبيق|حفظ|إنشاء|تصدير)(?=$|[^\p{L}])/iu
 const TO_COMMIT = words('اوكي|اوك|موافق|احفظ|حفظ|خزن|طبق|خلص|انهي|اكسبورت|تصدير|صدر|اكد|اكبس|كبس|اضغط|انقر|دوس|سكر|جديد|اعمل|سوي|ساوي|انشئ|ضيف|export|save|ok|apply|create|new|make|add')
 const RELATIVE = words('زيد|نقص|قلل|كبر|صغر|ضعف|نص|اكثر|اقل|زيادة|اطول|اقصر|اعرض|ضيق|وسع|نفس|مثل|زي|متل|more|less|same|double|half')
+const SAVES = words('احفظ|احفظه|احفظها|احفظلي|حفظ|الحفظ|واحفظ|خزن|سيف|save')
 const NAMES = words('سمي|سميه|اسم|اكتب|اختار|اختر|نوع|طريقة|خيار|صيغة|لون|مادة|name|type|choose|select|write')
 /**
  * "Do what was asked and nothing more", held by rule: a small model likes to fill in the other fields as well and to press
  * OK at the end. Returns what to tell the model, or null.
  */
 export function unasked(tool: string, args: Record<string, unknown>, request: string): string | null {
-  if (tool !== 'ui.act') return null
   const said = normalize(request)
+  // "اطبع المشروع" is Ctrl+P; saving over a project is not for the model to decide.
+  if (tool === 'input.hotkey' && Array.isArray(args.keys) && args.keys.map((k) => String(k).toLowerCase()).sort().join('+') === 'ctrl+s') return SAVES.test(said) ? null : 'Not pressed: Ctrl+S saves the file, and the user did not ask for that. Printing is Ctrl+P.'
+  if (tool !== 'ui.act') return null
   const tokens = tokenize(request)
   const numbers = tokens.flatMap((_, i) => parseNumber(tokens, i)?.value ?? [])
   if (args.action === 'invoke') return (numbers.length || NAMES.test(said)) && COMMITS.test(String(args.label ?? '')) && !TO_COMMIT.test(said) ? 'Not pressed: the user asked for the values only and may want to check them first. Leave the window open; you are done if every value is in.' : null

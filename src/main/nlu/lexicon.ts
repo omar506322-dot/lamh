@@ -25,7 +25,9 @@ export class Lexicon<T> {
     const token = tokens[i]
     if (!token || i >= end || token.punct) return null
     let best: Match<T> | null = null
-    const forms = this.clitics ? nounForms(token.n) : [{ stem: token.n, conj: false, prep: '', def: false }]
+    const plain = this.clitics ? nounForms(token.n) : [{ stem: token.n, conj: false, prep: '', def: false }]
+    // "عالماً جديداً" in standard Arabic is "عالم جديد".
+    const forms = this.clitics ? [...plain, ...plain.flatMap((f) => (/^.{3,}ا$/.test(f.stem) ? [{ ...f, stem: f.stem.slice(0, -1) }] : []))] : plain
     for (const form of forms) {
       for (const entry of this.index.get(form.stem) ?? []) {
         const len = entry.rest.length + 1
@@ -400,7 +402,7 @@ export const INTERRUPTS = new Lexicon<InterruptWord>([
   [I('pause'), 'استنى|استني|استنا|استنه|استن|تستنى|استناني|استنى علي|اصبر|اصبري|صبر|صبرك|اصبر علي|لحظة|لحظه|لحظات|لحظة وحدة|ثانية|ثانيه|ثواني|دقيقة|دقيقه|انتظر|انتظري|انتظرني|انطر|نطر|انطرني|تريا|ترياني|اتريا|مهلا|على مهلك|شوي شوي|وقف شوي|وقف لحظة|wait|hold on|pause|one second|one moment|wait a second|wait a minute|just a second|hang on'],
   [I('cancel'), 'ألغ|ألغي|الغيها|الغيه|الغها|الغه|كنسل|كنسلي|كنسلها|كنسله|انسى الموضوع|انسى الموضوع كله|سيبك منها|سيبك منه|فكك منها|هونت|بطلت|cancel|cancel it|cancel that|never mind|nevermind|forget it'],
   [I('undo', false), 'ارجع|ارجعي|رجع'],
-  [I('undo'), 'ارجع خطوة|ارجع خطوه لورا|ارجع حطوة|ارجع حطوة لورة|ارجع خطوة لورة|ارجع لورا|ارجع زي ما كان|ارجع زي ما كانت|رجعها|رجعه|رجعها زي ما كانت|رجعه زي ما كان|رجع زي ما كان|رجعها زي أول|تراجع عن آخر خطوة|تراجع عن الخطوة الأخيرة|ارجع عن آخر خطوة|تراجع|تراجعي|undo|undo that|go back'],
+  [I('undo'), 'تراجع|تراجع خطوة|تراجع عن ذلك|تراجع عن هذا|تراجع عنه|تراجع عنها|تراجع عن آخر خطوة|تراجع عن البناء|ارجع خطوة|ارجع خطوه لورا|ارجع حطوة|ارجع حطوة لورة|ارجع خطوة لورة|ارجع لورا|ارجع زي ما كان|ارجع زي ما كانت|رجعها|رجعه|رجعها زي ما كانت|رجعه زي ما كان|رجع زي ما كان|رجعها زي أول|تراجع عن آخر خطوة|تراجع عن الخطوة الأخيرة|ارجع عن آخر خطوة|تراجع|تراجعي|undo|undo that|go back'],
   [I('takeover'), 'اترك التحكم|اترك لي التحكم|اتركلي التحكم|سيب التحكم|سيبلي التحكم|أعطني التحكم|اعطيني التحكم|عطني التحكم|عطيني التحكم|هات التحكم|اديني التحكم|خلي التحكم الي|اترك الماوس|سيب الماوس|هات الماوس|عطني الماوس|اعطني الماوس|اعطيني الماوس|اديني الماوس|خليني أنا|انا بكمل|انا بكملها|هد الماوس|give me control|let me drive|i got it|let me do it'],
   [I('replan'), 'غير الخطة|غيري الخطة|بدل الخطة|خطة ثانية|خطة تانية|غيرت رأيي|change the plan|change of plan'],
   [I('resume'), 'كمل|كملي|كملها|كمله|اكمل|أكمل|أكملي|تابع|تابعي|استمر|استمري|واصل|واصلي|كمل شغلك|كمل شغل|خذ التحكم|خد التحكم|امسك التحكم|continue|resume|go on|keep going|carry on|take control']
