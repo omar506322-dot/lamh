@@ -14,7 +14,45 @@ sealed class OcrService
 
     public static string[] Languages() => [.. OcrEngine.AvailableRecognizerLanguages.Select(l => l.LanguageTag)];
 
-    public List<OcrLine> Read(Picture picture, string[]? languages)
+    /// <summary>Where the application keeps the text recognition models; without them Windows' own recogniser is used.</summary>
+    public static string? ModelFolder { get; set; }
+
+    /// <summary>The models hold about 150 MB, which a PC that is used for something else gets back.</summary>
+    const int IdleMs = 180_000;
+
+    readonly ReaderWriterLockSlim _use = new();
+    readonly Timer _idle;
+    LineReader? _reader;
+    bool _broken;
+
+    public OcrService() => _idle = new Timer(_ => Release());
+
+    void Release()
+    {
+        _use.EnterWriteLock();
+        try { _reader?.Dispose(); _reader = null; } finally { _use.ExitWriteLock(); }
+    }
+
+    /// <summary>null when the models are missing or cannot be loaded.</summary>
+    List<OcrLine>? ReadWithModels(Picture picture)
+    {
+        if (_broken || !LineReader.Available(ModelFolder)) return null;
+        _use.EnterWriteLock();
+        try { _reader ??= new LineReader(ModelFolder!); }
+        catch (Exception e) when (e is not OutOfMemoryException) { _broken = true; Console.Error.WriteLine($"text recognition models: {e.Message}"); return null; }
+        finally { _use.ExitWriteLock(); }
+        _use.EnterReadLock();
+        try
+        {
+            return _reader?.Read(picture.Pixels, picture.Width, picture.Height)
+                .Select(l => new OcrLine(l.Text, l.Bounds with { X = l.Bounds.X + picture.Source.X, Y = l.Bounds.Y + picture.Source.Y }, OcrMerge.IsArabic(l.Text) ? "ar" : "en")).ToList();
+        }
+        finally { _use.ExitReadLock(); _idle.Change(IdleMs, Timeout.Infinite); }
+    }
+
+    public List<OcrLine> Read(Picture picture, string[]? languages = null) => ReadWithModels(picture) ?? ReadWithWindows(picture, languages);
+
+    public static List<OcrLine> ReadWithWindows(Picture picture, string[]? languages)
     {
         var engines = OcrEngine.AvailableRecognizerLanguages
             .Where(l => languages is null ? l.LanguageTag.StartsWith("ar") || l.LanguageTag.StartsWith("en") : languages.Any(w => l.LanguageTag.StartsWith(w.Split('-')[0], StringComparison.OrdinalIgnoreCase)))
@@ -105,9 +143,13 @@ static class OcrMerge
         return ordered;
     }
 
+    static bool IsArabicLetter(char c) => c is >= '\u0600' and <= '\u06FF' or >= '\u0750' and <= '\u077F' or >= '\uFB50' and <= '\uFEFC';
+
+    public static bool HasArabic(string text) => text.Any(IsArabicLetter);
+
     public static bool IsArabic(string text)
     {
-        int arabic = text.Count(c => c is >= '\u0600' and <= '\u06FF' or >= '\u0750' and <= '\u077F' or >= '\uFB50' and <= '\uFEFC');
+        int arabic = text.Count(IsArabicLetter);
         return arabic > 0 && arabic * 2 >= text.Count(char.IsLetterOrDigit);
     }
 

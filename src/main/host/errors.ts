@@ -8,10 +8,11 @@ const SENTENCES: Record<number, string> = {
   [HOST_ERRORS.staleEpoch]: 'توقفت عن التنفيذ.',
   [HOST_ERRORS.halted]: 'توقفت عن التنفيذ.',
   [HOST_EXTRA_ERRORS.cancelled]: 'توقفت عن التنفيذ.',
-  [HOST_ERRORS.notFound]: 'ما عاد موجوداً على الشاشة. أحتاج أقرأ النافذة من جديد.',
+  [HOST_ERRORS.notFound]: 'لم يعد موجوداً على الشاشة. أحتاج إلى قراءة النافذة من جديد.',
   [HOST_ERRORS.elevated]: 'هذه النافذة تعمل بصلاحية المسؤول، وويندوز يمنعني من التحكم بها.',
   [HOST_ERRORS.timeout]: 'البرنامج لا يستجيب الآن، ولا أعرف إن تم الطلب.',
   [HOST_EXTRA_ERRORS.protectedField]: 'هذا حقل كلمة مرور. اكتبها أنت، أنا لا ألمس كلمات المرور.',
+  [HOST_EXTRA_ERRORS.unknownKey]: 'لا أعرف زراً بهذا الاسم على لوحة المفاتيح.',
   [HOST_EXTRA_ERRORS.disconnected]: 'خدمة التحكم بويندوز متوقفة وتُعاد الآن. جرّب بعد لحظة.'
 }
 

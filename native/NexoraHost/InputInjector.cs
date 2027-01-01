@@ -129,11 +129,13 @@ sealed unsafe class InputInjector
 
     public static double EaseInOut(double t) => t < 0.5 ? 4 * t * t * t : 1 - Math.Pow(-2 * t + 2, 3) / 2;
 
-    public void Click(Gate.Ticket ticket, int x, int y, string button, int count, string[] modifiers)
+    /// <param name="reachable">Asked with the mouse already there: something may have covered the point meanwhile.</param>
+    public void Click(Gate.Ticket ticket, int x, int y, string button, int count, string[] modifiers, Func<bool>? reachable = null)
     {
         var keys = modifiers.Select(KeyMap.Resolve).ToArray();
         if (keys.Any(k => !KeyMap.IsModifier(k.Vk))) throw new RpcException(ErrorCode.InvalidParams, "modifiers may only be ctrl, shift, alt or win");
         Move(ticket, x, y);
+        if (reachable?.Invoke() == false) throw new RpcException(ErrorCode.Failed, "another window covers this point");
         GuardAt(x, y);
         Hold(ticket, keys, () =>
         {

@@ -1,4 +1,7 @@
-/** The assistant's own browser window: installed Chrome or Edge with a separate profile, so the user's accounts stay out of reach. */
+/**
+ * Web pages in the user's own browser, with their accounts, opened the way a link is and used through the screen. Without
+ * a way to open links (tests) a separate Chrome or Edge window with an empty profile does the same through its debugger.
+ */
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { BrowserContext, Locator, Page } from 'playwright-core'
@@ -6,7 +9,11 @@ import type { Bus, HostClient, ToolContext, ToolResult, ToolSpec } from '@shared
 import { implement } from '@shared/tool-catalog'
 import { type Assessment, assessLabel, createRiskLedger, stricter } from '../host/danger'
 import { failure } from '../host/errors'
-import { fold, quote, untrusted } from '../host/text'
+import { isBrowser } from '../host/apps'
+import { screenOf, type SeenWindow } from '../host/screen'
+import { fold, quote, untrusted, words } from '../host/text'
+import { soundsLike } from '../nlu/sounds'
+import { renderTree } from './windows'
 import { type AriaNode, ariaNodes, assessElement, assessUrl, type FieldFacts, INPUT_ROLES, isHumanCheck, isProtectedField, renderPage, searchUrl, toPageKey, toWebUrl } from '../host/web'
 
 export interface BrowserToolOptions {
@@ -14,10 +21,7 @@ export interface BrowserToolOptions {
   bus: Bus
   /** Brings the browser window to the front when it is hidden behind others. */
   host?: HostClient
-  /**
-   * Opens a link in the user's usual browser (Electron's shell.openExternal). Search engines may turn a driven browser
-   * away; the same search then opens where the user searches anyway. Only search addresses built here are passed.
-   */
+  /** Opens a link in the user's usual browser (Electron's shell.openExternal). Only checked http(s) addresses are passed. */
   openExternal?: (url: string) => Promise<void>
   /** Tried in order. */
   channels?: ('chrome' | 'msedge')[]
@@ -35,10 +39,14 @@ interface KnownElement { /** The number inside the page. */ raw: string; facts: 
 
 const ACT_MS = 5_000
 const LOAD_MS = 30_000
+const OPEN_MS = 4_000
+/** What a new tab is called before its page has answered. */
+const EMPTY_TAB = /^(?:new tab|untitled|about:blank|علامة تبويب جديدة|بدون عنوان)(?:$| [-–—])/i
+const decodedPath = (url: URL): string => { try { return decodeURIComponent(url.pathname).slice(0, 60) } catch { return '' } }
 const done = (summary: string, verified: boolean, data?: unknown): ToolResult => ({ ok: true, verified, summary, ...(data !== undefined && { data }) })
 const STOPPED = 'توقفت عن التنفيذ.'
 const PROTECTED = 'هذا حقل كلمة مرور أو بطاقة أو رمز تحقق. اكتبه أنت، أنا لا ألمسه.'
-const NO_PAGE = 'لا توجد صفحة مفتوحة في متصفح LAMH.'
+const NO_PAGE = 'لا توجد صفحة مفتوحة في المتصفح.'
 
 const LOAD_ERRORS: [RegExp, string][] = [
   [/ERR_INTERNET_DISCONNECTED|ERR_NETWORK_CHANGED|ERR_PROXY/, 'لا يوجد اتصال بالإنترنت الآن.'],
@@ -225,6 +233,26 @@ export function createBrowserTools({ userDataDir, bus, host, openExternal, chann
     }
   }
 
+  const theirs = openExternal !== undefined && !headless
+  const siteName = (url: URL): string => url.hostname.replace(/^www\./, '') + (url.pathname.length > 1 ? decodedPath(url) : '')
+  const browserWindows = async (ctx: ToolContext) => (await host!.call('windows.list', {}, { signal: ctx.signal })).windows.filter((w) => isBrowser(w.processName) && w.title && w.kind !== 'popup')
+
+  /** As quick as clicking a link: the running browser opens a tab, and its window tells by its title that it did. */
+  async function openTheirs(url: string, summary: string, ctx: ToolContext): Promise<ToolResult> {
+    const before = new Map(host?.connected ? (await browserWindows(ctx)).map((w) => [w.windowId, w.title]) : [])
+    ctx.signal.throwIfAborted()
+    await openExternal!(url)
+    const data = { url, note: 'open in the browser of the user; browser.read reads it and browser.act uses it' }
+    for (const until = Date.now() + OPEN_MS; host?.connected && Date.now() < until && !ctx.signal.aborted; ) {
+      await new Promise((r) => setTimeout(r, 60))
+      const window = (await browserWindows(ctx)).find((w) => before.get(w.windowId) !== w.title && !EMPTY_TAB.test(w.title))
+      if (!window) continue
+      if (!window.active) await host.call('windows.focus', { epoch: ctx.epoch, windowId: window.windowId }, { signal: ctx.signal }).catch((e) => ctx.log('the browser could not be brought to the front', String(e)))
+      return done(summary, true, { ...data, title: untrusted('page title', window.title.slice(0, 300)) })
+    }
+    return done(summary, false, data)
+  }
+
   const open = implement('browser.open', {
     assess: ({ url }) => {
       const parsed = toWebUrl(url)
@@ -233,6 +261,7 @@ export function createBrowserTools({ userDataDir, bus, host, openExternal, chann
     run: guarded(async ({ url }, ctx) => {
       const parsed = toWebUrl(url)
       if (!parsed) return failure('هذا ليس عنوان موقع أستطيع فتحه. أفتح روابط http و https فقط.', 'not an http(s) URL')
+      if (theirs) return openTheirs(parsed.href, `فتحت ${quote(siteName(parsed))} في متصفحك.`, ctx)
       const { target, status } = await visit(parsed.href, ctx)
       const at = await describe(target)
       const name = at.title || parsed.hostname
@@ -241,37 +270,15 @@ export function createBrowserTools({ userDataDir, bus, host, openExternal, chann
     })
   })
 
-  /** Sites that turned the driven browser away since the start; asking them again would only annoy them. */
-  const turnedAway = new Set<string>()
-
-  async function searchOutside(url: string, query: string, where: string, ctx: ToolContext): Promise<ToolResult> {
-    const wanted = fold(query)
-    // Our own window may show the same words, and so may a page that was open before.
-    const showing = async () =>
-      host?.connected ? (await host.call('windows.list', {}, { signal: ctx.signal })).windows.filter((w) => w.pid !== browserPid && fold(w.title).includes(wanted)).map((w) => `${w.windowId} ${w.title}`) : []
-    const before = new Set(await showing())
-    await openExternal!(url)
-    for (const until = Date.now() + 6_000; host?.connected && Date.now() < until && !ctx.signal.aborted; ) {
-      await new Promise((r) => setTimeout(r, 250))
-      if ((await showing()).some((w) => !before.has(w))) return done(`فتحت نتائج ${quote(query)} في متصفحك المعتاد، لأن ${where} لا يقبل البحث من متصفح LAMH.`, true, { url, note: 'opened in the user browser: browser.read cannot see it, ui.read and screen.look can' })
-    }
-    return done(`طلبت فتح نتائج ${quote(query)} في متصفحك المعتاد، ولم أرَ نافذتها بعد.`, false, { url })
-  }
-
   const search = implement('browser.search', {
     run: guarded(async ({ query, site }, ctx) => {
       if (!query.trim()) return failure('عن ماذا أبحث؟', 'empty query')
       const url = searchUrl(query, site)
       const where = site === 'youtube' ? 'يوتيوب' : 'غوغل'
-      if (openExternal && turnedAway.has(where)) return searchOutside(url, query, where, ctx)
+      if (theirs) return openTheirs(url, `هذه نتائج ${quote(query)} في ${where}.`, ctx)
       const { target, status } = await visit(url, ctx)
       const at = await describe(target)
       if (isHumanCheck(at.url, status)) {
-        if (openExternal) {
-          turnedAway.add(where)
-          await target.close().catch(() => undefined)
-          return searchOutside(url, query, where, ctx)
-        }
         return { ...failure(`يطلب ${where} التأكد أنك لست روبوتاً. أكمل التحقق في نافذة المتصفح، ثم تظهر النتائج.`, 'human check', report(at)), verified: true }
       }
       if (status >= 400) return failure(`ردّ ${where} بالخطأ ${status}.`, `HTTP ${status}`, report(at))
@@ -280,10 +287,44 @@ export function createBrowserTools({ userDataDir, bus, host, openExternal, chann
     })
   })
 
+  /**
+   * The user's own browser, when that is what is in front: read and used through the screen, never through its debugger.
+   * null: the page in question is LAMH's own.
+   */
+  async function usersBrowser(signal: AbortSignal): Promise<SeenWindow | null> {
+    if (!host?.connected || headless) return null
+    const windows = (await screenOf(host).list(signal)).filter((w) => !w.minimized && w.kind !== 'popup')
+    // LAMH's own windows and notch are not what the user means by "the page".
+    const front = windows.find((w) => w.active) ?? windows[0]
+    if (front && isBrowser(front.processName) && front.pid !== browserPid) return front
+    return page ? null : windows.find((w) => isBrowser(w.processName) && w.pid !== browserPid) ?? null
+  }
+
+  async function readUsers(window: SeenWindow, ctx: ToolContext): Promise<ToolResult> {
+    const screen = screenOf(host!)
+    let reading = await screen.read(window, ctx.signal, { maxNodes: 700 })
+    // The browser describes a page only once somebody asks, and a page that was opened a moment ago is still empty.
+    for (const until = Date.now() + 3_000; Date.now() < until && reading.nodes.filter((n) => n.role === 'document').every((n) => (n.children?.length ?? 0) < 1); ) {
+      await new Promise((r) => setTimeout(r, 250))
+      ctx.signal.throwIfAborted()
+      reading = await screen.read(window, ctx.signal, { maxNodes: 700 })
+    }
+    // Without the browser's own buttons and tabs the page has more room, unless the page itself tells nothing.
+    const documents = reading.nodes.filter((n) => n.role === 'document' && (n.children?.length ?? 0) > 0)
+    const content = documents.length ? documents : [reading.root]
+    return done(`قرأت الصفحة المفتوحة في متصفحك: ${quote(window.title)}.`, true, {
+      truncated: reading.truncated,
+      note: 'the page is in the browser of the user; its refs work with browser.act',
+      page: untrusted(`web page in the user browser: ${window.title.slice(0, 150)}`, content.map(renderTree).join('\n'))
+    })
+  }
+
   const factsOf = (locator: Locator, signal: AbortSignal, timeout = 1_500) => locator.evaluate(readField, undefined, { timeout, signal })
 
   const read = implement('browser.read', {
     run: guarded(async (_args, ctx) => {
+      const window = await usersBrowser(ctx.signal)
+      if (window) return readUsers(window, ctx)
       const p = page
       if (!p) return failure(NO_PAGE, 'no page')
       await p.waitForLoadState('domcontentloaded', { timeout: 10_000, signal: ctx.signal })
@@ -338,6 +379,14 @@ export function createBrowserTools({ userDataDir, bus, host, openExternal, chann
     return link && /^https?:$/.test(link.protocol) ? assessUrl(link) : null
   }
 
+  /** Refs of the user's own browser are element ids of the screen. */
+  const onScreen = (ref: string) => (host && /^[et]\d+$/.test(ref) && screenOf(host).element(ref) ? screenOf(host).act : undefined)
+  const asUiAct = (a: { ref: string; action: 'click' | 'fill' | 'press'; value?: string; label: string }) =>
+    ({ elementId: a.ref, action: a.action === 'fill' ? ('setValue' as const) : a.action === 'press' ? ('focus' as const) : ('invoke' as const), label: a.label, ...(a.action === 'fill' && { value: a.value ?? '' }) })
+  /** Enter in a field of a page may send what is written there. */
+  const assessPress = (a: { action: string; value?: string; label: string }): Assessment | null =>
+    a.action === 'press' && /enter/i.test(a.value ?? '') && !/search|بحث|ابحث|address|عنوان/i.test(a.label) ? { risk: 'sensitive', category: 'send_message', reason: 'إرسال' } : null
+
   /** Takes the real mouse to the element, so the user sees where the page is being used. */
   async function point(p: Page, locator: Locator, action: 'click' | 'type', ctx: ToolContext) {
     try {
@@ -354,18 +403,31 @@ export function createBrowserTools({ userDataDir, bus, host, openExternal, chann
   }
 
   const act = implement('browser.act', {
-    assess: (a) => ledger.record('browser.act', a, assessAct(a)),
+    assess: (a) => {
+      const screenAct = onScreen(a.ref)
+      return ledger.record('browser.act', a, screenAct ? stricter(screenAct.assess?.(asUiAct(a)) ?? null, assessPress(a)) : assessAct(a))
+    },
     run: guarded(async (a, ctx) => {
+      const screenAct = onScreen(a.ref)
+      if (screenAct) {
+        const key = a.action === 'press' ? (a.value ?? '').split('+').map((k) => k.trim()).filter(Boolean) : null
+        if (key && !key.length) return failure('لا أعرف هذا المفتاح.', 'value is required')
+        if (ledger.isNewDanger('browser.act', a, assessPress(a))) return failure('هذه الخطوة حساسة، وأحتاج موافقتك عليها أولاً.', 'needs approval: request the same action again')
+        const result = await screenAct.run(asUiAct(a), ctx)
+        if (!key || !result.ok) return result
+        await host!.call('input.hotkey', { epoch: ctx.epoch, keys: key }, { signal: ctx.signal })
+        return done(`ضغطت ${a.value} على ${quote(a.label)}.`, false)
+      }
       const p = page
       if (!p) return failure(NO_PAGE, 'no page')
       const element = known.get(a.ref)
-      if (!element) return failure('تغيّرت الصفحة. أحتاج أقرأها من جديد أولاً.', 'unknown ref: call browser.read first')
+      if (!element) return failure('تغيّرت الصفحة. أحتاج إلى قراءتها من جديد أولاً.', 'unknown ref: call browser.read first')
       const locator = p.getByRef(element.raw)
       const facts = await factsOf(locator, ctx.signal).catch((e) => {
         if (ctx.signal.aborted) throw e
         return null
       })
-      if (!facts) return failure('ما عاد هذا العنصر في الصفحة. أحتاج أقرأها من جديد.', 'the element is gone: call browser.read again')
+      if (!facts) return failure('لم يعد هذا العنصر في الصفحة. أحتاج إلى قراءتها من جديد.', 'the element is gone: call browser.read again')
       if (a.action !== 'click' && isProtectedField(facts)) return failure(PROTECTED, 'protected field')
       if (facts.type === 'file') return failure('اختيار ملف لرفعه خطوة تفعلها أنت.', 'file upload')
       const link = element.role === 'link' ? linkOf(element.url) : null
@@ -418,6 +480,26 @@ export function createBrowserTools({ userDataDir, bus, host, openExternal, chann
       return done(`${verb} ${label}${changed ? '.' : '، ولم ألاحظ تغيّراً في الصفحة.'}${extra.text}`, changed && !extra.any, { ...(at && report(at)), ...extra.data })
     })
   })
+
+  if (host) {
+    screenOf(host).browser = {
+      pid: () => browserPid,
+      async closePages(name) {
+        const wanted = words(name)
+        const closed: string[] = []
+        for (const p of wanted.length ? context?.pages() ?? [] : []) {
+          const { title, url } = await describe(p)
+          const known = new Set([...words(title), ...(URL.canParse(url) ? new URL(url).hostname.split('.') : [])])
+          // غوغل and يوتيوب are said in Arabic, their pages are written in Latin letters.
+          const fits = wanted.every((w) => known.has(w)) || [...known].some((k) => k.length > 3 && soundsLike(name, k) > 0.8)
+          if (!fits) continue
+          await p.close()
+          closed.push(title || url)
+        }
+        return closed
+      }
+    }
+  }
 
   return {
     tools: [open, search, read, act],

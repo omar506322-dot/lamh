@@ -106,7 +106,7 @@ export function createFileTools({ host, trash, openPath, roots }: FileToolOption
   const info = (path: string) => stat(path).catch(() => null)
 
   const REASONS: Record<string, string> = {
-    EACCES: 'ليس عندي صلاحية على هذا المكان.',
+    EACCES: 'لا أملك صلاحية على هذا المكان.',
     EPERM: 'ويندوز لم يسمح بذلك. قد يكون الملف مفتوحاً في برنامج آخر.',
     EBUSY: 'الملف مفتوح في برنامج آخر الآن.',
     ENOSPC: 'القرص ممتلئ.',
@@ -153,7 +153,7 @@ export function createFileTools({ host, trash, openPath, roots }: FileToolOption
       const title = spaced(basename(path, isFolder ? '' : extname(path)))
       for (const until = Date.now() + 8_000; Date.now() < until && !ctx.signal.aborted; ) {
         await new Promise((r) => setTimeout(r, 200))
-        const shown = (await windows()).find((w) => (title.trim() && spaced(w.title).includes(title)) || (!before.has(w.windowId) && isFolder && w.processName.toLowerCase() === 'explorer'))
+        const shown = (await windows()).find((w) => (title.trim() && spaced(w.title).includes(title)) || (!before.has(w.windowId) && isFolder && w.title && w.processName.toLowerCase() === 'explorer'))
         if (shown) return done(`فتحت ${quote(basename(path) || path)}.`, true, { path, window: shown })
       }
       return done(`طلبت من ويندوز فتح ${quote(basename(path) || path)}، ولم أرَ نافذته بعد.`, false, { path })

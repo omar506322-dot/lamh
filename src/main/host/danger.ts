@@ -115,7 +115,6 @@ export const canonicalKeys = (keys: string[]): string[] => {
 const RISKY_SHORTCUTS: Record<string, Assessment> = {
   'win+r': sensitive('فتح نافذة تشغيل الأوامر', 'run_code'),
   'win+x': sensitive('فتح قائمة إدارة النظام', 'admin'),
-  'win+l': sensitive('قفل الجهاز', 'admin'),
   'alt+f4': sensitive('إغلاق البرنامج النشط'),
   'shift+delete': sensitive('حذف نهائي', 'delete_files'),
   'ctrl+shift+delete': sensitive('مسح بيانات', 'delete_files'),
@@ -123,6 +122,13 @@ const RISKY_SHORTCUTS: Record<string, Assessment> = {
   'ctrl+enter': sensitive('إرسال', 'send_message'),
   'alt+s': sensitive('إرسال', 'send_message')
 }
+
+/** Windows takes these from the keyboard alone, whoever sends them. */
+const KEYBOARD_ONLY: Record<string, string> = {
+  'ctrl+alt+delete': 'لا يقبل ويندوز Ctrl+Alt+Delete إلا من لوحة المفاتيح نفسها، فاضغطه بيدك. وإذا أردت مدير المهام، فسأفتحه لك.',
+  'win+l': 'لا يقبل ويندوز قفل الجهاز (Win+L) إلا من لوحة المفاتيح نفسها، فاضغطه بيدك.'
+}
+export const shortcutOfWindows = (keys: string[]): string | null => KEYBOARD_ONLY[canonicalKeys(keys).join('+')] ?? null
 
 export function assessHotkey(keys: string[], window: { processName: string; title: string } | null): Assessment | null {
   const combo = canonicalKeys(keys).join('+')

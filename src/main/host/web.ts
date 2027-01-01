@@ -81,6 +81,10 @@ const named = (names: string[]) => fold(names.join(' | ').replace(/([a-z])([A-Z]
 const isCard = (f: { autocomplete: string; names: string[] }) => /(^|\s)cc-/.test(f.autocomplete) || CARD.test(named(f.names))
 
 /** Passwords, cards and one-time codes: not read, not filled, not even when asked. */
+/** For fields that only show their label. A window outside the browser asks for passwords, but "code" and "number" mean anything there. */
+export const isProtectedName = (name: string, web: boolean): boolean =>
+  web ? isProtectedField({ tag: 'input', type: '', autocomplete: '', names: [name], maxLength: -1, inputMode: '', editable: true, multiline: false, submits: false, host: '', framed: false, form: null }) : /pass ?word|passphrase|كلم[هة] ?(ال)?(مرور|سر)|كلم[هة] السر/i.test(name)
+
 export function isProtectedField(f: FieldFacts): boolean {
   if (!f.editable) return false
   if (f.type === 'password' || /(^|\s)(current-password|new-password|one-time-code)(\s|$)/.test(f.autocomplete) || isCard(f)) return true

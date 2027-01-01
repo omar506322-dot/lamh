@@ -76,7 +76,7 @@ static unsafe class Native
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(nint hwnd, int attr, void* value, int size);
 
     public const uint GW_OWNER = 4, GW_ENABLEDPOPUP = 6, GA_ROOT = 2;
-    public const int GWL_EXSTYLE = -20, WS_EX_TOOLWINDOW = 0x80, WS_EX_APPWINDOW = 0x40000;
+    public const int GWL_EXSTYLE = -20, WS_EX_TOOLWINDOW = 0x80, WS_EX_APPWINDOW = 0x40000, WS_EX_LAYERED = 0x80000, WS_EX_TRANSPARENT = 0x20;
     public const uint WM_CLOSE = 0x10, WM_HOTKEY = 0x312;
 
     public static string WindowText(nint hwnd)

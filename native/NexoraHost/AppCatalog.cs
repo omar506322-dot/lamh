@@ -10,12 +10,13 @@ sealed record AppInfo(string AppId, string Name, string? Path, string? Version);
 
 /// <summary>
 /// Installed applications: the shell's AppsFolder (every Start-menu shortcut and Store app, under the name Windows shows)
-/// plus programs that only registered an App Path (Chrome without a shortcut, for example) and Unreal Engine versions,
+/// plus shortcuts that exist only on the desktop or the taskbar, programs that only registered an App Path (Chrome without a shortcut, for example) and Unreal Engine versions,
 /// which the Epic launcher installs without either.
 /// </summary>
 sealed class AppCatalog
 {
     const string ExePrefix = "exe:";
+    const string LinkPrefix = "link:";
     readonly Lock _lock = new();
     List<AppInfo>? _apps;
     long _loadedAt;
@@ -29,6 +30,10 @@ sealed class AppCatalog
             if (_apps is null || Environment.TickCount64 - _loadedAt > maxAgeMs)
             {
                 var apps = OnSta(ReadAppsFolder, 15000);
+                // The same program usually lies in the Start menu as well; only its name tells, because web apps share one .exe.
+                var names = apps.Select(a => TextMatch.Normalise(a.Name)).ToHashSet();
+                try { apps.AddRange(OnSta(ReadShortcuts, 15000).Where(a => names.Add(TextMatch.Normalise(a.Name)))); }
+                catch (Exception e) { Console.Error.WriteLine($"desktop shortcuts: {e.Message}"); }
                 var known = apps.Select(a => a.Path).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
                 apps.AddRange(ReadAppPaths().Concat(ReadUnreal()).Where(a => known.Add(a.Path!)));
                 _apps = apps;
@@ -40,6 +45,8 @@ sealed class AppCatalog
 
     public List<AppInfo> Search(string query, int limit)
     {
+        // Without a name: everything there is, for comparing with what was heard.
+        if (query.Length == 0) return [.. Load(10 * 60_000).Take(limit)];
         var hits = Match(Load(10 * 60_000), query);
         // Perhaps it was installed a moment ago.
         if (hits.Count == 0) hits = Match(Load(15_000), query);
@@ -74,6 +81,41 @@ sealed class AppCatalog
             if (target is not null && !target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && !target.StartsWith("::")) continue;
             if (id.StartsWith("http", StringComparison.OrdinalIgnoreCase) || name.Contains("uninstall", StringComparison.OrdinalIgnoreCase)) continue;
             list.Add(new AppInfo(id, Native.StripDirectionMarks(name), target?.StartsWith("::") == true ? null : target, null));
+        }
+        return list;
+    }
+
+    /// <summary>What the user sees on the desktop and has pinned to the taskbar: programs, web apps and games of a store.</summary>
+    static List<AppInfo> ReadShortcuts()
+    {
+        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!)!;
+        var list = new List<AppInfo>();
+        string[] places = [
+            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar")
+        ];
+        foreach (var place in places.Where(Directory.Exists))
+        {
+            var folder = shell.NameSpace(place);
+            foreach (var file in Directory.EnumerateFiles(place))
+            {
+                var name = Native.StripDirectionMarks(Path.GetFileNameWithoutExtension(file));
+                if (name.Contains("uninstall", StringComparison.OrdinalIgnoreCase)) continue;
+                if (file.EndsWith(".url", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Games of Steam and Epic, and web pages. Other schemes could start anything.
+                    var url = File.ReadLines(file).FirstOrDefault(l => l.StartsWith("URL=", StringComparison.OrdinalIgnoreCase))?[4..] ?? "";
+                    if (new[] { "https://", "http://", "steam://rungameid/", "com.epicgames.launcher://apps/" }.Any(s => url.StartsWith(s, StringComparison.OrdinalIgnoreCase))) list.Add(new AppInfo(LinkPrefix + file, name, null, null));
+                }
+                else if (file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) list.Add(new AppInfo(ExePrefix + file, name, file, null));
+                else if (file.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+                {
+                    var target = folder?.ParseName(Path.GetFileName(file))?.ExtendedProperty("System.Link.TargetParsingPath") as string;
+                    // Shortcuts to documents, folders and scripts are files, not programs.
+                    if (target?.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) == true) list.Add(new AppInfo(LinkPrefix + file, name, target, null));
+                }
+            }
         }
         return list;
     }
@@ -124,6 +166,12 @@ sealed class AppCatalog
             if (appId.Contains('!')) return OnSta(() => ActivateStoreApp(appId, args), 15000);
             // The Start-menu entry may carry its own arguments, so it is only bypassed when there is something to pass.
             if (args.Length == 0 && !appId.StartsWith(ExePrefix)) return OnSta(() => ShellExecute(@"shell:AppsFolder\" + appId, [], cwd), 15000);
+            if (args.Length == 0 && appId.StartsWith(LinkPrefix))
+            {
+                var link = appId[LinkPrefix.Length..];
+                if (!File.Exists(link)) throw new RpcException(ErrorCode.NotFound, "the shortcut is gone");
+                return OnSta(() => ShellExecute(link, [], cwd), 15000);
+            }
             path = known.Path ?? throw new RpcException(ErrorCode.Failed, "this application cannot be started with a file");
         }
         if (!File.Exists(path)) throw new RpcException(ErrorCode.NotFound, $"'{path}' does not exist");

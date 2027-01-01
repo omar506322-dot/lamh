@@ -20,6 +20,8 @@ let focused: UiNode | undefined
 let calls: { method: string; params: Record<string, unknown> }[]
 let on: Partial<Record<string, (p: any) => unknown>>
 let notify: (n: HostNotification) => void
+/** A form that behaves like a program's: a click enters a field, a selection is replaced, Tab leaves. */
+let field: { type(text: string): void } | null
 let pointers: BusEvents['pointer'][]
 let tools: ReturnType<typeof createWindowsTools>
 
@@ -38,8 +40,10 @@ const answers: Record<string, (p: any) => unknown> = {
   'ui.tree': () => ({ root: node('root', 'window', 'window', { bounds, children: elements, actions: [] }), truncated: false }),
   'ui.find': () => ({ elements: focused ? [focused] : [] }),
   'ui.act': () => ({ ok: true, bounds }),
+  'screen.ocr': () => ({ lines: [], boxes: [] }),
   'input.type': ({ text }) => {
     if (focused) focused = { ...focused, value: (focused.value ?? '') + text }
+    field?.type(text)
     return { typed: text.length }
   }
 }
@@ -54,6 +58,7 @@ beforeEach(async () => {
   apps = []
   elements = []
   focused = undefined
+  field = null
   calls = []
   on = {}
   pointers = []
@@ -201,4 +206,151 @@ describe('keyboard', () => {
 
 it('renderTree writes one line per element with a point to click', () => {
   expect(renderTree(node('e1', 'نافذة', 'window', { actions: [], children: [node('e2', 'حفظ', 'button', { enabled: false, value: 'v' })] }))).toBe('e1 window "نافذة" @125,110\n  e2 button "حفظ" = "v" [invoke] disabled @125,110')
+})
+
+describe('a form of a program that names nothing', () => {
+  // PolyBoard's "New Cabinet": the accessibility tree knows the fields, but neither what they are for nor the buttons' words.
+  const at = (x: number, y: number, width: number, height = 20) => ({ x, y, width, height })
+  let shown: Record<string, string>
+  let selected: boolean
+  let into: string | null
+  const fields: Record<string, ReturnType<typeof at>> = { e10: at(150, 80, 90), e11: at(150, 112, 90) }
+  beforeEach(async () => {
+    desktop = [{ ...win('PolyBoard_', 'New Cabinet'), kind: 'dialog', owner: 'main', active: true } as WindowInfo, { ...win('PolyBoard_', 'PolyBoard 7.09a – Pro-PP Version'), blocked: true } as WindowInfo]
+    shown = { e10: '720.0', e11: '600.0' }
+    into = null
+    on['ui.tree'] = () => ({ root: node('root', 'New Cabinet', 'window', { bounds, actions: [], children: Object.entries(fields).map(([id, b]) => node(id, '', 'edit', { bounds: b, value: shown[id]!, actions: ['setValue'] })) }), truncated: false })
+    on['screen.ocr'] = ({ region }) => ({
+      lines: region ? [] : [{ text: 'Height', bounds: at(20, 82, 45, 15) }, { text: 'Width', bounds: at(20, 114, 40, 15) }, { text: 'mm', bounds: at(246, 82, 18, 14) }, { text: 'OK', bounds: at(260, 264, 18, 14) }, { text: 'Cancel', bounds: at(340, 264, 36, 14) }],
+      boxes: region ? [] : [{ bounds: at(230, 260, 78, 24), shade: 250 }, { bounds: at(320, 260, 78, 24), shade: 250 }]
+    })
+    on['ui.get'] = ({ elementId }) => ({ element: node(elementId, '', 'edit', { value: shown[elementId]! }) })
+    on['input.click'] = ({ x, y }) => {
+      into = Object.keys(fields).find((id) => x >= fields[id]!.x && x < fields[id]!.x + 90 && y >= fields[id]!.y && y < fields[id]!.y + 20) ?? null
+      selected = false
+      return { ok: true }
+    }
+    on['input.hotkey'] = ({ keys }) => { selected ||= keys.join('+') === 'shift+home' || keys.join('+') === 'ctrl+a'; return { ok: true } }
+    field = {
+      type(text) {
+        if (!into) return
+        const typed = text.replace('\t', '')
+        const value = selected ? typed : shown[into]! + typed
+        shown[into] = text.endsWith('\t') && Number(value) ? Number(value).toFixed(1) : value
+        if (text.endsWith('\t')) into = null
+      }
+    }
+  })
+
+  it('"الارتفاع 275 والعرض 90": the old value goes, the new one is read back', async () => {
+    const seen = await run('ui.read', {})
+    expect(String((seen.data as { elements: string }).elements)).toMatch(/e10 edit "Height" = "720\.0" mm/)
+    expect(await run('ui.act', { elementId: 'e10', action: 'setValue', value: '٢٧٥', label: 'Height' })).toMatchObject({ ok: true, verified: true, data: { value: '275.0' } })
+    expect(await run('ui.act', { elementId: 'e11', action: 'setValue', value: '90', label: 'Width' })).toMatchObject({ ok: true, verified: true })
+    expect(shown).toEqual({ e10: '275.0', e11: '90.0' })
+    // The click must land in the dialog and nowhere else.
+    expect(called('input.click').every((c) => c.params.windowId === desktop[0]!.windowId)).toBe(true)
+  })
+  it('knows a field by its label alone, reads by itself, and converts units the form shows', async () => {
+    expect(await run('ui.act', { elementId: '?', action: 'setValue', value: '27.5 cm', label: 'height' })).toMatchObject({ ok: true, verified: true })
+    expect(shown.e10).toBe('275.0')
+  })
+  it('says what the field really shows when the program refuses the value', async () => {
+    field = { type: (text) => { if (into) shown[into] = text.trim() === '275' ? '250.0' : shown[into]! } }
+    const r = await run('ui.act', { elementId: '?', action: 'setValue', value: '275', label: 'Height' })
+    expect(r).toMatchObject({ ok: false, verified: true })
+    expect(r.summary).toContain('250.0')
+  })
+  it('presses a button that only the picture shows, and tells that the dialog closed', async () => {
+    await run('ui.read', {})
+    const enter = on['input.click']!
+    on['input.click'] = (p) => { if (p.x > 320 && p.y > 260) desktop = [desktop[1]!]; return enter(p) }
+    const r = await run('ui.act', { elementId: '?', action: 'invoke', label: 'Cancel' })
+    expect(r).toMatchObject({ ok: true, verified: true })
+    expect(r.summary).toContain('انغلق')
+  })
+  it('names what is there when the label is not', async () => {
+    const r = await run('ui.act', { elementId: 'e999', action: 'invoke', label: 'Export' })
+    expect(r.ok).toBe(false)
+    expect(JSON.stringify(r.data)).toContain('Cancel')
+  })
+  it('a button that opens a dialog is a success, and the dialog comes back with its elements', async () => {
+    const dialog = desktop[0]!
+    desktop = [desktop[1]!]
+    ;(desktop[0] as { blocked?: boolean }).blocked = false
+    const tree = on['ui.tree']!
+    const name = (): UiNode[] => ['New Cabinet', 'Open', 'Save', 'Undo', 'Library', 'Export list', 'Print'].map((n, i) => node(`e${50 + i}`, n))
+    on['ui.tree'] = (p) => (p.windowId === dialog.windowId ? tree(p) : { root: node('main', 'PolyBoard', 'window', { bounds, actions: [], children: name() }), truncated: false })
+    await run('ui.read', {})
+    on['ui.act'] = () => { desktop = [dialog, desktop[0]!]; return { ok: true, bounds, how: 'pattern', opened: true } }
+    const r = await run('ui.act', { elementId: 'e50', action: 'invoke', label: 'New Cabinet' })
+    expect(r).toMatchObject({ ok: true, verified: true })
+    expect(JSON.stringify(r.data)).toContain('Height')
+  })
+  it.each(['active', 'النافذة', 'PolyBoard_ — PolyBoard 7.09a – Pro-PP Version', 'بولي بورد', 'New Cabinet', 'خزانة جديدة'])('ui.read("%s") reads the dialog in front', async (name) => {
+    const r = await run('ui.read', { window: name })
+    expect(r).toMatchObject({ ok: true, data: { window: { title: 'New Cabinet' } } })
+  })
+  it('a program that is not open is not replaced by the one in front', async () => {
+    expect((await run('ui.read', { window: 'فوتوشوب' })).error).toBe('not open')
+  })
+  it('does not close a program over an open dialog', async () => {
+    on['windows.close'] = () => ({ closed: false, blockedBy: 'New Cabinet', open: true })
+    expect((await run('app.close', { name: 'PolyBoard' })).summary).toContain('New Cabinet')
+  })
+})
+
+describe('opening by ear', () => {
+  it('a misheard name opens what it clearly means and asks when it is unsure', async () => {
+    apps = [{ appId: 'p', name: 'PolyBoard 7.09a', path: 'C:\\p\\PolyBoard_.exe' }]
+    on['apps.launch'] = () => { desktop.unshift(win('PolyBoard_', 'PolyBoard 7.09a', 77)); return { pid: 77 } }
+    expect(await run('app.open', { name: 'بولي بورت' })).toMatchObject({ ok: true, verified: true })
+  })
+  it('without Minecraft itself another launcher is opened and named', async () => {
+    on['apps.search'] = ({ query }) => ({ apps: /prism/i.test(query) ? [{ appId: 'prism', name: 'Prism Launcher', path: 'C:\\x\\prismlauncher.exe' }] : [] })
+    on['apps.launch'] = () => { desktop.unshift(win('prismlauncher', 'Prism Launcher 9', 78)); return { pid: 78 } }
+    const env = process.env.APPDATA
+    process.env.APPDATA = 'Z:\\nowhere'
+    const r = await run('app.open', { name: 'ماينكرافت' })
+    process.env.APPDATA = env
+    expect(r).toMatchObject({ ok: true, verified: true })
+    expect(r.summary).toContain('Prism Launcher')
+  })
+  it('a running game is Minecraft, whatever Java program runs beside it', async () => {
+    desktop = [win('javaw', 'TLauncher 2.9', 1), win('javaw', 'Minecraft 1.20.1 - Singleplayer', 2)]
+    await run('app.open', { name: 'ماينكرافت' })
+    expect(desktop[0]!.pid).toBe(2)
+  })
+})
+
+describe('closing a browser', () => {
+  it('"close Google" never closes the browser of the user', async () => {
+    desktop = [win('chrome', 'news - Google Chrome')]
+    expect((await run('app.close', { name: 'Google' })).ok).toBe(false)
+    expect(called('windows.close')).toEqual([])
+  })
+  it('"سكر يوتيوب" closes that page alone', async () => {
+    desktop = [{ ...win('chrome', 'Fairuz - YouTube - Google Chrome'), active: true }]
+    await run('app.close', { name: 'يوتيوب' })
+    expect(called('input.hotkey').map((c) => c.params['keys'])).toEqual([['ctrl', 'w']])
+    expect(called('windows.close')).toEqual([])
+  })
+  it('several tabs are asked about once, a single page is not', async () => {
+    desktop = [win('chrome', 'news - Google Chrome')]
+    on['ui.find'] = () => ({ elements: [node('a', 'news', 'tabitem'), node('b', 'mail', 'tabitem')] })
+    expect(await run('app.close', { name: 'كروم' })).toMatchObject({ ok: false, error: 'did you mean', data: { meant: 'كروم' } })
+    expect(called('windows.close')).toEqual([])
+    expect((await run('app.close', { name: 'كروم' })).ok).toBe(true)
+    desktop = [win('chrome', 'news - Google Chrome')]
+    on['ui.find'] = () => ({ elements: [node('a', 'news', 'tabitem')] })
+    expect((await run('app.close', { name: 'كروم' })).ok).toBe(true)
+  })
+})
+
+it.each([[['ctrl', 'alt', 'del']], [['Win', 'L']], [['delete', 'control', 'alt']]])('%j is refused with the reason, without asking for approval first', async (keys) => {
+  expect(assess('input.hotkey', { keys })).toBeNull()
+  const r = await run('input.hotkey', { keys })
+  expect(r.ok).toBe(false)
+  expect(r.summary).toContain('لوحة المفاتيح')
+  expect(called('input.hotkey')).toEqual([])
 })

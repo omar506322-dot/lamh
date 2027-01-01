@@ -4,7 +4,7 @@ import type { HostClient, HostMethods, HostNotification } from '@shared/contract
 import { HOST_ERRORS } from '@shared/contracts'
 
 /** Codes the host adds to HOST_ERRORS. */
-export const HOST_EXTRA_ERRORS = { protectedField: -32006, failed: -32007, cancelled: -32008, disconnected: -32050 } as const
+export const HOST_EXTRA_ERRORS = { protectedField: -32006, failed: -32007, cancelled: -32008, disconnected: -32050, /** The host calls it invalid params; the user should hear which key. */ unknownKey: -32051 } as const
 
 export class HostError extends Error {
   constructor(

@@ -28,6 +28,8 @@ readonly record struct Rect(int X, int Y, int Width, int Height)
     [JsonIgnore] public int Bottom => Y + Height;
     [JsonIgnore] public long Area => (long)Math.Max(0, Width) * Math.Max(0, Height);
 
+    public bool Contains(int x, int y) => x >= X && y >= Y && x < Right && y < Bottom;
+
     public Rect Intersect(Rect o)
     {
         int x = Math.Max(X, o.X), y = Math.Max(Y, o.Y);
@@ -35,7 +37,13 @@ readonly record struct Rect(int X, int Y, int Width, int Height)
     }
 }
 
-sealed record WindowInfo(string WindowId, string Title, string ProcessName, int Pid, Rect Bounds, bool Active, bool Minimized);
+/// <param name="Kind">window; dialog: belongs to another window; popup: a menu, list or nameless panel of the program in front.</param>
+/// <param name="Owner">The window a dialog or popup belongs to.</param>
+/// <param name="Blocked">An open dialog keeps this window from being used.</param>
+sealed record WindowInfo(string WindowId, string Title, string ProcessName, int Pid, Rect Bounds, bool Active, bool Minimized, string Kind = "window", string? Owner = null, bool Blocked = false)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Owner { get; init; } = Owner;
+}
 
 static class Json
 {

@@ -24,6 +24,7 @@ sealed class HostService
     readonly OcrService _ocr = new();
     readonly Metrics _metrics = new();
     readonly CursorTint _cursor = new();
+    readonly AudioActivity _audio;
     readonly ScreenWatcher _watcher;
     readonly UserWatch _user;
     readonly Thread _writer;
@@ -34,6 +35,7 @@ sealed class HostService
         _version = version;
         _gate = new Gate(_input.ReleaseHeld);
         _watcher = new ScreenWatcher(_capture, (ratio, regions) => Notify("event.screenChanged", new { changedRatio = ratio, regions }));
+        _audio = new AudioActivity(level => Notify("event.pcSound", new { level }));
         _user = new UserWatch(OnUserInput, OnHotkey, OnForeground);
         CursorTint.Restore();
         _writer = new Thread(() => WriteLoop(output)) { IsBackground = true, Name = "writer" };
@@ -52,6 +54,7 @@ sealed class HostService
     {
         _gate.Halt(null);
         _cursor.Dispose();
+        _audio.Dispose();
         _outbox.CompleteAdding();
         _writer.Join(300);
     }
@@ -185,7 +188,7 @@ sealed class HostService
             case "windows.list": Read(id, _ => new { windows = _windows.List() }); break;
             case "windows.active": Read(id, _ => new { window = _windows.Active() }); break;
             case "windows.waitFor": Read(id, cancel => new { window = _windows.WaitFor(a.OptString("processName"), a.OptString("titleContains"), a.Int("timeoutMs", 5000, 0, 120_000), cancel) }); break;
-            case "apps.search": Read(id, _ => new { apps = _apps.Search(a.String("query"), a.Int("limit", 10, 1, 100)) }); break;
+            case "apps.search": Read(id, _ => new { apps = _apps.Search(a.String("query"), a.Int("limit", 10, 1, 5000)) }); break;
             case "ui.tree":
                 Read(id, cancel =>
                 {
@@ -194,11 +197,13 @@ sealed class HostService
                 });
                 break;
             case "ui.find": Read(id, cancel => new { elements = _uia.Find(OptWindow(a), a.OptString("name"), a.OptString("role"), a.Int("limit", 20, 1, 200), cancel) }); break;
+            case "ui.get": Read(id, _ => new { element = _uia.Get(a.String("elementId")) }); break;
             case "screen.capture": Read(id, _ => Capture(a)); break;
-            case "screen.ocr": Read(id, _ => new { lines = _ocr.Read(_capture.Take(OptWindow(a), a.OptRect("region")), a.OptStrings("languages")) }); break;
+            case "screen.ocr": Read(id, _ => Recognise(a)); break;
             case "screen.watch":
                 Read(id, _ => { var on = a.Bool("enabled"); _watcher.Set(on, a.Int("intervalMs", 700, 200, 60_000)); return new { enabled = on }; });
                 break;
+            case "audio.watch": Read(id, _ => _audio.Watch(a.Bool("enabled"))); break;
             case "metrics.sample": Read(id, _ => _metrics.Sample()); break;
 
             case "apps.launch": Mutate(id, a, t => new { pid = _apps.Launch(t, a.OptString("appId"), a.OptString("path"), a.OptStrings("args") ?? [], a.OptString("cwd")) }); break;
@@ -206,14 +211,14 @@ sealed class HostService
             case "windows.close":
                 Mutate(id, a, t =>
                 {
-                    var (closed, blockedBy) = _windows.Close(t, a.String("windowId"), _uia);
-                    return blockedBy is null ? new { closed } : new { closed, blockedBy };
+                    var (closed, blockedBy, open) = _windows.Close(t, a.String("windowId"), _uia);
+                    return blockedBy is null ? new { closed } : new { closed, blockedBy, open };
                 });
                 break;
             case "windows.setState": Mutate(id, a, t => new { ok = _windows.SetState(t, a.String("windowId"), a.String("state")) }); break;
-            case "ui.act": Mutate(id, a, t => { var (ok, bounds) = _uia.Act(t, a.String("elementId"), a.String("action"), a.OptString("value")); return new { ok, bounds }; }); break;
+            case "ui.act": Mutate(id, a, t => { _cursor.Show(); return _uia.Act(t, a.String("elementId"), a.String("action"), a.OptString("value"), _windows, _input); }); break;
             case "input.move": Mutate(id, a, t => { _cursor.Show(); _input.Move(t, a.Coordinate("x"), a.Coordinate("y")); return Ok; }); break;
-            case "input.click": Mutate(id, a, t => { _cursor.Show(); _input.Click(t, a.Coordinate("x"), a.Coordinate("y"), a.OptString("button") ?? "left", a.Int("count", 1, 1, 3), a.OptStrings("modifiers") ?? []); return Ok; }); break;
+            case "input.click": Mutate(id, a, t => { _cursor.Show(); Click(t, a); return Ok; }); break;
             case "input.drag":
                 Mutate(id, a, t => { Args from = a.Object("from"), to = a.Object("to"); _cursor.Show(); _input.Drag(t, from.Coordinate("x"), from.Coordinate("y"), to.Coordinate("x"), to.Coordinate("y")); return Ok; });
                 break;
@@ -233,6 +238,22 @@ sealed class HostService
 
             default: throw new RpcException(ErrorCode.MethodNotFound, $"unknown method '{method}'");
         }
+    }
+
+    /// <summary>With a window, the click lands in that window or nowhere: it is brought to the front when another one covers it.</summary>
+    void Click(Gate.Ticket ticket, Args a)
+    {
+        int x = a.Coordinate("x"), y = a.Coordinate("y");
+        Func<bool>? reachable = OptWindow(a) is { } hwnd ? () => _windows.Uncover(ticket, hwnd, x, y, _input) : null;
+        _input.Click(ticket, x, y, a.OptString("button") ?? "left", a.Int("count", 1, 1, 3), a.OptStrings("modifiers") ?? [], reachable);
+    }
+
+    object Recognise(Args a)
+    {
+        var picture = _capture.Take(OptWindow(a), a.OptRect("region"));
+        if (!a.Has("boxes") || !a.Bool("boxes")) return new { lines = _ocr.Read(picture, a.OptStrings("languages")) };
+        var boxes = Task.Run(() => Boxes.Find(picture));
+        return new { lines = _ocr.Read(picture, a.OptStrings("languages")), boxes = boxes.GetAwaiter().GetResult() };
     }
 
     static readonly object Ok = new { ok = true };

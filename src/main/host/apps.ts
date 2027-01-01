@@ -10,14 +10,22 @@ export interface KnownApp {
   exe: string[]
   /** Package or application id prefixes: Store apps are listed under a translated name. */
   ids: string[]
+  /** Its process runs other programs as well (Java); only windows with such a title are its own. */
+  title?: { process: RegExp; is: RegExp }
+  /** Where it lies when it is in no Start menu; %NAME% stands for a folder of Windows. */
+  paths?: string[]
+  /** Names of the programs that do the same job, tried in this order when it is not installed. */
+  fallbacks?: string[]
 }
 
-const app = (name: string, aliases: string, exe: string, ids = ''): KnownApp => ({
+const app = (name: string, aliases: string, exe: string, ids = '', more: Pick<KnownApp, 'title' | 'paths' | 'fallbacks'> = {}): KnownApp => ({
   name,
-  aliases: [name, ...aliases.split('|')].map(fold),
+  aliases: [...new Set([name, ...aliases.split('|')].map(fold))],
   exe: exe.split(','),
-  ids: ids.split(' ').filter(Boolean)
+  ids: ids.split(' ').filter(Boolean),
+  ...more
 })
+const JAVA = /^(javaw?|java-runtime.*)$/
 
 export const KNOWN_APPS: KnownApp[] = [
   app('Blender', 'بلندر|بليندر|بلاندر|بلنددر', 'blender-launcher,blender'),
@@ -57,6 +65,17 @@ export const KNOWN_APPS: KnownApp[] = [
   app('الصور', 'photos|معرض الصور', 'photos', 'Microsoft.Windows.Photos'),
   app('الكاميرا', 'camera|كاميرا', 'windowscamera', 'Microsoft.WindowsCamera'),
   app('أداة القص', 'snipping tool|القطاعه|اداه القطاعه', 'snippingtool', 'Microsoft.ScreenSketch'),
+  app(
+    'Minecraft', 'ماينكرافت|ماين كرافت|ماينكرفت|ماينكرافد|منكرافت|مينكرافت|مين كرافت|mine craft|مايكرافت', 'minecraft,minecraft.windows', '',
+    { title: { process: JAVA, is: /^minecraft\b(?!.*launcher)/ }, fallbacks: ['Minecraft for Windows', 'Minecraft Launcher', 'TLauncher', 'Prism Launcher', 'SKlauncher', 'Lunar Client', 'CurseForge'] }
+  ),
+  app('Minecraft for Windows', 'minecraft bedrock|bedrock|بيدروك|ماينكرافت بيدروك|بدروك', 'minecraft.windows', 'Microsoft.MinecraftUWP_'),
+  app('Minecraft Launcher', 'ماينكرافت لانشر|لانشر ماينكرافت|minecraft java|ماينكرافت جافا', 'minecraftlauncher,minecraft', 'Microsoft.4297127D64EC6_'),
+  app('TLauncher', 'تي لانشر|تلانشر|t launcher|تي لونشر|tea launcher', 'tlauncher', '', { title: { process: JAVA, is: /^tlauncher/ }, paths: ['%APPDATA%/.minecraft/TLauncher.exe'] }),
+  app('Prism Launcher', 'prism|بريزم|بريزم لانشر', 'prismlauncher'),
+  app('SKlauncher', 'sk launcher|اس كي لانشر', 'sklauncher', '', { title: { process: JAVA, is: /^sklauncher/ } }),
+  app('Lunar Client', 'lunar|لونار|لونار كلاينت', 'lunar client'),
+  app('CurseForge', 'كيرس فورج|curse forge', 'curseforge'),
   app('Unity', 'unity hub|يونيتي', 'unity hub,unity'),
   app('Roblox Studio', 'روبلوكس ستوديو', 'robloxstudiobeta'),
   app('Figma', 'فيجما', 'figma'),
@@ -136,25 +155,51 @@ export function compareVersions(a: string, b: string): number {
   return 0
 }
 
+const BROWSERS = new Set(['chrome', 'msedge', 'firefox', 'brave', 'opera', 'opera_gx', 'vivaldi', 'arc', 'chromium'])
+export const isBrowser = (process: string): boolean => BROWSERS.has(process.toLowerCase())
+
 export function windowBelongsTo(w: WindowInfo, known: KnownApp | null, installed?: AppInfo): boolean {
   const process = w.processName.toLowerCase()
+  if (known?.title?.process.test(process)) return known.title.is.test(fold(w.title))
   if (known?.exe.includes(process)) return true
   const exe = exeOf(installed?.path ?? undefined)
   return !!exe && exe === process
 }
 
+type Listed = WindowInfo & { kind?: string; blocked?: boolean }
+
+const FRONT = new Set(['active', 'active window', 'current', 'current window', 'front', 'foreground', 'this', 'this window', 'window', 'the window', 'dialog', 'النافذه', 'النافذه النشطه', 'النشطه', 'الحاليه', 'النافذه الحاليه', 'هاي', 'هاد', 'هذا', 'هذه', 'هذه النافذه', 'قدامي', 'اللي قدامي', 'المربع'])
+/** "active", "النافذة", nothing at all: whatever is in front. */
+export const meansFront = (name: string | undefined): boolean => !name?.trim() || FRONT.has(fold(name))
+
 /** Open windows a spoken name may mean, best first; the list is in z-order, so equal matches prefer the most recent. */
-export function matchWindows(name: string, windows: WindowInfo[]): WindowInfo[] {
+export function matchWindows<W extends Listed>(name: string, windows: W[]): W[] {
   const known = findKnownApp(name)
   const wanted = bare(name)
-  const score = (w: WindowInfo) => {
+  const score = (w: W) => {
+    if (w.kind === 'popup') return 0
     if (windowBelongsTo(w, known)) return 4
     const title = fold(w.title)
-    if (title === wanted || fold(w.processName) === wanted) return 3
+    const process = fold(w.processName)
+    if (title === wanted || process === wanted) return 3
+    // As window.list writes it: "PolyBoard_ — PolyBoard 7.09a – Pro-PP Version", "title (process)".
+    if (title.length >= 3 && wanted.includes(title) && (wanted.length - title.length < 4 || wanted.includes(process))) return 3
     // A page about an application is not the application: a known name never falls back to titles of other programs.
     if (known) return 0
     if (words(wanted).length > 0 && words(wanted).every((t) => words(title).includes(t))) return 2
     return wanted.length >= 3 && title.includes(wanted) ? 1 : 0
   }
   return windows.map((w) => ({ w, s: score(w) })).filter((x) => x.s > 0).sort((a, b) => b.s - a.s).map((x) => x.w)
+}
+
+/** The window to work in: of a program with an open dialog, the dialog. */
+export function windowInUse<W extends Listed>(name: string, windows: W[]): W | undefined {
+  const matches = matchWindows(name, windows)
+  const exact = matches.find((w) => fold(w.title) === bare(name))
+  if (exact && !exact.blocked) return exact
+  const main = matches.find((w) => (w.kind ?? 'window') === 'window') ?? matches[0]
+  if (!main) return undefined
+  const sameProgram = windows.filter((w) => w.pid === main.pid && w.kind !== 'popup')
+  // z-order: the first dialog is the one that is asking.
+  return sameProgram.find((w) => w.active) ?? (main.blocked ? sameProgram.find((w) => w.kind === 'dialog' && !w.blocked) : undefined) ?? main
 }

@@ -22,17 +22,38 @@ sealed class WindowManager
         throw new RpcException(ErrorCode.NotFound, $"window '{windowId}' no longer exists");
     }
 
+    /// <summary>
+    /// Everything a person could name or point at, front to back: the windows of Alt+Tab, the dialogs that belong to them,
+    /// and the menus and nameless panels of the program in front.
+    /// </summary>
     public List<WindowInfo> List()
     {
         var active = ActiveRoot();
+        GetWindowThreadProcessId(active, out var frontPid);
         var found = new List<WindowInfo>();
+        foreach (var hwnd in TopLevel())
+        {
+            var window = Describe(hwnd, active);
+            if (window.Kind != "popup" || window.Pid == frontPid) found.Add(window);
+        }
+        return found;
+    }
+
+    /// <summary>The visible top-level windows, front to back, without what is only decoration.</summary>
+    public static List<nint> TopLevel()
+    {
+        var found = new List<nint>();
         EnumWindows((hwnd, _) =>
         {
-            if (IsTaskWindow(hwnd)) found.Add(Describe(hwnd, active));
+            if (IsSeen(hwnd)) found.Add(hwnd);
             return true;
         }, 0);
         return found;
     }
+
+    /// <summary>Windows of a program that were not there before: the dialog, menu or window an action has opened.</summary>
+    public static List<nint> NewOf(int pid, HashSet<nint> before) =>
+        [.. TopLevel().Where(h => !before.Contains(h) && GetWindowThreadProcessId(h, out var owner) != 0 && owner == pid)];
 
     public WindowInfo? Active()
     {
@@ -51,18 +72,54 @@ sealed class WindowManager
     public static WindowInfo Describe(nint hwnd, nint active)
     {
         GetWindowThreadProcessId(hwnd, out var pid);
-        return new WindowInfo(IdOf(hwnd, pid), WindowText(hwnd), ProcessName(hwnd, pid), pid, VisibleBounds(hwnd), hwnd == active, IsIconic(hwnd));
+        var (kind, owner) = KindOf(hwnd);
+        var ownerId = owner != 0 && GetWindowThreadProcessId(owner, out var ownerPid) != 0 ? IdOf(owner, ownerPid) : null;
+        return new WindowInfo(IdOf(hwnd, pid), WindowText(hwnd), ProcessName(hwnd, pid), pid, VisibleBounds(hwnd), hwnd == active, IsIconic(hwnd), kind, ownerId, !IsWindowEnabled(hwnd));
     }
 
-    /// <summary>The windows a person would see in Alt+Tab.</summary>
-    static bool IsTaskWindow(nint hwnd)
+    static readonly string[] Decoration =
+        ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Windows.UI.Core.CoreWindow", "SysShadow", "tooltips_class32", "THintWindow", "IME", "MSCTFIME UI", "SysDragImage"];
+
+    static bool IsSeen(nint hwnd)
     {
         if (!IsWindowVisible(hwnd) || IsCloaked(hwnd)) return false;
+        if (Decoration.Contains(ClassName(hwnd)) || IsOverlay(hwnd)) return false;
+        const long clickThrough = WS_EX_LAYERED | WS_EX_TRANSPARENT;
+        if ((GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & clickThrough) == clickThrough) return false;
+        // An empty window is only seen when it stands in the taskbar for a minimised program.
+        return IsIconic(hwnd) ? WindowText(hwnd).Length > 0 : !IsEmpty(hwnd);
+    }
+
+    static bool IsEmpty(nint hwnd) => !GetWindowRect(hwnd, out var r) || r.Right - r.Left < 8 || r.Bottom - r.Top < 8;
+
+    static (string Kind, nint Owner) KindOf(nint hwnd)
+    {
         var style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        if ((style & WS_EX_APPWINDOW) == 0 && ((style & WS_EX_TOOLWINDOW) != 0 || GetWindow(hwnd, GW_OWNER) != 0)) return false;
-        var title = WindowText(hwnd);
-        if (title.Length == 0 || OwnOverlays.Contains(title)) return false;
-        return ClassName(hwnd) is not ("Progman" or "WorkerW" or "Shell_TrayWnd" or "Windows.UI.Core.CoreWindow");
+        var titled = WindowText(hwnd).Length > 0;
+        if ((style & WS_EX_APPWINDOW) != 0 && titled) return ("window", 0);
+        var owner = GetWindow(hwnd, GW_OWNER);
+        if (owner != 0 && titled && IsEmpty(owner) && !IsIconic(owner))
+        {
+            // Delphi programs hang every window, the main one too, on an invisible window of no size.
+            var main = MainOf(owner);
+            return main == hwnd || main == 0 ? ("window", 0) : ("dialog", main);
+        }
+        if (!titled) return ("popup", owner);
+        return owner != 0 ? ("dialog", owner) : (style & WS_EX_TOOLWINDOW) != 0 ? ("popup", 0) : ("window", 0);
+    }
+
+    static nint MainOf(nint owner)
+    {
+        nint main = 0;
+        long size = 0;
+        EnumWindows((hwnd, _) =>
+        {
+            if (GetWindow(hwnd, GW_OWNER) != owner || !IsWindowVisible(hwnd) || WindowText(hwnd).Length == 0) return true;
+            GetWindowRect(hwnd, out var r);
+            if (r.ToRect().Area > size) (main, size) = (hwnd, r.ToRect().Area);
+            return true;
+        }, 0);
+        return main;
     }
 
     static string ProcessName(nint hwnd, int pid)
@@ -103,22 +160,51 @@ sealed class WindowManager
         return active != 0 && (active == hwnd || (active == GetWindow(hwnd, GW_ENABLEDPOPUP) && !IsWindowEnabled(hwnd)));
     }
 
-    public (bool Closed, string? BlockedBy) Close(Gate.Ticket ticket, string windowId, UiaService uia)
+    /// <summary>Brings the window to the front when something else covers the point; false when it stays covered.</summary>
+    public bool Uncover(Gate.Ticket ticket, nint hwnd, int x, int y, InputInjector input)
+    {
+        if (Receives(hwnd, x, y)) return true;
+        GetWindowThreadProcessId(hwnd, out var pid);
+        Focus(ticket, IdOf(hwnd, pid), input);
+        for (var i = 0; i < 10; i++) { if (Receives(hwnd, x, y)) return true; ticket.Sleep(20); }
+        return false;
+    }
+
+    /// <summary>Would a click at this point reach the window, or a menu or panel of the same program?</summary>
+    static bool Receives(nint hwnd, int x, int y)
+    {
+        var under = WindowFromPoint(new POINT { X = x, Y = y });
+        if (under == 0) return false;
+        var root = GetAncestor(under, GA_ROOT);
+        if (root == GetAncestor(hwnd, GA_ROOT)) return true;
+        GetWindowThreadProcessId(root, out var underPid);
+        GetWindowThreadProcessId(hwnd, out var pid);
+        return underPid == pid && KindOf(root).Kind == "popup";
+    }
+
+    /// <param name="Open">The question was already open: the window was not asked to close at all.</param>
+    public (bool Closed, string? BlockedBy, bool Open) Close(Gate.Ticket ticket, string windowId, UiaService uia)
     {
         var hwnd = Resolve(windowId);
         InputInjector.GuardTarget(hwnd);
         ticket.Check();
+        // Closing the window under an open dialog throws away what is in the dialog, or does nothing at all.
+        if (Question(hwnd) is { } open) return (false, open, true);
         if (!PostMessageW(hwnd, WM_CLOSE, 0, 0)) throw new RpcException(ErrorCode.Failed, "the window refused the close request");
         for (var waited = 0; waited < 3000; waited += 50)
         {
             ticket.Sleep(50);
-            if (!IsWindow(hwnd) || !IsWindowVisible(hwnd) || IsCloaked(hwnd)) return (true, null);
-            if (!IsWindowEnabled(hwnd) && GetWindow(hwnd, GW_ENABLEDPOPUP) is var popup && popup != 0 && popup != hwnd)
-                return (false, WindowText(popup) is { Length: > 0 } title ? title : "dialog");
+            if (!IsWindow(hwnd) || !IsWindowVisible(hwnd) || IsCloaked(hwnd)) return (true, null, false);
+            if (Question(hwnd) is { } asked) return (false, asked, false);
         }
         // Modern apps draw the "save?" question inside the window itself.
-        return (false, IsHungAppWindow(hwnd) ? "not responding" : uia.InWindowDialog(hwnd));
+        return (false, IsHungAppWindow(hwnd) ? "not responding" : uia.InWindowDialog(hwnd), false);
     }
+
+    static string? Question(nint hwnd) =>
+        !IsWindowEnabled(hwnd) && GetWindow(hwnd, GW_ENABLEDPOPUP) is var popup && popup != 0 && popup != hwnd
+            ? WindowText(popup) is { Length: > 0 } title ? title : "dialog"
+            : null;
 
     public bool SetState(Gate.Ticket ticket, string windowId, string state)
     {

@@ -63,7 +63,8 @@ sealed class UiaService
         }
     }
 
-    T Run<T>(int timeoutMs, Func<Worker, T> work)
+    /// <param name="leave">Asked while waiting: a value ends the wait, although the application still holds the call.</param>
+    T Run<T>(int timeoutMs, Func<Worker, T> work, Func<T?>? leave = null) where T : notnull
     {
         var done = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
         Worker worker;
@@ -80,9 +81,18 @@ sealed class UiaService
                 catch (Exception e) { done.SetException(e); }
             });
         }
+        var early = default(T);
+        var left = false;
         try
         {
-            if (done.Task.Wait(timeoutMs)) return done.Task.Result;
+            if (leave is null) { if (done.Task.Wait(timeoutMs)) return done.Task.Result; }
+            else
+                for (var until = Environment.TickCount64 + timeoutMs; !left && Environment.TickCount64 < until;)
+                {
+                    if (done.Task.Wait(60)) return done.Task.Result;
+                    early = leave();
+                    left = early is not null && !early.Equals(default(T));
+                }
         }
         catch (AggregateException e) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(e.InnerException!); }
         Volatile.Write(ref abandoned, 1);
@@ -90,7 +100,7 @@ sealed class UiaService
         {
             if (_worker == worker) { worker.Queue.CompleteAdding(); _worker = new Worker(); }
         }
-        throw new RpcException(ErrorCode.Timeout, "the application did not answer in time");
+        return left ? early! : throw new RpcException(ErrorCode.Timeout, "the application did not answer in time");
     }
 
     static RpcException Translate(COMException e) => unchecked((uint)e.HResult) switch
@@ -205,8 +215,8 @@ sealed class UiaService
                 var root = w.Automation.ElementFromHandle(hwnd);
                 var dialog = root.FindFirst(TreeScope.TreeScope_Descendants, w.Automation.CreatePropertyCondition(IsDialog, true))
                           ?? root.FindFirst(TreeScope.TreeScope_Descendants, w.Automation.CreatePropertyCondition(ControlType, 50032));
-                return dialog is null ? null : dialog.CurrentName is { Length: > 0 } name ? name : "dialog";
-            });
+                return dialog is null ? "" : dialog.CurrentName is { Length: > 0 } name ? name : "dialog";
+            }) is { Length: > 0 } found ? found : null;
         }
         catch (RpcException) { return null; }
     }
@@ -262,16 +272,55 @@ sealed class UiaService
 
     // ── Acting ──
 
-    public (bool Ok, Rect Bounds) Act(Gate.Ticket ticket, string elementId, string action, string? value)
+    /// <summary>What the element holds now, or null when it is gone.</summary>
+    public UiNode? Get(string elementId)
+    {
+        if (!_elements.TryGetValue(elementId, out var element)) return null;
+        try { return Run(2000, w => Describe(element.BuildUpdatedCache(w.Cache), MaxFocusedValue)); }
+        catch (RpcException e) when (e.Code == ErrorCode.NotFound) { return null; }
+    }
+
+    /// <param name="Opened">The program opened a dialog or menu and keeps the call until that is closed again.</param>
+    public sealed record Acted(bool Ok, Rect Bounds, string How, bool Opened);
+
+    /// <summary>
+    /// Presses with the real mouse wherever the element can be reached: a button that opens a dialog holds the accessibility
+    /// call until the dialog closes, and with it every later question to that program. The pattern is for what no mouse reaches.
+    /// </summary>
+    public Acted Act(Gate.Ticket ticket, string elementId, string action, string? value, WindowManager windows, InputInjector input)
     {
         if (!_elements.TryGetValue(elementId, out var element)) throw new RpcException(ErrorCode.NotFound, $"unknown element '{elementId}'; read the window again");
+        var (root, bounds, seen) = Run(2500, w =>
+        {
+            var e = element.BuildUpdatedCache(w.Cache);
+            var hwnd = RootWindow(w, e);
+            InputInjector.GuardTarget(hwnd);
+            if (!IsTrue(e, IsEnabled)) throw new RpcException(ErrorCode.Failed, "the element is disabled");
+            if (IsTrue(e, IsPassword) && action is "setValue") throw new RpcException(ErrorCode.Protected, "password fields are never filled");
+            return (hwnd, BoundsOf(e.CachedBoundingRectangle), !IsTrue(e, IsOffscreen));
+        });
+        ticket.Check();
+
+        if (action == "invoke" && seen && root != 0 && bounds is { Width: > 0, Height: > 0 })
+        {
+            int x = bounds.X + bounds.Width / 2, y = bounds.Y + bounds.Height / 2;
+            if (InputInjector.VirtualScreen.Contains(x, y) && windows.Uncover(ticket, root, x, y, input))
+            {
+                try
+                {
+                    input.Click(ticket, x, y, "left", 1, []);
+                    return new Acted(true, bounds, "mouse", false);
+                }
+                // Nothing was pressed yet: the user moved the mouse, or something slid over the point.
+                catch (RpcException e) when (e.Code == ErrorCode.Failed) { }
+            }
+        }
+
+        Native.GetWindowThreadProcessId(root, out var pid);
+        var before = WindowManager.TopLevel().ToHashSet();
         return Run(5000, w =>
         {
             var e = element.BuildUpdatedCache(w.Cache);
-            InputInjector.GuardTarget(RootWindow(w, e));
-            if (!IsTrue(e, IsEnabled)) throw new RpcException(ErrorCode.Failed, "the element is disabled");
-            if (IsTrue(e, IsPassword) && action is "setValue") throw new RpcException(ErrorCode.Protected, "password fields are never filled");
-            var bounds = BoundsOf(e.CachedBoundingRectangle);
             // Last moment before the application is touched: this work may have waited in the queue.
             ticket.Check();
             var ok = action switch
@@ -284,15 +333,15 @@ sealed class UiaService
                 "focus" => Focus(e),
                 _ => throw new RpcException(ErrorCode.InvalidParams, $"unknown action '{action}'")
             };
-            return (ok, bounds);
-        });
+            return new Acted(ok, bounds, "pattern", false);
+        }, () => pid != 0 && WindowManager.NewOf(pid, before).Count > 0 ? new Acted(true, bounds, "pattern", true) : null);
     }
 
     static nint RootWindow(Worker w, IUIAutomationElement e)
     {
         var walker = w.Automation.ControlViewWalker;
         for (var current = e; current is not null; current = walker.GetParentElement(current))
-            if (current.CurrentNativeWindowHandle is var hwnd && hwnd != 0) return hwnd;
+            if (current.CurrentNativeWindowHandle is var hwnd && hwnd != 0) return Native.GetAncestor(hwnd, Native.GA_ROOT) is var top and not 0 ? top : hwnd;
         return 0;
     }
 
