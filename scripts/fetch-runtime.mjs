@@ -25,7 +25,7 @@ async function install(a) {
   const stamp = join(dir, '.installed', a.id)
   if (existsSync(stamp)) return console.log(`= ${a.id} already installed`)
   const want = await expectedHash(a)
-  const tmp = join(dir, '.download', basename(new URL(a.url).pathname))
+  const tmp = join(dir, '.download', `${a.id}-${basename(new URL(a.url).pathname)}`)
   mkdirSync(dirname(tmp), { recursive: true })
   const res = await fetch(a.url)
   if (!res.ok) throw new Error(`${a.id}: HTTP ${res.status}`)

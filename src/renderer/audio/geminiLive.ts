@@ -201,8 +201,8 @@ export function geminiSession(host: LinkHost, model: string, send: (message: obj
 }
 
 function closeReason(e: CloseEvent): string {
-  if (/inactivity/i.test(e.reason)) return 'سكّرت Google الجلسة لأنها كانت ساكتة.'
-  if (/quota|exhausted|rate limit/i.test(e.reason)) return 'وصلنا حد الحصة المجانية عند Google. جرّب بعد شوي أو استعمل الصوت المحلي.'
+  if (/inactivity/i.test(e.reason)) return 'أغلقت Google الجلسة لأنها كانت صامتة.'
+  if (/quota|exhausted|rate limit/i.test(e.reason)) return 'بلغنا حد الحصة المجانية لدى Google. حاول بعد قليل أو استعمل الصوت المحلي.'
   return `انقطع الاتصال مع Google (${e.code}).`
 }
 
@@ -223,7 +223,7 @@ export const openGemini = (deps: GeminiDeps): OpenLink => (host, credentials, si
     close()
     fail(new Error(message))
   }
-  const timeout = setTimeout(() => refuse('خدمة Google ما ردت بالوقت المناسب.'), CONNECT_MS)
+  const timeout = setTimeout(() => refuse('لم ترد خدمة Google في الوقت المناسب.'), CONNECT_MS)
   signal.addEventListener('abort', () => refuse('aborted'), { once: true })
 
   // Messages are JSON in binary frames; decoding is asynchronous, so they are chained to stay in order.

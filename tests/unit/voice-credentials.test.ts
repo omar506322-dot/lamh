@@ -27,12 +27,12 @@ it('mints a single-use Gemini token whose mask leaves session resumption to the 
   const setup = geminiSetup({ model: 'gemini-4-live', voice: 'Kore', instructions: 'Be brief.', tools: [tool], vocabulary: ['بلندر'] })
   await expect(mintGeminiLive({ apiKey: 'test-key', model: 'gemini-4-live', setup })).resolves.toMatchObject({ token: 'auth_tokens/1', session: setup })
   expect(s.url()).not.toContain('test-key')
-  expect(s.body()).toMatchObject({ uses: 1, bidiGenerateContentSetup: { model: 'models/gemini-4-live', inputAudioTranscription: { customVocabulary: ['بلندر'] } } })
+  expect(s.body()).toMatchObject({ uses: 1, bidiGenerateContentSetup: { model: 'models/gemini-4-live', inputAudioTranscription: { languageCodes: ['ar', 'en'], customVocabulary: ['بلندر'] } } })
   expect(s.body()['fieldMask'].split(',')).toEqual(Object.keys(setup))
   expect(s.body()['fieldMask']).not.toContain('sessionResumption')
 })
 
-it.each([[401, {}, 'مش صحيح'], [429, {}, 'حد الاستخدام'], [429, { error: { code: 'insufficient_quota' } }, 'رصيد'], [500, {}, 'HTTP 500'], [200, {}, 'رمز جلسة']])('explains HTTP %i in Arabic without leaking the key', async (status, body, words) => {
+it.each([[401, {}, 'غير صحيح'], [429, {}, 'حد الاستخدام'], [429, { error: { code: 'insufficient_quota' } }, 'رصيد'], [500, {}, 'HTTP 500'], [200, {}, 'رمز جلسة']])('explains HTTP %i in Arabic without leaking the key', async (status, body, words) => {
   server(status, body)
   const e = await openai().catch((x: Error) => x) as Error
   expect(e.message).toContain(words)
@@ -40,5 +40,5 @@ it.each([[401, {}, 'مش صحيح'], [429, {}, 'حد الاستخدام'], [429,
 })
 it('says that the network is down', async () => {
   vi.stubGlobal('fetch', async () => { throw new TypeError('fetch failed') })
-  await expect(openai()).rejects.toThrow('تأكد من الإنترنت')
+  await expect(openai()).rejects.toThrow('تأكد من اتصال الإنترنت')
 })

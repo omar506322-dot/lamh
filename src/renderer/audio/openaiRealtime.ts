@@ -247,7 +247,7 @@ export function openaiSession(host: LinkHost, model: string, send: (event: objec
           }
           if (status === 'failed') {
             const quota = /quota|billing/.test(details?.error?.code ?? '')
-            host.emit({ type: 'error', message: quota ? 'ما في رصيد كافي بحساب OpenAI.' : `ما قدر النموذج يجاوب: ${details?.error?.message ?? 'سبب غير معروف'}`, fatal: false, at: at() })
+            host.emit({ type: 'error', message: quota ? 'لا يوجد رصيد كافٍ في حساب OpenAI.' : `لم يستطع النموذج أن يجيب: ${details?.error?.message ?? 'سبب غير معروف'}`, fatal: false, at: at() })
           }
           active = ''
           host.emit({ type: 'assistant_text', text: reply, done: true, at: at() })
@@ -291,9 +291,9 @@ export const openOpenAI = (deps: OpenAIDeps): OpenLink => async (host, credentia
     channel.onmessage = (e) => session.event(JSON.parse(String(e.data)) as ServerEvent)
     const opened = new Promise<void>((ok, fail) => {
       channel.onopen = () => ok()
-      channel.onerror = () => fail(new Error('ما قدرت أفتح قناة الصوت مع OpenAI.'))
+      channel.onerror = () => fail(new Error('لم أستطع فتح قناة الصوت مع OpenAI.'))
       signal.addEventListener('abort', () => fail(new Error('aborted')), { once: true })
-      setTimeout(() => fail(new Error('خدمة OpenAI ما ردت بالوقت المناسب.')), CONNECT_MS)
+      setTimeout(() => fail(new Error('لم ترد خدمة OpenAI في الوقت المناسب.')), CONNECT_MS)
     })
     // Nobody waits for it yet when the request below fails first.
     opened.catch(() => undefined)
@@ -302,7 +302,7 @@ export const openOpenAI = (deps: OpenAIDeps): OpenLink => async (host, credentia
     try {
       response = await deps.fetch(CALLS, { method: 'POST', headers: { Authorization: `Bearer ${credentials.token}`, 'Content-Type': 'application/sdp' }, body: pc.localDescription?.sdp ?? '', signal: AbortSignal.any([signal, AbortSignal.timeout(CONNECT_MS)]) })
     } catch {
-      throw new Error('ما قدرت أوصل لخدمة OpenAI. تأكد من الإنترنت.')
+      throw new Error('تعذّر الوصول إلى خدمة OpenAI. تأكد من اتصال الإنترنت.')
     }
     if (!response.ok) throw new Error(`خدمة OpenAI رفضت الاتصال (HTTP ${response.status}).`)
     await pc.setRemoteDescription({ type: 'answer', sdp: await response.text() })

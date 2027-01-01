@@ -4,6 +4,7 @@
  */
 import type { VoiceEvent } from '@shared/contracts'
 import { RATE, type SegmentEvent, Segmenter, type SegmenterOptions, WINDOW } from './segmenter'
+import { plausible } from './exact'
 import { toSpeakable } from './speakable'
 import type { Stt, SttResult } from './stt'
 import { buildPrompt } from './stt'
@@ -19,6 +20,8 @@ export interface PipelineConfig {
   voice: string
   speed: number
   speakReplies: boolean
+  /** Somebody else can give the exact words of a finished sentence (see PipelineDeps.exact). */
+  exact?: boolean
 }
 
 export interface PipelineDeps {
@@ -29,6 +32,8 @@ export interface PipelineDeps {
   emit(e: VoiceEvent): void
   play(chunk: PlayChunk): void
   flush(): void
+  /** The exact words of a finished sentence, or null when they did not come in time. */
+  exact?(pcm: Float32Array): Promise<string | null>
   config(): PipelineConfig
   now?(): number
   segmenter?: Partial<SegmenterOptions>
@@ -42,10 +47,14 @@ const PARTIAL_FIRST_MS = 300
 const TOO_SLOW_FOR_PARTIALS_MS = 1200
 /** A word cut in the middle by the end of the recording is reported only when Whisper is this sure of it. */
 const SURE = 0.9
+/** A voice over a playing PC that is this much quieter than the user usually is, is not the user. */
+const FAR = 0.3
 
 interface Turn {
   id: string
   bargeIn: boolean
+  /** Other programs were playing when it began, so the words may be theirs. */
+  overPc: boolean
   /** Speech while our own voice was audible, so the words may be echo. */
   spokenThen: string
   text: string
@@ -70,6 +79,8 @@ export class VoicePipeline {
   private latency = 0
   private counter = 0
   private userLevel = 0
+  /** Ends the sentence that still waits for its exact words, with the words this PC heard. */
+  private closeWaiting: (() => void) | null = null
 
   private readonly pending = new Set<AbortController>()
   private speech: { id: string; controller: AbortController } | null = null
@@ -98,11 +109,16 @@ export class VoicePipeline {
     this.carry = data.slice(o)
   }
 
+  /** How loud the other programs of this PC are, 0..1. */
+  setPcSound(level: number): void {
+    this.seg.setPcSound(level)
+  }
+
   private window(w: Float32Array): void {
     const speech = this.d.detect(w)
     for (const e of this.seg.push(w, speech)) this.segment(e)
     if (!this.turn || !this.seg.active) return
-    if (speech) this.voicedUntil = this.seg.turnMs
+    if (speech && !this.seg.silenceMs) this.voicedUntil = this.seg.turnMs
     this.askAhead()
   }
 
@@ -121,7 +137,7 @@ export class VoicePipeline {
   private segment(e: SegmentEvent): void {
     const at = this.now()
     if (e.type === 'start') {
-      this.turn = { id: `local-${at.toString(36)}-${++this.counter}`, bargeIn: e.bargeIn, spokenThen: this.spokenRecently(at), text: '', openedMs: this.seg.turnMs - e.onsetMsAgo, heard: [] }
+      this.turn = { id: `local-${at.toString(36)}-${++this.counter}`, bargeIn: e.bargeIn, overPc: this.seg.pcPlaying, spokenThen: this.spokenRecently(at), text: '', openedMs: this.seg.turnMs - e.onsetMsAgo, heard: [] }
       this.latest = null
       this.lastRequestAt = 0
       this.voicedUntil = this.seg.turnMs
@@ -176,6 +192,8 @@ export class VoicePipeline {
             const known = midWord && turn.text.startsWith(text)
             if (text && text !== turn.text && !known) {
               turn.text = text
+              // What was said before "وقف" has to be known before it, or it would be carried out afterwards.
+              if (isInterruption(text)) this.closeWaiting?.()
               this.d.emit({ type: 'partial', utteranceId: turn.id, text, at: this.now() })
             }
           }
@@ -227,12 +245,25 @@ export class VoicePipeline {
     let text = ''
     if (result) {
       const v = judge(result.segments, { voicedMs: end.voicedMs, rms: end.rms })
-      if (v.ok && !this.isEcho(turn, v.text, end.rms)) text = v.text
+      if (v.ok && turn.overPc && end.rms < this.userLevel * FAR) this.seg.wasPc(end.rms)
+      else if (v.ok && !this.isEcho(turn, v.text, end.rms)) text = v.text
     }
-    if (text && !turn.bargeIn) this.userLevel = this.userLevel ? this.userLevel * 0.8 + end.rms * 0.2 : end.rms
-    const at = this.now()
-    // An empty final closes the turn: it was noise, echo or an invented sentence.
-    this.d.emit({ type: 'final', utteranceId: turn.id, text, language: c.language, at, sttMs: Math.round(at - endedAt) })
+    if (text && !turn.bargeIn && !turn.overPc) this.userLevel = this.userLevel ? this.userLevel * 0.8 + end.rms * 0.2 : end.rms
+    let open = true
+    const close = (words: string): void => {
+      if (!open) return
+      open = false
+      this.closeWaiting = null
+      const at = this.now()
+      // An empty final closes the turn: it was noise, echo or an invented sentence.
+      this.d.emit({ type: 'final', utteranceId: turn.id, text: words, language: c.language, at, sttMs: Math.round(at - endedAt) })
+    }
+    this.closeWaiting?.()
+    // "وقف" must not wait for the network, and noise is nobody's business.
+    if (!text || !c.exact || !this.d.exact || isInterruption(text)) return close(text)
+    this.closeWaiting = () => close(text)
+    const exact = await this.d.exact(pcm).catch(() => null)
+    close(exact && plausible(exact, text) ? exact : text)
   }
 
   private isEcho(turn: Turn, text: string, rms: number): boolean {

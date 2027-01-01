@@ -12,6 +12,8 @@ export interface SegmenterOptions {
   minSpeechMs: number
   /** The same while the assistant is talking: longer, because residual echo comes in short bursts. */
   minSpeechPlayingMs: number
+  /** The same while other programs play sound: a video must not open a turn with one short burst that leaks through. */
+  minSpeechBackgroundMs: number
   /** Silence that ends a turn. */
   hangoverMs: number
   /** The same once the words are known and can end a sentence. */
@@ -27,12 +29,22 @@ export const SEGMENTER_DEFAULTS: SegmenterOptions = {
   preRollMs: 480,
   minSpeechMs: 64,
   minSpeechPlayingMs: 160,
+  minSpeechBackgroundMs: 128,
   hangoverMs: 640,
   hangoverSettledMs: 480,
   hangoverOpenMs: 1400,
   pauseMs: 96,
   maxTurnMs: 28000
 }
+
+/** What other programs play counts as sound in the room from this level on, on the 0..1 scale of the volume mixer. */
+export const PC_AUDIBLE = 0.02
+/** The microphone hears a video later than Windows meters it: echo removal alone holds its signal back by 170 ms. */
+const PC_TAIL_MS = 800
+/** How long the level of what leaks through is learnt when a program starts to play; nobody opens a turn meanwhile. */
+const PC_LEARN_MS = 256
+/** Quieter than this, a voice over a playing PC is not taken for the user. */
+const NEAR = 0.006
 
 export type SegmentEvent =
   /** `bargeIn` when the assistant was audible. `onsetMsAgo` says how long ago the speech really began. */
@@ -60,6 +72,11 @@ export class Segmenter {
   private playing = false
   /** Level of our own voice that survives echo cancellation. */
   private echoFloor = 0.003
+  /** Milliseconds for which other programs still count as playing, and for which they have been. */
+  private pcFor = 0
+  private pcSince = 0
+  /** Level at which their sound arrives in the microphone after echo removal. */
+  private pcFloor = 0
   /** Set by the owner from the latest partial transcript. */
   openEnded = false
   /** Set by the owner when everything said so far has been transcribed; more speech clears it. */
@@ -78,6 +95,20 @@ export class Segmenter {
     this.playing = on
   }
 
+  /** How loud the other programs of this PC are now, 0..1. Not telling it means that they are silent. */
+  setPcSound(level: number): void {
+    if (level >= PC_AUDIBLE) this.pcFor = PC_TAIL_MS
+  }
+
+  /** Other programs are playing, or were a moment ago. */
+  get pcPlaying(): boolean { return this.pcFor > 0 }
+
+  /** The last turn was the PC and not the user: from now on a voice has to be louder than that. */
+  wasPc(rms: number): void { this.pcFloor = Math.max(this.pcFloor, rms) }
+
+  /** The windows of this turn, oldest first, including the pre-roll. */
+  get recorded(): readonly Float32Array[] { return this.turn }
+
   /** Everything heard in this turn, including the pre-roll. */
   audio(): Float32Array {
     const out = new Float32Array(this.turn.length * WINDOW)
@@ -88,14 +119,23 @@ export class Segmenter {
   get turnMs(): number { return this.turn.length * WINDOW_MS }
 
   push(window: Float32Array, speech: boolean): SegmentEvent[] {
-    if (this.speaking) return this.inTurn(window, speech)
     const level = rmsOf(window)
-    // While we are talking, the microphone also carries what is left of our own voice. A person speaking over it is
-    // clearly louder than that residue; the floor follows the residue.
-    const loud = !this.playing || level > Math.max(0.01, this.echoFloor * 2.5)
-    if (this.playing && !loud) this.echoFloor += (level - this.echoFloor) * (level > this.echoFloor ? 0.3 : 0.05)
+    const pc = this.pcPlaying
+    if (pc) {
+      this.pcFor -= WINDOW_MS
+      this.pcSince += WINDOW_MS
+    } else this.pcSince = this.pcFloor = 0
+    if (this.speaking) return this.inTurn(window, level, speech && this.isUser(level, pc))
+    // While something plays, the microphone also carries what is left of it. A person speaking over it is clearly louder
+    // than that residue; the floors follow the residue.
+    const overUs = !this.playing || level > Math.max(0.01, this.echoFloor * 2.5)
+    const learning = pc && this.pcSince <= PC_LEARN_MS
+    const overPc = !pc || (!learning && level > Math.max(NEAR, this.pcFloor * 2.5))
+    if (this.playing && !overUs) this.echoFloor += (level - this.echoFloor) * (level > this.echoFloor ? 0.3 : 0.05)
+    // Falls slowly: a video pauses between its sentences and goes on just as loud.
+    else if (pc && !overPc) this.pcFloor += (level - this.pcFloor) * (level > this.pcFloor ? 0.3 : 0.005)
     this.pre.push(window)
-    if (speech && loud) {
+    if (speech && overUs && overPc) {
       this.run++
       this.voicedEnergy += level * level
     } else if (this.run > 0) {
@@ -103,7 +143,7 @@ export class Segmenter {
       this.voicedEnergy -= this.voicedEnergy / this.run
       this.run--
     }
-    const need = this.playing ? this.o.minSpeechPlayingMs : this.o.minSpeechMs
+    const need = this.playing ? this.o.minSpeechPlayingMs : pc ? this.o.minSpeechBackgroundMs : this.o.minSpeechMs
     if (this.run * WINDOW_MS < need) {
       const keep = Math.ceil(this.o.preRollMs / WINDOW_MS) + this.run
       if (this.pre.length > keep) this.pre.splice(0, this.pre.length - keep)
@@ -122,10 +162,14 @@ export class Segmenter {
     return [start]
   }
 
-  private inTurn(window: Float32Array, speech: boolean): SegmentEvent[] {
+  /** A video that goes on after the user has finished must not keep the turn open. */
+  private isUser(level: number, pc: boolean): boolean {
+    return !pc || (level > this.pcFloor * 1.5 && level > 0.2 * Math.sqrt(this.voicedEnergy / Math.max(1, this.voiced)))
+  }
+
+  private inTurn(window: Float32Array, level: number, speech: boolean): SegmentEvent[] {
     this.turn.push(window)
     if (speech) {
-      const level = rmsOf(window)
       this.voiced++
       this.voicedEnergy += level * level
       this.silence = 0

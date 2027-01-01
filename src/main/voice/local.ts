@@ -1,9 +1,11 @@
 /** Main-process side of the local voice: starts the speech process, restarts it when it dies, forwards events. */
 import { fork } from 'node:child_process'
 import type { Settings, VoiceEvent } from '@shared/contracts'
+import { createExact } from './exact'
 import type { PlaybackEvent, PlayChunk } from './pipeline'
 import type { EngineConfig, FromEngine, ToEngine } from './protocol'
 import { DEFAULT_VOICE, VOICES } from './tts'
+import { expectedWords } from './vocabulary'
 
 export interface LocalVoiceOptions {
   runtimeDir: string
@@ -13,6 +15,12 @@ export interface LocalVoiceOptions {
   emit(e: VoiceEvent): void
   play(chunk: PlayChunk): void
   flush(): void
+  /** The saved Gemini key. Used only when settings.voice.hearing is 'gemini', and only in the main process. */
+  getGeminiKey?(): string | undefined
+  /** Throws when a model may not be used, for example because it would cost money (cost.assertAllowed). */
+  assertFree?(provider: string, model: string): void
+  /** For the log: why Gemini is not asked for a while. */
+  note?(message: string): void
   /** Path of the built speech process. Electron builds resolve it; plain Node callers pass their own. */
   enginePath?: string
 }
@@ -28,7 +36,17 @@ export interface LocalVoice {
   onPlayback(e: PlaybackEvent): void
   /** Closes an open sentence now, e.g. when the microphone is muted. */
   stopListening(): void
+  /** How loud the other programs of this PC are now, 0..1 (host notification event.pcSound). */
+  pcSound(level: number): void
+  /**
+   * How much the last words may belong to something this PC plays, for whoever decides what they mean: 0 when only the
+   * user could be heard, otherwise how loud it played while they were said.
+   */
+  background(): number
 }
+
+/** A sentence ends about this long before its words are known, and a video that stopped then still belongs to it. */
+const LATELY_MS = 2500
 
 interface Proc { send(m: ToEngine): void; kill(): void; readonly pid: number | undefined }
 
@@ -46,11 +64,12 @@ async function launch(path: string, onMessage: (m: FromEngine) => void, onExit: 
   return { send: (m) => void (p.connected && p.send(m)), kill: () => void p.kill(), get pid() { return p.pid } }
 }
 
-export function engineConfig(s: Settings, vocabulary: string[]): EngineConfig {
+export function engineConfig(s: Settings, vocabulary: string[], exact = false): EngineConfig {
   const voice = s.voice.voiceId['local'] ?? DEFAULT_VOICE
   return {
     language: s.uiLanguage,
-    vocabulary: vocabulary.slice(0, 80),
+    vocabulary: expectedWords(vocabulary.slice(0, 80), s.uiLanguage),
+    exact,
     voice: VOICES.includes(voice) ? voice : DEFAULT_VOICE,
     speed: s.voice.speed,
     speakReplies: s.voice.speakReplies,
@@ -66,11 +85,19 @@ export function createLocalVoice(o: LocalVoiceOptions): LocalVoice {
   let frames = 0
   let counter = 0
   let crashes: number[] = []
+  let died = 0
   let boot: { ok(): void; fail(e: Error): void } | null = null
   let onExited = (): void => undefined
   let exited: Promise<void> = Promise.resolve()
   const said = new Map<number, (r: { interrupted: boolean }) => void>()
-  const config = (): EngineConfig => engineConfig(o.getSettings(), o.getVocabulary())
+  const exact = createExact({ getKey: () => o.getGeminiKey?.(), ...(o.assertFree && { assertFree: o.assertFree }), ...(o.note && { note: o.note }) })
+  const config = (): EngineConfig => {
+    const s = o.getSettings()
+    return engineConfig(s, o.getVocabulary(), s.voice.hearing === 'gemini' && exact.ready())
+  }
+  /** What the other programs played lately, and since when somebody has been talking. */
+  let played: { at: number; level: number }[] = []
+  let talkingSince: number | null = null
 
   const syncConfig = (): void => {
     const c = config()
@@ -81,7 +108,16 @@ export function createLocalVoice(o: LocalVoiceOptions): LocalVoice {
   }
 
   const onMessage = (m: FromEngine): void => {
-    if (m.t === 'event') o.emit(m.e)
+    if (m.t === 'event') {
+      if (m.e.type === 'speech_start') talkingSince = Date.now()
+      o.emit(m.e)
+      if (m.e.type === 'final') talkingSince = null
+    } else if (m.t === 'exact') {
+      const s = o.getSettings()
+      // Asked again here: the user may have switched it off a moment ago.
+      const answer = s.voice.hearing === 'gemini' ? exact.transcribe(m.pcm, { language: s.uiLanguage, vocabulary: expectedWords(o.getVocabulary(), s.uiLanguage) }) : Promise.resolve(null)
+      void answer.then((text) => proc?.send({ t: 'exact', id: m.id, text }))
+    }
     else if (m.t === 'play') o.play(m.chunk)
     else if (m.t === 'flush') o.flush()
     else if (m.t === 'whisper') whisperPids = m.pids
@@ -90,7 +126,7 @@ export function createLocalVoice(o: LocalVoiceOptions): LocalVoice {
       said.delete(m.id)
     } else if (m.t === 'backend') {
       if (m.backend === 'cpu' && m.reason) {
-        o.emit({ type: 'error', message: `كرت الشاشة مش متاح هلأ، فعم بفهمك على المعالج وردّي أبطأ. برجع له لحالي أول ما يفضى. (${m.reason})`, fatal: false, at: Date.now() })
+        o.emit({ type: 'error', message: `بطاقة الرسوم غير متاحة الآن، لذلك أفهمك بالمعالج وردّي أبطأ. سأعود إليها تلقائياً حين تتفرغ. (${m.reason})`, fatal: false, at: Date.now() })
       }
     } else if (m.t === 'ready') {
       o.emit({ type: 'connected', provider: 'local', at: Date.now() })
@@ -120,6 +156,7 @@ export function createLocalVoice(o: LocalVoiceOptions): LocalVoice {
     cleanUp()
     onExited()
     if (!running) return
+    died++
     o.flush()
     const now = Date.now()
     crashes = [...crashes.filter((t) => now - t < 60_000), now]
@@ -144,7 +181,7 @@ export function createLocalVoice(o: LocalVoiceOptions): LocalVoice {
     exited = new Promise((ok) => { onExited = ok })
     const c = config()
     sent = JSON.stringify(c)
-    p.send({ t: 'init', runtimeDir: o.runtimeDir, config: c })
+    p.send({ t: 'init', runtimeDir: o.runtimeDir, config: c, crashes: died })
   }
 
   let started: Promise<void> | null = null
@@ -153,6 +190,7 @@ export function createLocalVoice(o: LocalVoiceOptions): LocalVoice {
       if (running && started) return started
       running = true
       crashes = []
+      died = 0
       started = new Promise<void>((ok, fail) => { boot = { ok, fail } })
       open().catch((e: unknown) => {
         running = false
@@ -205,6 +243,17 @@ export function createLocalVoice(o: LocalVoiceOptions): LocalVoice {
     },
     stopSpeaking() { proc?.send({ t: 'stopSpeaking' }) },
     stopListening() { proc?.send({ t: 'stopListening' }) },
-    onPlayback(e) { proc?.send({ t: 'playback', e }) }
+    onPlayback(e) { proc?.send({ t: 'playback', e }) },
+    pcSound(level) {
+      if (!Number.isFinite(level) || !o.getSettings().voice.ignorePcSound) level = 0
+      const at = Date.now()
+      played = [...played.filter((p) => at - p.at < 30_000), ...(level > 0 ? [{ at, level }] : [])]
+      proc?.send({ t: 'pcSound', level })
+    },
+    background() {
+      if (!o.getSettings().voice.ignorePcSound) return 0
+      const from = Math.min(Date.now(), talkingSince ?? Infinity) - LATELY_MS
+      return played.reduce((most, p) => (p.at >= from ? Math.max(most, p.level) : most), 0)
+    }
   }
 }

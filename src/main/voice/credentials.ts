@@ -21,18 +21,18 @@ async function post(service: keyof typeof SERVICE, url: string, headers: Record<
     // A redirect would carry the key to another address.
     response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000), redirect: 'error' })
   } catch {
-    throw new Error(`ما قدرت أوصل لخدمة ${name}. تأكد من الإنترنت.`)
+    throw new Error(`تعذّر الوصول إلى خدمة ${name}. تأكد من اتصال الإنترنت.`)
   }
   const text = await response.text()
   if (response.ok) return JSON.parse(text) as Record<string, unknown>
   // Google answers a wrong key with 400, not 401.
-  if ([401, 403].includes(response.status) || /api[ _]key not valid/i.test(text)) throw new Error(`مفتاح ${name} مش صحيح أو ما إله صلاحية. راجعه من الإعدادات.`)
-  if (response.status === 402 || /insufficient_quota/.test(text)) throw new Error(`ما في رصيد بحساب ${name}.`)
-  if (response.status === 429) throw new Error(`وصلنا حد الاستخدام عند ${name}. جرّب بعد شوي.`)
-  throw new Error(`${name} رفض يفتح جلسة صوت (HTTP ${response.status}).`)
+  if ([401, 403].includes(response.status) || /api[ _]key not valid/i.test(text)) throw new Error(`مفتاح ${name} غير صحيح أو لا يملك الصلاحية. راجعه في الإعدادات.`)
+  if (response.status === 402 || /insufficient_quota/.test(text)) throw new Error(`لا يوجد رصيد في حساب ${name}.`)
+  if (response.status === 429) throw new Error(`بلغنا حد الاستخدام لدى ${name}. حاول بعد قليل.`)
+  throw new Error(`رفض ${name} فتح جلسة صوت (HTTP ${response.status}).`)
 }
 
-const missing = (service: keyof typeof SERVICE): Error => new Error(`رد ${SERVICE[service]} ما فيه رمز جلسة.`)
+const missing = (service: keyof typeof SERVICE): Error => new Error(`لا يحتوي رد ${SERVICE[service]} على رمز جلسة.`)
 
 export async function mintOpenAIRealtime(o: {
   apiKey: string
@@ -74,7 +74,8 @@ export function geminiSetup(o: { model: string; voice?: string; instructions: st
     generationConfig: { responseModalities: ['AUDIO'], ...(o.voice && { speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: o.voice } } } }) },
     systemInstruction: { parts: [{ text: o.instructions }] },
     ...(o.tools.length && { tools: [{ functionDeclarations: o.tools.map(({ parameters, ...t }) => ({ ...t, parametersJsonSchema: parameters })) }] }),
-    inputAudioTranscription: o.vocabulary?.length ? { customVocabulary: o.vocabulary.slice(0, 100) } : {},
+    // Without the languages a short Arabic sentence may come back in Persian or Urdu letters.
+    inputAudioTranscription: { languageCodes: ['ar', 'en'], ...(o.vocabulary?.length && { customVocabulary: o.vocabulary.slice(0, 100) }) },
     outputAudioTranscription: {},
     contextWindowCompression: { slidingWindow: {} }
   }

@@ -19,9 +19,10 @@ function rig(provider: CloudProvider, open: OpenLink, speakReplies = true) {
   let command: ((c: Command) => void) | undefined
   let mic: MicOptions | undefined
   let micOpen = false
+  const listeners = new Map<string, (p: unknown) => void>()
   const credentials = vi.fn(async (): Promise<Credentials> => ({ token: 'ephemeral', model: 'the-model', expiresAt: Date.now() + 60_000, session: { model: 'models/the-model' }, toolNames: { open_app: 'open.app' } }))
   const api = {
-    on: () => () => undefined,
+    on: (name: string, fn: (p: never) => void) => { listeners.set(name, fn as (p: unknown) => void); return () => undefined },
     realtime: { credentials, report: (e: VoiceEvent) => events.push(e), onCommand: (fn: (c: Command) => void) => { command = fn; return () => { command = undefined } } }
   } as unknown as NexoraApi
   const client = createCloudVoice({
@@ -39,7 +40,7 @@ function rig(provider: CloudProvider, open: OpenLink, speakReplies = true) {
     }
   }
   const of = <T extends VoiceEvent['type']>(type: T) => events.filter((e): e is Extract<VoiceEvent, { type: T }> => e.type === type)
-  return { client, events, of, hear, credentials, command: (c: Command) => command?.(c), micOpen: () => micOpen }
+  return { client, events, of, hear, credentials, command: (c: Command) => command?.(c), micOpen: () => micOpen, pcSound: (level: number) => listeners.get('pcSound')?.({ level }) }
 }
 
 beforeEach(() => {
@@ -294,6 +295,25 @@ describe('Gemini Live', () => {
     return { ...r, sockets, socket, server, chunks, flushes: () => flushes, done }
   }
   const audio = { modelTurn: { parts: [{ inlineData: { data: toPcm16Base64(new Float32Array(240).fill(0.1)), mimeType: 'audio/pcm;rate=24000' } }] } }
+  it('sends silence instead of a playing video, and the whole sentence once somebody talks over it', async () => {
+    const t = setup()
+    await t.client.start()
+    const levels = () => t.socket().sent.flatMap((m) => (m['realtimeInput']?.audio ? [Buffer.from(m['realtimeInput'].audio.data, 'base64').readInt16LE(0) / 32768] : []))
+    const over = async (ms: number, level: number) => { for (let at = 0; at < ms; at += WINDOW_MS) { t.pcSound(0.3); await t.hear(WINDOW_MS, level) } }
+    await over(3000, 0.02)
+    expect(levels()).toHaveLength(94)
+    expect(Math.max(...levels())).toBe(0)
+    expect(t.of('speech_start')).toHaveLength(0)
+    await over(640, 0.2)
+    expect(t.of('speech_start')).toHaveLength(1)
+    expect(levels().filter((l) => l > 0.1)).toHaveLength(20)
+    await over(1500, 0.02)
+    expect(t.of('speech_end')).toHaveLength(1)
+    expect(levels().at(-1)).toBe(0)
+    t.pcSound(0)
+    await t.hear(2000, 0.001)
+    expect(levels().at(-1)).toBeGreaterThan(0)
+  })
   async function ask(t: ReturnType<typeof setup>): Promise<void> {
     await t.hear(320, 0)
     await t.hear(960, 0.1)

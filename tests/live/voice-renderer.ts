@@ -17,14 +17,14 @@ const until = async (what: string, test: () => boolean, ms = 8000): Promise<void
   for (const end = performance.now() + ms; !test(); await sleep(5)) if (performance.now() > end) throw new Error(`waited too long for ${what}`)
 }
 const tone = (seconds: number, rate = 24_000) => Float32Array.from({ length: seconds * rate }, (_, i) => 0.3 * Math.sin((2 * Math.PI * 440 * i) / rate))
-const micOptions: Omit<MicOptions, 'onWindow'> = { deviceId: 'default', echoCancellation: false, noiseSuppression: false, onProblem: (m) => { throw new Error(m) } }
+const micOptions: Omit<MicOptions, 'onWindow'> = { deviceId: 'default', echoCancellation: false, ignorePcSound: false, noiseSuppression: false, onProblem: (m) => { throw new Error(m) } }
 
 function app(provider: 'openai-realtime' | 'gemini-live') {
   const events: VoiceEvent[] = []
   let command: ((c: Command) => void) | undefined
   const credentials = async (): Promise<Credentials> => ({ token: 'test', model: 'test-model', expiresAt: Date.now() + 60_000, session: { model: 'models/test-model' } })
   const api = { on: () => () => undefined, realtime: { credentials, report: (e: VoiceEvent) => events.push(e), onCommand: (fn: (c: Command) => void) => { command = fn; return () => undefined } } } as unknown as NexoraApi
-  return { api, events, settings: settingsSchema.parse({ voice: { provider, speakReplies: true, echoCancellation: false, noiseSuppression: false } }), command: (c: Command) => command?.(c), find: (type: VoiceEvent['type']) => events.find((e) => e.type === type) }
+  return { api, events, settings: settingsSchema.parse({ voice: { provider, speakReplies: true, echoCancellation: false, ignorePcSound: false, noiseSuppression: false } }), command: (c: Command) => command?.(c), find: (type: VoiceEvent['type']) => events.find((e) => e.type === type) }
 }
 
 async function microphone(): Promise<object> {

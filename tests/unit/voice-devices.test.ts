@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EnergyDetector } from '../../src/renderer/audio/detector'
-import { deviceKey, pickDevice } from '../../src/renderer/audio/mic'
+import { deviceKey, echoModes, firstEcho, pickDevice } from '../../src/renderer/audio/mic'
 import { fromPcm16Base64, meter, toPcm16Base64 } from '../../src/renderer/audio/pcm'
 import { createPlayer } from '../../src/renderer/audio/player'
 import { Resampler } from '../../src/renderer/audio/resample'
@@ -110,5 +110,27 @@ describe('Player', () => {
     vi.advanceTimersByTime(20)
     push('a', true, 0)
     expect(log).toEqual(['start a', 'end a false'])
+  })
+})
+
+describe('removing what the PC plays from the microphone', () => {
+  const on = { echoCancellation: true, ignorePcSound: true }
+  it('asks for the sound of every program only when that is wanted', () => {
+    expect(echoModes(on)).toEqual(['all', true])
+    expect(echoModes({ ...on, ignorePcSound: false })).toEqual([true])
+    expect(echoModes({ ...on, echoCancellation: false })).toEqual([false])
+  })
+  it('falls back where Windows cannot do it, but not when there is no permission', async () => {
+    const asked: unknown[] = []
+    const ask = (error?: DOMException) => async (mode: unknown) => {
+      asked.push(mode)
+      if (error && mode !== true) throw error
+      return 'mic'
+    }
+    await expect(firstEcho(echoModes(on), ask())).resolves.toEqual({ got: 'mic', mode: 'all' })
+    await expect(firstEcho(echoModes(on), ask(new DOMException('', 'OverconstrainedError')))).resolves.toEqual({ got: 'mic', mode: true })
+    expect(asked).toEqual([{ exact: 'all' }, { exact: 'all' }, true])
+    await expect(firstEcho(echoModes(on), ask(new DOMException('', 'NotAllowedError')))).rejects.toThrow()
+    expect(asked).toHaveLength(4)
   })
 })

@@ -25,7 +25,7 @@ function createLocalClient(api: NexoraApi, settings: Settings): VoiceClient {
   let muted = false
   async function listen(): Promise<void> {
     const opened = await openMic({
-      deviceId: settings.voice.inputDeviceId, echoCancellation: settings.voice.echoCancellation, noiseSuppression: settings.voice.noiseSuppression,
+      deviceId: settings.voice.inputDeviceId, echoCancellation: settings.voice.echoCancellation, ignorePcSound: settings.voice.ignorePcSound, noiseSuppression: settings.voice.noiseSuppression,
       onWindow(window) {
         micRms = rmsOf(window)
         api.audio.pushMic(window)

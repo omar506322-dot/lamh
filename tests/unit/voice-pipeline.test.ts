@@ -45,19 +45,51 @@ describe('Segmenter', () => {
     const events = [3, -1, 2, -1, 3].flatMap((n) => feed(s, Math.abs(n), n > 0 ? 0.08 : 0.001, n > 0))
     expect(events).toMatchObject([{ type: 'start', bargeIn: true }])
   })
+
+  describe('while another program plays', () => {
+    const over = (s: Segmenter, n: number, level: number, speech: boolean): SegmentEvent[] =>
+      Array.from({ length: n }, () => { s.setPcSound(0.4); return s.push(loud(level), speech) }).flat()
+
+    it.each([0.004, 0.02, 0.06])('does not take a video for the user when it arrives at %f', (level) => {
+      expect(over(new Segmenter(), 900, level, true)).toEqual([])
+    })
+    it.each([0.002, 0.01, 0.03])('hears the user over a video at %f, down to a short word', (level) => {
+      const s = new Segmenter()
+      over(s, 200, level, true)
+      expect(over(s, 7, 0.12, true)).toMatchObject([{ type: 'start' }])
+    })
+    it('ends the sentence although the video goes on talking', () => {
+      const s = new Segmenter()
+      over(s, 200, 0.02, true)
+      over(s, 40, 0.12, true)
+      const until = Array.from({ length: 60 }, () => over(s, 1, 0.02, true)).findIndex((e) => e.some((x) => x.type === 'end'))
+      expect((until + 1) * WINDOW_MS).toBe(640)
+    })
+    it('asks for more once it has taken the video for the user, and forgets that when it is quiet', () => {
+      const s = new Segmenter()
+      over(s, 20, 0.001, false)
+      expect(over(s, 7, 0.05, true)).toMatchObject([{ type: 'start' }])
+      s.finish('stopped')
+      s.wasPc(0.05)
+      expect(over(s, 100, 0.06, true)).toEqual([])
+      feed(s, 40, 0.001, false)
+      expect(feed(s, 2, 0.03, true)).toMatchObject([{ type: 'start' }])
+    })
+  })
 })
 
 describe('VoicePipeline', () => {
   beforeEach(() => { vi.useFakeTimers() })
   afterEach(() => { vi.useRealTimers() })
 
-  function setup(o: { stt?: (n: number, samples: number) => { text: string; ms: number; last?: number }; speakReplies?: boolean } = {}) {
+  function setup(o: { stt?: (n: number, samples: number) => { text: string; ms: number; last?: number }; speakReplies?: boolean; exact?: (n: number) => Promise<string | null> } = {}) {
     const events: VoiceEvent[] = []
     const played: PlayChunk[] = []
     const flushes: number[] = []
     const requests: { samples: number; signal: AbortSignal }[] = []
     const voiced: string[] = []
     let open = 0
+    let asked = 0
     let most = 0
     const p = new VoicePipeline({
       detect: (w) => w[0]! > 0.02,
@@ -74,8 +106,9 @@ describe('VoicePipeline', () => {
         }
       },
       tts: { warm: async (v) => void voiced.push(v), synth: async (text) => { voiced.push(text); return { pcm: new Float32Array(16000), sampleRate: 16000 } } },
+      ...(o.exact && { exact: () => o.exact!(++asked) }),
       emit: (e) => events.push(e), play: (c) => played.push(c), flush: () => flushes.push(Date.now()),
-      config: () => ({ language: 'ar', vocabulary: [], voice: 'supertonic:0', speed: 1, speakReplies: o.speakReplies ?? true })
+      config: () => ({ language: 'ar', vocabulary: [], voice: 'supertonic:0', speed: 1, speakReplies: o.speakReplies ?? true, exact: !!o.exact })
     })
     const hear = async (ms: number, level: number): Promise<void> => {
       for (let t = 0; t < ms; t += WINDOW_MS) {
@@ -84,7 +117,7 @@ describe('VoicePipeline', () => {
       }
     }
     const of = <T extends VoiceEvent['type']>(type: T) => events.filter((e): e is Extract<VoiceEvent, { type: T }> => e.type === type)
-    return { p, events, played, flushes, requests, voiced, hear, of, most: () => most }
+    return { p, events, played, flushes, requests, voiced, hear, of, most: () => most, asked: () => asked }
   }
 
   it('sends partials while the person talks and exactly one final, one request at a time', async () => {
@@ -167,6 +200,37 @@ describe('VoicePipeline', () => {
     for (let i = 0; i < 12; i++) { t.p.pushMic(loud(0.021).map((x) => x * (i % 2 ? 0.6 : 1)) as Float32Array); await vi.advanceTimersByTimeAsync(WINDOW_MS) }
     await t.hear(1000, 0)
     for (const f of t.of('final')) expect(f.text).toBe('')
+  })
+  it('takes a quiet voice over a playing video for the video, and a clear one for the user', async () => {
+    const t = setup({ stt: () => ({ text: 'افتح بلندر', ms: 100 }) })
+    await t.hear(1000, 0.2)
+    await t.hear(1000, 0)
+    const say = async (level: number): Promise<void> => {
+      for (const [ms, l] of [[600, 0.001], [1000, level], [1000, 0.001]] as const) for (let at = 0; at < ms; at += WINDOW_MS) { t.p.setPcSound(0.3); await t.hear(WINDOW_MS, l) }
+    }
+    await say(0.04)
+    await say(0.2)
+    expect(t.of('final').map((e) => e.text)).toEqual(['افتح بلندر', '', 'افتح بلندر'])
+  })
+  it('gives the exact words when they come, and its own when they do not or say far too much', async () => {
+    const answers = ['افتح بولي بورد', null, 'هذا نص طويل جدا لم يقله أحد في هذه الجملة القصيرة أبدا']
+    const t = setup({ stt: () => ({ text: 'افتح بولي بول', ms: 100 }), exact: async (n) => answers[n - 1]! })
+    for (let i = 0; i < 3; i++) { await t.hear(800, 0.1); await t.hear(1000, 0) }
+    expect(t.of('final').map((e) => e.text)).toEqual(['افتح بولي بورد', 'افتح بولي بول', 'افتح بولي بول'])
+  })
+  it('does not ask for noise or for "stop", and closes what still waits before a "stop" is known', async () => {
+    const texts = ['', 'وقف', 'احذف الملف', 'وقف']
+    let n = 0
+    const t = setup({ stt: () => ({ text: texts[n]!, ms: 50 }), exact: () => new Promise((ok) => setTimeout(() => ok('احذف الملف كله'), 2500)) })
+    for (; n < 3; n++) { await t.hear(600, 0.1); await t.hear(800, 0) }
+    expect(t.asked()).toBe(1)
+    expect(t.of('final').map((e) => e.text)).toEqual(['', 'وقف'])
+    await t.hear(600, 0.1)
+    const [last, stop] = [t.events.findIndex((e) => e.type === 'final' && e.text === 'احذف الملف'), t.events.findLastIndex((e) => e.type === 'partial' && e.text === 'وقف')]
+    expect(last).toBeGreaterThan(0)
+    expect(stop).toBeGreaterThan(last)
+    await t.hear(3000, 0)
+    expect(t.of('final')).toHaveLength(4)
   })
   it('does not wait for ever for a player that vanished', async () => {
     const t = setup()

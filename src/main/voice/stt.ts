@@ -11,7 +11,7 @@ import { RATE } from './segmenter'
 import type { SttSegment } from './text'
 import { normalize } from './text'
 
-export type SttBackend = 'cuda' | 'cpu'
+export type SttBackend = 'cuda' | 'gpu' | 'cpu'
 export interface SttResult { segments: SttSegment[]; ms: number }
 export interface Stt {
   readonly backend: SttBackend | null
@@ -176,9 +176,16 @@ while (readSync(fd, block, 0, block.length, null) > 0);`
   return w
 }
 
-function withPath(folder: string): NodeJS.ProcessEnv {
+function withPath(folders: (string | null | undefined)[]): NodeJS.ProcessEnv {
   const { PATH, Path, ...rest } = process.env
-  return { ...rest, PATH: `${folder};${PATH ?? Path ?? ''}` }
+  return { ...rest, PATH: [...folders, PATH ?? Path].filter(Boolean).join(';') }
+}
+
+/** Microsoft's C++ library, brought along for PCs that do not have it; without it none of these engines starts. */
+export function vcRuntime(runtimeDir: string): string | null {
+  const root = join(runtimeDir, 'vc')
+  const dir = existsSync(root) ? readdirSync(root).find((f) => f.endsWith('.data')) : undefined
+  return dir ? join(root, dir, 'data') : null
 }
 
 interface Server {
@@ -201,6 +208,9 @@ export interface WhisperEvents {
   /** Every process that is running now, so that they can be stopped if this one dies. */
   pids(pids: number[]): void
 }
+
+const MODEL = 'models/ggml-large-v3-turbo-q5_0.bin'
+export const hasWhisper = (runtimeDir: string): boolean => existsSync(join(runtimeDir, MODEL))
 
 export class WhisperServer implements Stt {
   private server: Server | null = null
@@ -226,7 +236,7 @@ export class WhisperServer implements Stt {
     return this.starting
   }
 
-  private get model(): string { return join(this.runtimeDir, 'models/ggml-large-v3-turbo-q5_0.bin') }
+  private get model(): string { return join(this.runtimeDir, MODEL) }
 
   private async start(): Promise<void> {
     if (!existsSync(this.model)) throw new Error('whisper model is not installed')
@@ -318,7 +328,8 @@ export class WhisperServer implements Stt {
       stdio: ['ignore', 'ignore', 'pipe'],
       windowsHide: true,
       // ggml looks for its backends in the working folder, and Windows for their dependencies on the path.
-      ...(libraries && { cwd: libraries, env: withPath(libraries) })
+      ...(libraries && { cwd: libraries }),
+      env: withPath([libraries, vcRuntime(this.runtimeDir)])
     })
     const server: Server = { child, url: `http://127.0.0.1:${port}${path}`, device: null, requests: 0, retired: false }
     const note = join(this.runtimeDir, `.run/whisper-${child.pid}.pid`)

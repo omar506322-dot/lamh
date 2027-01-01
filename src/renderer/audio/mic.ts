@@ -5,6 +5,8 @@ export interface MicOptions {
   /** 'default' follows whatever Windows uses. */
   deviceId: string
   echoCancellation: boolean
+  /** Also takes out what the other programs of this PC play. */
+  ignorePcSound: boolean
   noiseSuppression: boolean
   onWindow(window: Float32Array): void
   /** Arabic, for the user: the microphone vanished, came back… */
@@ -30,12 +32,36 @@ export function pickDevice(devices: readonly Device[], wanted: string): string |
 export const deviceKey = (devices: readonly Device[], id: string): string =>
   `${id}/${devices.find((d) => d.kind === 'audioinput' && d.deviceId === id)?.groupId ?? ''}`
 
+type Echo = Pick<MicOptions, 'echoCancellation' | 'ignorePcSound'>
+
+/**
+ * What to remove from the microphone, best first. Plain `true` knows only the sound of this app; 'all' compares with
+ * everything the PC plays. Windows 10 does not offer it, and it may fail when the outputs change.
+ */
+export const echoModes = (o: Echo): (boolean | 'all')[] => (o.echoCancellation && o.ignorePcSound ? ['all', true] : [o.echoCancellation])
+
+/** Asks for the microphone with the best echo removal that this PC can do. */
+export async function firstEcho<T>(modes: readonly (boolean | 'all')[], ask: (mode: boolean | { exact: 'all' }) => Promise<T>): Promise<{ got: T; mode: boolean | 'all' }> {
+  for (const mode of modes.slice(0, -1)) {
+    try {
+      return { got: await ask(mode === 'all' ? { exact: 'all' } : mode), mode }
+    } catch (e) {
+      // No permission and no microphone stay the same with any mode.
+      if (e instanceof DOMException && ['NotAllowedError', 'NotFoundError'].includes(e.name)) throw e
+    }
+  }
+  const mode = modes.at(-1) ?? false
+  return { got: await ask(mode === 'all' ? { exact: 'all' } : mode), mode }
+}
+/** A microphone that ends this soon after opening was broken by the comparison with the PC's sound. */
+const BROKEN_MS = 10_000
+
 export function micError(e: unknown): string {
   const name = e instanceof DOMException ? e.name : ''
-  if (name === 'NotAllowedError') return 'ما عندي إذن أسمع الميكروفون. فعّله من إعدادات Windows ثم الخصوصية ثم الميكروفون.'
-  if (name === 'NotFoundError') return 'ما لقيت ميكروفون موصول بالجهاز.'
-  if (name === 'NotReadableError') return 'الميكروفون مشغول ببرنامج ثاني أو ما بيستجيب.'
-  return `ما قدرت أشغّل الميكروفون: ${e instanceof Error ? e.message : String(e)}`
+  if (name === 'NotAllowedError') return 'لا أملك إذن استخدام الميكروفون. فعّله من إعدادات Windows ثم الخصوصية ثم الميكروفون.'
+  if (name === 'NotFoundError') return 'لم أجد ميكروفوناً موصولاً بالجهاز.'
+  if (name === 'NotReadableError') return 'الميكروفون مشغول ببرنامج آخر أو لا يستجيب.'
+  return `لم أستطع تشغيل الميكروفون: ${e instanceof Error ? e.message : String(e)}`
 }
 
 export async function openMic(o: MicOptions): Promise<Mic> {
@@ -44,6 +70,7 @@ export async function openMic(o: MicOptions): Promise<Mic> {
   let stream: MediaStream | null = null
   let source: MediaStreamAudioSourceNode | null = null
   let key = ''
+  let modes = echoModes(o)
   let busy: Promise<void> = Promise.resolve()
   let timer: ReturnType<typeof setTimeout> | undefined
   // Everything downstream hangs on this node, so swapping the device never touches it.
@@ -60,17 +87,21 @@ export async function openMic(o: MicOptions): Promise<Mic> {
     const devices = await navigator.mediaDevices.enumerateDevices()
     const id = pickDevice(devices, o.deviceId)
     if (id === null) throw new DOMException('no microphone', 'NotFoundError')
-    const next = await navigator.mediaDevices.getUserMedia({
+    const { got: next, mode } = await firstEcho(modes, (echoCancellation) => navigator.mediaDevices.getUserMedia({
       audio: {
         ...(id === 'default' ? {} : { deviceId: { exact: id } }),
-        echoCancellation: o.echoCancellation, noiseSuppression: o.noiseSuppression, autoGainControl: true, channelCount: 1
+        echoCancellation, noiseSuppression: o.noiseSuppression, autoGainControl: true, channelCount: 1
       }
-    })
+    }))
     if (closed) return next.getTracks().forEach((t) => t.stop())
     release()
     stream = next
     key = deviceKey(devices, id)
-    next.getAudioTracks()[0]!.addEventListener('ended', check)
+    const openedAt = performance.now()
+    next.getAudioTracks()[0]!.addEventListener('ended', () => {
+      if (mode === 'all' && performance.now() - openedAt < BROKEN_MS) modes = modes.slice(1)
+      check()
+    })
     source = new MediaStreamAudioSourceNode(ctx, { mediaStream: next })
     source.connect(input)
   }
@@ -80,7 +111,7 @@ export async function openMic(o: MicOptions): Promise<Mic> {
     const devices = await navigator.mediaDevices.enumerateDevices()
     const id = pickDevice(devices, o.deviceId)
     if (id === null) {
-      if (key) o.onProblem('انفصل الميكروفون. وصّله وبكمل لحالي.')
+      if (key) o.onProblem('انفصل الميكروفون. أعد توصيله وسأكمل تلقائياً.')
       return release()
     }
     if (stream?.getAudioTracks()[0]?.readyState === 'live' && key === deviceKey(devices, id)) return

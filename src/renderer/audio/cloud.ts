@@ -103,6 +103,8 @@ export function createCloudVoice({ provider, api, settings: initial, open, openM
   const hearing = new Hearing(provider, emit)
 
   let muted = false
+  /** The last window was sent as silence. */
+  let gated = false
   function onWindow(heard: Float32Array): void {
     // Silence instead of nothing: a sentence that was cut by the mute button ends normally, and the service sees no gap.
     const window = muted ? new Float32Array(heard.length) : heard
@@ -110,8 +112,13 @@ export function createCloudVoice({ provider, api, settings: initial, open, openM
     micRms = level
     const speech = detector.push(level)
     if (!link) return
-    link.audio?.(window)
-    for (const e of segmenter.push(window, speech)) {
+    const wasActive = segmenter.active
+    const events = segmenter.push(window, speech)
+    // While a video plays, the service gets silence until somebody talks over it, and then also how that began.
+    if (gated && !wasActive && segmenter.active) for (const w of segmenter.recorded) link.audio?.(w)
+    else link.audio?.(wasActive || segmenter.active || !segmenter.pcPlaying ? window : new Float32Array(window.length))
+    gated = !segmenter.active && segmenter.pcPlaying
+    for (const e of events) {
       if (e.type === 'start') {
         hearing.begin()
         link.speechStart(e.bargeIn)
@@ -181,9 +188,9 @@ export function createCloudVoice({ provider, api, settings: initial, open, openM
     if (seamless) return again(0, reason)
     const offline = !online()
     const giveUp = !offline && attempt >= RETRY_MS.length
-    emit({ type: 'disconnected', reason: offline ? 'انقطع الإنترنت. برجع لحالي أول ما يرجع الاتصال.' : reason, willRetry: !giveUp, at: Date.now() })
+    emit({ type: 'disconnected', reason: offline ? 'انقطع الإنترنت. سأعود تلقائياً حين يعود الاتصال.' : reason, willRetry: !giveUp, at: Date.now() })
     if (giveUp) {
-      emit({ type: 'error', message: `ما قدرت أرجع أتصل بخدمة الصوت: ${reason}`, fatal: true, at: Date.now() })
+      emit({ type: 'error', message: `لم أستطع إعادة الاتصال بخدمة الصوت: ${reason}`, fatal: true, at: Date.now() })
       return
     }
     // Waiting for the network is not a failure of the service.
@@ -231,11 +238,11 @@ export function createCloudVoice({ provider, api, settings: initial, open, openM
       attempt = 0
       if (!online()) {
         stopped = true
-        throw new Error('ما في اتصال بالإنترنت، والصوت السحابي بحتاجه. الصوت المحلي بيشتغل بدونه.')
+        throw new Error('لا يوجد اتصال بالإنترنت، والصوت السحابي يحتاج إليه. الصوت المحلي يعمل من دونه.')
       }
       try {
         mic = await openMic({
-          deviceId: settings.voice.inputDeviceId, echoCancellation: settings.voice.echoCancellation, noiseSuppression: settings.voice.noiseSuppression,
+          deviceId: settings.voice.inputDeviceId, echoCancellation: settings.voice.echoCancellation, ignorePcSound: settings.voice.ignorePcSound, noiseSuppression: settings.voice.noiseSuppression,
           onWindow, onProblem: (message) => emit({ type: 'error', message, fatal: false, at: Date.now() })
         })
         if (stopped) return mic.close()
@@ -254,6 +261,8 @@ export function createCloudVoice({ provider, api, settings: initial, open, openM
           detector.sensitivity = s.voice.sensitivity
           link?.settingsChanged?.()
         }),
+        // The level of the other programs, measured by the host. Nothing of their sound itself comes here.
+        api.on('pcSound', ({ level }) => segmenter.setPcSound(settings.voice.ignorePcSound ? level : 0)),
         () => globalThis.removeEventListener?.('online', back)
       ]
       meterTimer = setInterval(() => onLevel?.({ mic: meter(micRms), out: meter(link?.level() ?? 0) }), LEVEL_MS)

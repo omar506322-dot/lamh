@@ -20,7 +20,7 @@ await build({
   logLevel: 'warn',
   plugins: [modulePath],
   resolve: { alias: { '@shared': join(root, 'src/shared') } },
-  ssr: { external: ['sherpa-onnx-node', 'electron'] },
+  ssr: { external: ['sherpa-onnx-node', 'electron', 'transcribe-cpp'] },
   build: {
     ssr: true,
     outDir,
