@@ -3,7 +3,7 @@ import { redactText } from '../policy/secrets'
 import { freeRamMb, freeVramMb, watchGame } from './capacity'
 import { compact, estimate, forgetState } from './history'
 import { BrainError, NAMES } from './http'
-import { localTarget, measure, type Target, targetFor, withoutStarted } from './levels'
+import { freeCloud, localTarget, measure, type Target, targetFor, withoutStarted } from './levels'
 import { createLocalModel } from './llama-server'
 import { claimsSuccess, fitBackground, NOTHING_HAPPENED, repeatsItself, resultText, SYSTEM_PROMPT, userMessage, wordHelp } from './prompt'
 import { createAnthropic } from './providers/anthropic'
@@ -243,6 +243,8 @@ export function createBrain({ getKey, getSettings, registry, memory, cost, bus, 
     const added: string[] = []
     let spoken = false
     let retried = false
+    /** The free model in the cloud has been tried because there was no memory here. */
+    let lifted = false
     /** One automatic second attempt, with fresh eyes, before anything is given up. */
     let secondWay = false
     const repeats = new Map<string, number>()
@@ -374,6 +376,20 @@ export function createBrain({ getKey, getSettings, registry, memory, cost, bus, 
           await pause(Math.min(error.retryAfterMs ?? RETRY_MS, 4_000), signal)
           round--
           continue
+        }
+        // A game has taken the memory. With a key the user saved, the free model in the cloud thinks for this turn.
+        if (error.code === 'no_room' && !heard && !lifted) {
+          lifted = true
+          const cloud = freeCloud(demand.level)
+          if (hasKey('gemini') && (restUntil.get('gemini') ?? 0) <= Date.now() && allowed(cloud).ok) {
+            target = cloud
+            // Pictures taken for the model on this PC stay on this PC.
+            for (const m of messages) if (m.role === 'tool') delete m.image
+            health(false, 'ذاكرة الجهاز ممتلئة، لذلك أفكر الآن عبر Gemini المجاني في السحابة.')
+            round--
+            continue
+          }
+          if (!hasKey('gemini')) throw new BrainError('no_room', `${error.message} وإن حفظت مفتاح Gemini المجاني في الإعدادات فسأفكر عبر السحابة بدل ذاكرة جهازك.`, error.detail)
         }
         // Something was already heard, or there is nothing left to fall back to.
         if (heard || provider === 'local' || error.code === 'refused') throw error

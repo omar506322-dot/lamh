@@ -279,6 +279,27 @@ describe('agent loop', () => {
     await t.go('شو أخبارك')
     expect(t.requests.map((r) => r.provider)).toEqual(['gemini', 'local', 'local'])
   })
+  const full: Reply = async function* () { throw new BrainError('no_room', 'ذاكرة الجهاز ممتلئة الآن.', 'free: 300 MB') }
+  const onDevice = { brain: { level: 'pro', levels: { fast: { provider: 'local', model: '' }, medium: { provider: 'local', model: '' }, strong: { provider: 'local', model: '' }, pro: { provider: 'local', model: '' } } } }
+  it('thinks in the cloud for free when a game has taken the memory, if the user saved a key', async () => {
+    const t = setup({ keys: ['gemini'], settings: onDevice, replies: [full, text('من السحابة')] })
+    await t.go('كيفك؟')
+    expect(t.requests.map((r) => [r.provider, r.provider === 'gemini' ? r.model : ''])).toEqual([['local', ''], ['gemini', 'gemini-3.8-flash']])
+    expect(t.said()).toBe('من السحابة')
+  })
+  it('a picture taken for the model on this PC does not leave with it', async () => {
+    const t = setup({ keys: ['gemini'], settings: onDevice, replies: [[call('screen_look'), { done: true }], full, text('تم')], results: { 'screen.look': ok('نظرت.', { image: 'data:image/png;base64,AAAA' }) } })
+    await t.go('شو في على الشاشة؟')
+    const sent = t.requests.find((r) => r.provider === 'gemini')!
+    expect(sent.messages.some((m) => m.role === 'tool' && !!m.image)).toBe(false)
+  })
+  it('without a key it says how to get one, and with a failing cloud it ends', async () => {
+    await expect(setup({ settings: onDevice, replies: [full] }).go('كيفك؟')).rejects.toThrow(/ممتلئة.*Gemini المجاني/)
+    const down: Reply = async function* () { throw new BrainError('quota', 'خلصت الحصة.', '429') }
+    const t = setup({ keys: ['gemini'], settings: onDevice, replies: [full, down, full] })
+    await expect(t.go('كيفك؟')).rejects.toThrow('ممتلئة')
+    expect(t.requests).toHaveLength(3)
+  })
   it('rejects with an Arabic message when there is no model at all', async () => {
     const t = setup({ replies: [async function* () { throw new BrainError('local_missing', 'ما لقيت نموذج.', 'none') }] })
     await expect(t.go('كيفك؟')).rejects.toThrow('ما لقيت نموذج.')

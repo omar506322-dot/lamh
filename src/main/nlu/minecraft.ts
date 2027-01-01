@@ -593,7 +593,7 @@ function build(w: Words, head: MinecraftHead, verb: string): MinecraftCommand[] 
 const ASKING = new Lexicon<true>([[true, 'ايش|شو|وش|شنو|شنهو|ماذا|ما هي|ما هو|ما|كم|هل|قل لي|قلي|قولي|احكيلي|خبرني|عددلي|عدد|اعرض|ورجيني|what|which|tell me|show me|how many|list']])
 const ABLE = new Lexicon<true>([[true, 'تقدر|بتقدر|تستطيع|بتستطيع|تعرف|بتعرف|تعرفه|تعرفها|بتعرفه|بتعرفها|فيك|بإمكانك|ممكن|يمكنك|يمكن|قادر|عندك|لديك|حافظ|تحفظ|can|know|do|have|able|could']])
 const TO_BUILD = new Lexicon<true>([[true, 'تبني|تبنيه|تبنيها|تبنيهم|تبنيلي|بتبني|بتبنيه|بتبنيها|بتبنيلي|تبني لي|بناؤه|بناؤها|بناءه|بناءها|تعمر|بتعمر|build|building|make']])
-const SORTS = new Lexicon<true>([[true, 'نوع|انواع|أشياء|شي|شيء|شغلات|أبنية|مباني|بنايات|مبان|عمارات|اشكال|تصاميم|kinds|kind|things|buildings|types|sorts']])
+const SORTS = new Lexicon<true>([[true, 'نوع بناء|أنواع بناء|أنواع الأبنية|بناء|نوع|انواع|أشياء|شي|شيء|شغلات|أبنية|مباني|بنايات|مبان|عمارات|اشكال|تصاميم|kinds|kind|things|buildings|types|sorts']])
 const STYLES = new Lexicon<true>([[true, 'ستايل|ستايلات|استايل|استايلات|ستايلز|طراز|طرز|أنماط|نمط|styles|style']])
 const GROUPS = new Lexicon<string>([
   ['houses', 'بيوت|منازل|بيت|houses|homes'], ['shops', 'محلات|مطاعم|دكاكين|متاجر|shops|restaurants'], ['civic', 'مباني عامة|مدارس|مستشفيات'], ['castles', 'قلاع|قلعة|حصون|قصور|castles|palaces'],

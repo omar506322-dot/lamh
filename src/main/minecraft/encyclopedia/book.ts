@@ -76,7 +76,7 @@ export function readBook(text: string): Book {
         if (!VALUE.test(value)) fail(`${word} cannot be read`)
         else if (key === 'roof') { if ((ROOFS as readonly string[]).includes(value)) look.roof = value as Roof; else fail(`no roof "${value}"`) }
         else if (key === 'win') { if ((WINDOWS as readonly string[]).includes(value)) look.window = value as Window; else fail(`no window "${value}"`) }
-        else if (key === 'glass') look.glass = value
+        else if (key === 'glass') { if (/^[a-z_]+$/.test(value)) look.glass = value; else fail(`no glass "${value}"`) }
         else if (key === 'posts') look.posts = value !== 'no'
         else if (key === 'with') look.extras = value.split(',')
         else fail(`no look "${key}"`)

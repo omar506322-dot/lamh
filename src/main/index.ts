@@ -24,6 +24,7 @@ import { createModelLibrary } from './tools/blender-library'
 import { createBrowserTools } from './tools/browser'
 import { createFileTools } from './tools/files'
 import { createMcpHub } from './tools/mcp'
+import { createCloudBook } from './minecraft/encyclopedia/cloud'
 import { createMinecraftTools } from './tools/minecraft'
 import { createRegistry } from './tools/registry'
 import { createPolyBoardTools } from './tools/polyboard'
@@ -90,6 +91,7 @@ async function start(): Promise<void> {
   const mcp = createMcpHub({ getSettings: settings, registry, bus })
   const blender = createBlenderTools({ bus, host, bridgePath: resource('blender/nexora_bridge.py', 'integrations/blender/nexora_bridge.py'), outputDir: join(roots.pictures, 'LAMH'), folders: roots, library: createModelLibrary(join(data, 'models')), people: { dir: join(runtimeDir, 'people'), ready: () => runtime.ready('people'), install: () => runtime.install('people') } })
   const minecraft = createMinecraftTools({ host, bus })
+  const encyclopedia = createCloudBook({ file: join(data, 'encyclopedia', 'minecraft.txt'), auto: () => settings().autoUpdate, log: (m, d) => trace('minecraft', m, d) })
   const browser = createBrowserTools({ userDataDir: join(data, 'browser'), bus, host, openExternal: (url) => shell.openExternal(url) })
   for (const tool of [
     ...createWindowsTools({ host, bus, roots, quitBlender: blender.quit }),
@@ -426,7 +428,7 @@ async function start(): Promise<void> {
     quitting = true
     const bye = Promise.allSettled([voice.stop(), blender.dispose(), browser.dispose(), mcp.dispose(), host.dispose(), brain.dispose()])
     void Promise.race([bye, new Promise((r) => setTimeout(r, 4000))]).finally(() => {
-      conversation.dispose(); orchestrator.dispose(); minecraft.dispose(); store.close()
+      conversation.dispose(); orchestrator.dispose(); minecraft.dispose(); encyclopedia.dispose(); store.close()
       if (!updates.finish(again) && again) app.relaunch()
       app.exit(0)
     })
@@ -441,5 +443,6 @@ async function start(): Promise<void> {
   void mcp.sync()
   void wake()
   updates.start()
+  encyclopedia.start()
   void registry.get('unreal.projects')!.run({}, { taskId: '', stepId: '', epoch: 0, signal: new AbortController().signal, log: () => {} }).then((r) => { projects = ((r.data as { projects?: { name: string }[] })?.projects ?? []).map((p) => p.name) }, () => {})
 }

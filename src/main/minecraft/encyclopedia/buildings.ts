@@ -322,6 +322,8 @@ export function church(k: Kit): void {
   if (towers !== 'one') rose(0, Math.min(H - 1, 7))
 }
 
+/** What a style's roof becomes on a castle's towers. */
+const TOWER_TOPS: Partial<Record<Roof, string>> = { pagoda: 'pagoda', onion: 'onion', dome: 'onion', steep: 'cone', gable: 'cone', spire: 'cone', crenel: 'battle', flat: 'battle' }
 export function fort(k: Kit): void {
   const { c, p, tall, look } = k
   const R = k.n('r', 15, 9)
@@ -330,7 +332,8 @@ export function fort(k: Kit): void {
   const t = k.n('t', 3, 2)
   const square = k.is('shape', 'square')
   const tops = k.word('top', 'cone')
-  const roof = look.roof === 'pagoda' ? 'pagoda' : look.roof === 'onion' ? 'onion' : tops
+  // The style gives the towers their hats: pointed in the north, domes in the east, battlements where roofs are flat.
+  const roof = (look.roof && TOWER_TOPS[look.roof]) || tops
   const one = (x: number, z: number, q: number, h: number): void => {
     if (square || roof === 'pagoda') {
       c.walls(x - q, 0, z - q, x + q, h, z + q, p.wall.block).box(x - q, 0, z - q, x + q, 1, z + q, solid(p.base)).box(x - q, h, z - q, x + q, h, z + q, solid(p.floor))

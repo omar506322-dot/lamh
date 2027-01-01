@@ -215,7 +215,7 @@ export function plainer(s: State): State | null {
 
 const BEDROCK_ID: Record<string, string> = {
   bricks: 'brick_block', terracotta: 'hardened_clay', dirt_path: 'grass_path', snow_block: 'snow', snow: 'snow_layer', nether_bricks: 'nether_brick', red_nether_bricks: 'red_nether_brick', end_stone_bricks: 'end_bricks', oak_door: 'wooden_door', oak_trapdoor: 'trapdoor', oak_fence_gate: 'fence_gate', jack_o_lantern: 'lit_pumpkin',
-  lily_pad: 'waterlily', sugar_cane: 'reeds', wall_torch: 'torch', light_gray_terracotta: 'light_gray_terracotta', stone_stairs: 'normal_stone_stairs', cobblestone_stairs: 'stone_stairs', waxed_copper_block: 'waxed_copper',
+  lily_pad: 'waterlily', cobweb: 'web', note_block: 'noteblock', sugar_cane: 'reeds', wall_torch: 'torch', light_gray_terracotta: 'light_gray_terracotta', stone_stairs: 'normal_stone_stairs', cobblestone_stairs: 'stone_stairs', waxed_copper_block: 'waxed_copper',
   prismarine_brick_stairs: 'prismarine_bricks_stairs', end_stone_brick_stairs: 'end_brick_stairs', magma_block: 'magma', melon: 'melon_block', flowering_azalea_leaves: 'azalea_leaves_flowered'
 }
 const WEIRDO: Record<string, number> = { east: 0, west: 1, south: 2, north: 3 }
@@ -236,6 +236,7 @@ export function toBedrock(s: State): string {
   else if (id === 'wall_torch') out.push(['torch_facing_direction', opposite(p.facing as Side)])
   else if (id === 'ladder') out.push(['facing_direction', FACE[p.facing!]!])
   else if (/^(barrel|end_rod|lightning_rod)$/.test(id)) { if (p.facing) out.push(['facing_direction', FACE[p.facing]!]) }
+  else if (id === 'bell' || id === 'grindstone') out.push(['attachment', /ceiling/.test(s) ? 'hanging' : /wall/.test(s) ? 'side' : 'standing'], ['direction', COMPASS[p.facing ?? 'north']!])
   else if (/_leaves$/.test(id)) out.push(['persistent_bit', true])
   else if (id === 'farmland') out.push(['moisturized_amount', 7])
   else if (/^(wheat|carrots|potatoes)$/.test(id)) out.push(['growth', Number(p.age ?? 7)])

@@ -22,6 +22,9 @@ const EFFORT: Record<BrainLevel, Target['effort']> = { fast: 'low', medium: 'med
 /** Every level falls back to the free model on this PC. */
 export const localTarget = (level: BrainLevel): Target => ({ provider: 'local', model: 'local', effort: EFFORT[level] })
 
+/** When this PC has no memory left for its own model, a free one elsewhere may think for it. */
+export const freeCloud = (level: BrainLevel): Target => ({ provider: 'gemini', model: FREE_GEMINI, effort: EFFORT[level] })
+
 /** Which model answers at this level. Whether it may be used is decided right before each request, not here. */
 export function targetFor(level: BrainLevel, settings: Settings, hasKey: (p: BrainProviderId) => boolean): Target {
   const effort = EFFORT[level]
