@@ -61,6 +61,8 @@ it.each([
   [BLENDER, 'سوي لي مجسم إنسان واقعي', ['blender.create_human {}']],
   [BLENDER, 'اعمل رجل واقعي', ['blender.create_human {"gender":"male"}']],
   [CHROME, 'اعمل لي رجلاً واقعياً', ['blender.create_human {"gender":"male"}']],
+  [CHROME, 'أغلق بلندا', ['app.close {"name":"Blender"}']],
+  [CHROME, 'سكروا اللندر', ['app.close {"name":"Blender"}']],
   [CHROME, 'أغلط بلندر', ['app.close {"name":"Blender"}']],
   [CHROME, 'سوي لي امرأة واقعية', ['blender.create_human {"gender":"female"}']]
 ])('%s «%s»', (app, text, wanted) => {

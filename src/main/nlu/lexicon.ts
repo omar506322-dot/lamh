@@ -43,7 +43,7 @@ export class Lexicon<T> {
 
 /** Canonical application names as Windows shows them, with the spellings speech recognition produces. */
 export const APPS = new Lexicon<string>([
-  ['Blender', 'بلندر|بليندر|بلاندر|بلندار|بلنددر|البلندر|بليندار|blender'],
+  ['Blender', 'بلندر|بليندر|بلاندر|بلندار|بلنددر|البلندر|بليندار|blender|بلندا|اللندر|لندر|بلندرا'],
   ['Unreal', 'انريل|أن ريل|ان ريال|انرييل|أنريل|انريل انجن|أن ريل إنجن|انريل انجين|آنريل|unreal|unreal engine|unreal editor'],
   ['Chrome', 'كروم|قوقل كروم|جوجل كروم|غوغل كروم|كرووم|chrome|google chrome'],
   ['Edge', 'ايدج|إيدج|مايكروسوفت ايدج|edge|microsoft edge'],
