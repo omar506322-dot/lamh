@@ -15,6 +15,15 @@ sealed class AudioActivity(Action<double> onLevel) : IDisposable
     /// <summary>Mixers pass on what others play and the microphone itself: counting them would count the user.</summary>
     static readonly string[] Mixers = ["voicemeeter", "audiodg", "equalizerapo", "nvcontainer", "nvidia broadcast", "steelseriessonar"];
 
+    /// <summary>
+    /// Only what can carry somebody's voice counts. The music and the footsteps of a game are no sentence, and counting them
+    /// made the user unheard in every game.
+    /// </summary>
+    static readonly string[] Talkers = ["chrome", "msedge", "firefox", "opera", "brave", "vivaldi", "arc", "zen", "iexplore", "waterfox", "librewolf", "thorium", "yandex",
+        "vlc", "mpc-", "mpv", "potplayer", "kodi", "plex", "stremio", "netflix", "spotify", "itunes", "applemusic", "deezer", "anghami", "aimp", "winamp", "foobar",
+        "discord", "teams", "zoom", "skype", "whatsapp", "telegram", "signal", "slack", "viber", "messenger", "webex", "tiktok",
+        "player", "video", "music", "media", "radio", "tube", "browser", "stream", "podcast"];
+
     readonly Lock _lock = new();
     CancellationTokenSource? _stop;
 
@@ -152,11 +161,18 @@ sealed class AudioActivity(Action<double> onLevel) : IDisposable
             try
             {
                 using var p = Process.GetProcessById(pid);
-                skip = Mixers.Any(m => p.ProcessName.Contains(m, StringComparison.OrdinalIgnoreCase));
+                skip = !CanTalk(p.ProcessName);
             }
             catch (Exception e) when (e is ArgumentException or InvalidOperationException) { skip = true; } // It has just ended.
         }
         return names[pid] = skip;
+    }
+
+    internal static bool CanTalk(string process)
+    {
+        bool Has(string part) => process.Contains(part, StringComparison.OrdinalIgnoreCase);
+        // Roblox and others call their game "…Player".
+        return !Mixers.Any(Has) && !Has("roblox") && !Has("vmware") && Talkers.Any(t => t.Length > 3 ? Has(t) : process.Equals(t, StringComparison.OrdinalIgnoreCase));
     }
 
     static unsafe int ParentOf(int pid)

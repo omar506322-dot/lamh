@@ -13,6 +13,8 @@ import { constants, homedir, setPriority, tmpdir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, normalize, resolve } from 'node:path'
 import type { Bus, HostClient, ToolContext, ToolResult, ToolSpec } from '@shared/contracts'
 import { type ToolArgs, type ToolName, implement } from '@shared/tool-catalog'
+import { quote } from '../host/text'
+import type { ModelLibrary } from './blender-library'
 
 const MIN_VERSION = [5, 0] as const
 const START_TIMEOUT = 120_000
@@ -281,6 +283,8 @@ class Session {
   readonly startedAt = Date.now()
   /** Blender announced that it is closing; without that it crashed or was ended from outside. */
   closing = false
+  /** LAMH is closing it itself and tells so. */
+  asked = false
   version = ''
   state: BridgeState = { dirty: false, file: null, step: 0 }
   private pending = new Map<string, { finish(r: Reply): void; ctx: { epoch: number; signal: AbortSignal } }>()
@@ -441,12 +445,17 @@ export interface BlenderOptions {
   launchArgs?: string[]
   /** Where copies of unsaved work are kept until they are needed. */
   recoveryDir?: string
+  /** The kit for realistic people, in LAMH's own folder. */
+  people?: { dir: string; ready(): boolean; install(): Promise<void> }
+  /** Finished models of real things. */
+  library?: ModelLibrary
 }
 
 export interface BlenderTools {
   tools: ToolSpec[]
   /** For interruptions: every Blender operation with an older epoch vanishes, queued or running. */
   cancelBelow(epoch: number): void
+  quit(pid: number, ctx: ToolContext): Promise<ToolResult | null>
   status(): { connected: boolean; starting: boolean; version?: string; pid?: number; dirty: boolean; file: string | null }
   /** Disconnects and stops background jobs. Blender itself stays open: it holds the user's work. */
   dispose(): Promise<void>
@@ -475,7 +484,16 @@ const FAILURES: Record<string, string> = {
   overwrite: 'يوجد ملف بالاسم نفسه. أحتاج إلى موافقتك قبل استبداله.',
   empty: 'المشهد فارغ، ولا يوجد ما أُصدّره.',
   script_failed: 'حدث خطأ في الكود، فأعدت المشهد كما كان.',
-  missing_file: 'لم أجد الملف.'
+  missing_file: 'لم أجد الملف.',
+  no_people: 'لم يكتمل تنزيل أدوات الإنسان الواقعي بعد. سأكمله في الخلفية، فأعد الطلب بعد قليل.',
+  no_library: 'لم أستطع الوصول إلى مكتبة المجسمات المجانية. تأكد من اتصال الإنترنت.'
+}
+
+/** "رجل واقعي", "امرأة مسنّة", "طفل". */
+const PERSON = ({ gender, age = 28, outfit }: ToolArgs<'blender.create_human'>): string => {
+  const she = gender === 'female'
+  const who = age < 13 ? (she ? 'طفلة واقعية' : 'طفل واقعي') : age >= 62 ? (she ? 'امرأة مسنّة واقعية' : 'رجل مسنّ واقعي') : she ? 'امرأة واقعية' : 'رجل واقعي'
+  return `${who}${outfit === 'formal' ? ' بملابس رسمية' : outfit === 'work' ? ' بملابس عمل' : outfit === 'sport' ? ' بملابس رياضية' : ''}`
 }
 
 const lookWords = (look?: Look) => [look?.material && MATERIALS[look.material], look?.color && colorName(look.color)].filter(Boolean).join(' ')
@@ -548,7 +566,7 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
     const how = s.closing ? 'أُغلق' : 'توقف فجأة'
     const message = !dirty ? 'Blender مسكّر' : copy ? `Blender ${how} وفيه عمل غير محفوظ. حفظت نسخة منه، وسأعيدها حين نفتحه.` : `Blender ${how} وفيه عمل غير محفوظ، ولم أجد نسخة منه.`
     health(false, message)
-    if (dirty) bus.emit('voice', { type: 'assistant_text', text: message, done: true, at: Date.now() })
+    if (dirty && !s.asked) bus.emit('voice', { type: 'assistant_text', text: message, done: true, at: Date.now() })
     return { file, unsaved: dirty, copy, crashed: !s.closing }
   }
 
@@ -657,10 +675,18 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
     try {
       const copy = join(dir, 'scene.blend')
       await call('copy', { path: copy }, ctx, 60_000)
-      const exe = await executable()
-      return await new Promise((done, fail) => {
-        const args = ['-b', '--factory-startup', copy, '--python-exit-code', '1', '--python', jobPath, '--', JSON.stringify({ ...job, preview: join(dir, 'preview.jpg') })]
-        const child = spawn(exe, args, { env: childEnv({}), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+      return await unseen(dir, ['--factory-startup', copy], jobPath, { ...job, preview: join(dir, 'preview.jpg') }, {}, ctx, timeoutMs)
+    } finally {
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {})
+    }
+  }
+
+  /** A Blender without a window that runs one script of ours and ends. */
+  async function unseen(dir: string, first: string[], script: string, job: Record<string, unknown>, env: Record<string, string>, ctx: ToolContext, timeoutMs: number): Promise<any> {
+    const exe = await executable()
+    return new Promise((done, fail) => {
+        const args = ['-b', ...first, '--python-exit-code', '1', '--python', script, '--', JSON.stringify(job)]
+        const child = spawn(exe, args, { env: childEnv(env), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
         jobs.add(child)
         try {
           if (child.pid) setPriority(child.pid, constants.priority.PRIORITY_BELOW_NORMAL)
@@ -706,7 +732,33 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
           const preview = await readFile(join(dir, 'preview.jpg')).catch(() => null)
           done({ ...result, image: preview ? `data:image/jpeg;base64,${preview.toString('base64')}` : undefined })
         })
-      })
+    })
+  }
+
+  /** Waits for something that goes on by itself when the user stops waiting. */
+  const waitFor = (work: Promise<void>, ctx: ToolContext): Promise<void> => Promise.race([
+    work, new Promise<never>((_, reject) => ctx.signal.addEventListener('abort', () => reject(CANCELLED()), { once: true }))
+  ])
+
+  async function human(args: ToolArgs<'blender.create_human'>, ctx: ToolContext): Promise<ToolResult> {
+    const { people } = options
+    if (!people) throw new BlenderError('no_people', 'the human kit is not set up')
+    if (!people.ready()) {
+      bus.emit('voice', { type: 'assistant_text', text: 'أجلب أدوات الإنسان الواقعي لأول مرة (٣٢٧ ميغابايت)، ثم أصنعه.', done: true, at: Date.now() })
+      await waitFor(people.install(), ctx).catch((e) => { throw e instanceof BlenderError ? e : new BlenderError('no_people', (e as Error).message) })
+    }
+    const { replace, ...wish } = args
+    const dir = await mkdtemp(join(tmpdir(), 'nexora-blender-'))
+    try {
+      // Blender opens while the person is being made.
+      const [made] = await Promise.all([
+        unseen(dir, [], join(dirname(options.bridgePath), 'nexora_human.py'), { ...wish, out: join(dir, 'person.blend'), name: wish.gender === 'female' ? 'Woman' : 'Man' }, { BLENDER_USER_RESOURCES: people.dir }, ctx, 120_000),
+        connected(ctx)
+      ])
+      const data = await call('bring', { file: made.file, title: made.collection, person: true, ...(replace && { replace }) }, ctx, 120_000)
+      const seen = (data.created as SeenGroup).parts
+      const tall = (data.created as SeenGroup).size?.[2] ?? 0
+      return done(seen.length >= 6 && tall > 0.5, `${replace && data.replaced ? 'غيّرته كما طلبت' : PERSON(args)} أمامك، بهيكل عظمي جاهز للتحريك.`, { ...data, clothes: made.clothes })
     } finally {
       await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {})
     }
@@ -818,6 +870,22 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
       return { ...result, summary: result.summary.replace('جاهزة', 'جاهز') }
     }),
 
+    define('blender.create_human', human),
+
+    define('blender.find_model', async ({ query, location }, ctx) => {
+      if (!options.library) throw new BlenderError('no_library', 'no library')
+      void connected(ctx).catch(() => undefined)
+      const found = await options.library.find(query, ctx.signal).catch((e) => { throw ctx.signal.aborted ? CANCELLED() : new BlenderError('no_library', (e as Error).message) })
+      if (!found) return { ok: false, verified: false, summary: `لا يوجد مجسم جاهز لهذا في المكتبة المجانية، فأصمّمه بنفسي.`, error: `nothing for "${query}"; design it with blender.compose` }
+      const data = await call('bring', { file: found.file, title: found.name, ...(location && { location }) }, ctx, 120_000)
+      return done((data.created as SeenGroup).parts.length > 0, `وضعت ${quote(found.name)} أمامك، وهو مجسم واقعي مجاني من Poly Haven.`, { ...data, source: found.page })
+    }),
+
+    define('blender.compose', async (args, ctx) => {
+      const data = await call('compose', args, ctx, 120_000)
+      return done((data.created as SeenGroup).parts.length >= args.parts.length, `صمّمت ${quote(args.name)} من ${args.parts.length} قطعة.`, data)
+    }),
+
     define('blender.add_object', async (args, ctx) => {
       const data = await call('add_object', args, ctx)
       const seen = (data.created as SeenGroup).parts
@@ -908,6 +976,17 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
 
   return {
     tools,
+    /** Closes the Blender this application works in. Unsaved work is kept as a copy that comes back with the next start. null: that window is another Blender. */
+    async quit(pid: number, ctx: ToolContext): Promise<ToolResult | null> {
+      const s = session
+      if (!s || s.pid !== pid) return null
+      const { dirty } = s.state
+      s.asked = true
+      await s.request('quit', {}, ctx, 30_000)
+      for (const end = Date.now() + 10_000; session === s && Date.now() < end && !ctx.signal.aborted; ) await new Promise((r) => setTimeout(r, 50))
+      if (session === s) return { ok: false, verified: true, summary: 'لم يُغلق Blender بعد.', error: 'still open' }
+      return { ok: true, verified: true, summary: dirty ? 'أغلقت Blender، وعملك غير المحفوظ محفوظ عندي.' : 'أغلقت Blender.' }
+    },
     cancelBelow(epoch) {
       floor = Math.max(floor, epoch)
       session?.cancelBelow(floor)

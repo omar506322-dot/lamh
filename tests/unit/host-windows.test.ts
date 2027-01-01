@@ -125,6 +125,20 @@ describe('applications', () => {
   it('a harmless name does not hide that an interpreter runs the file', () => {
     expect(tools.find((t) => t.name === 'app.open')!.assess?.({ name: 'python', file: join(homedir(), 'Documents', 'notes.txt') })).toMatchObject({ risk: 'sensitive', category: 'run_code' })
   })
+  it('"سكر كله" asks once, then closes every window and says which one asks back', async () => {
+    desktop = [win('notepad', 'x - Notepad'), win('mspaint', 'Paint', 11)]
+    expect(await run('app.close', { name: 'all' })).toMatchObject({ ok: false, error: 'did you mean' })
+    expect(desktop).toHaveLength(2)
+    on['windows.close'] = ({ windowId }) => { if (/mspaint/.test(windowId)) return { closed: false }; desktop = desktop.filter((w) => w.windowId !== windowId); return { closed: true } }
+    expect(await run('app.close', { name: 'all' })).toMatchObject({ ok: false, error: 'blocked', summary: expect.stringContaining('Paint') })
+    expect(desktop).toHaveLength(1)
+  })
+  it('the Blender it works in is closed by itself, without a question', async () => {
+    desktop = [win('blender', '* (Unsaved) - Blender 5.3.1', 77)]
+    const own = createWindowsTools({ host: { connected: true, onNotification: () => () => undefined, call: async (m: string, p: Record<string, unknown>) => { calls.push({ method: m, params: p }); return answers[m]?.(p) ?? { ok: true } } } as unknown as HostClient, bus: createBus(), ownPid: OWN, quitBlender: async (pid) => (pid === 77 ? { ok: true, verified: true, summary: 'closed' } : null) })
+    expect(await own.find((t) => t.name === 'app.close')!.run({ name: 'Blender' } as never, ctx())).toMatchObject({ ok: true, summary: 'closed' })
+    expect(called('windows.close')).toEqual([])
+  })
   it('close reports the question that blocks it', async () => {
     on['windows.close'] = () => ({ closed: false, blockedBy: 'Notepad' })
     expect(await run('app.close', { name: 'المفكرة' })).toMatchObject({ ok: false, error: 'blocked' })
@@ -353,4 +367,36 @@ it.each([[['ctrl', 'alt', 'del']], [['Win', 'L']], [['delete', 'control', 'alt']
   expect(r.ok).toBe(false)
   expect(r.summary).toContain('لوحة المفاتيح')
   expect(called('input.hotkey')).toEqual([])
+})
+
+describe('answering a dialog', () => {
+  const button = (id: number, text: string, y: number, cls = 'Button') => ({ id, class: cls, text, bounds: { x: 300, y, width: 80, height: 24 }, enabled: true, parent: 0 })
+  const dialog = (title: string, parts: unknown[]) => {
+    desktop = [{ ...win('app', title), kind: 'dialog' } as WindowInfo, win('app', 'App')]
+    on['windows.parts'] = () => ({ parts })
+    on['input.click'] = () => { desktop = desktop.slice(1); return { ok: true } }
+  }
+  it.each([['ok', 100], ['cancel', 140], ['no', 180]])('%s finds its button by its number, in any language', async (answer, y) => {
+    dialog('Neu', [button(1, 'Gut', 100), button(2, 'Abbrechen', 140), button(7, 'Nein', 180)])
+    expect(await run('ui.answer', { answer })).toMatchObject({ ok: true, verified: true })
+    expect(called('input.click')[0]!.params).toMatchObject({ y: (y as number) + 12 })
+  })
+  it.each([['&Save', "Do&n't Save"], ['حفظ', 'عدم الحفظ'], ['نعم', 'لا'], ['&Yes', '&No']])('save and do not save are never mixed up: %s / %s', async (save, dont) => {
+    dialog('App', [button(6, save, 100), button(7, dont, 140), button(2, 'Cancel', 180)])
+    await run('ui.answer', { answer: 'dont_save' })
+    dialog('App', [button(6, save, 100), button(7, dont, 140), button(2, 'Cancel', 180)])
+    await run('ui.answer', { answer: 'save' })
+    expect(called('input.click').map((c) => c.params.y)).toEqual([152, 112])
+  })
+  it('asks before it agrees to a deletion', async () => {
+    dialog('App', [button(0, 'Delete all files permanently?', 20, 'Static'), button(1, 'OK', 100)])
+    expect(await run('ui.answer', { answer: 'ok' })).toMatchObject({ ok: false, error: 'did you mean' })
+    expect(called('input.click')).toEqual([])
+    expect(await run('ui.answer', { answer: 'ok', sure: true })).toMatchObject({ ok: true })
+  })
+  it('a lone "أوكي" with no dialog on the screen does and says nothing', async () => {
+    expect(await run('ui.answer', { answer: 'ok', ifAsked: true })).toEqual({ ok: true, verified: true, summary: '' })
+    expect(called('input.click')).toEqual([])
+    expect(await run('ui.answer', { answer: 'ok' })).toMatchObject({ ok: false })
+  })
 })

@@ -62,9 +62,10 @@ export const toSmallWire = (spec: ToolSpec, text: string): WireTool => {
 
 /** Topics, not single tools: the same kind of request always gets the same list, which keeps the model's prompt cache warm. */
 const TOPICS: { prefixes: string[]; words: RegExp }[] = [
-  { prefixes: ['blender.'], words: words('بلندر|blender|مجسم|موديل|طاولة|طاولات|كرسي|كراسي|سرير|خزانة|لمبة|كرة |مكعب|أسطوانة|رندر|render|إضاءة|كاميرا|مشهد|ثلاثي الأبعاد|3d|خشب|معدن|زجاج|رخام|glb|fbx|stl|جي ال بي|غرفة|أثاث|أرجل') },
+  { prefixes: ['blender.'], words: words('بلندر|blender|مجسم|موديل|إنسان|انسان|شخصية|كاركتر|character|طاولة|طاولات|كرسي|كراسي|سرير|خزانة|لمبة|كرة |مكعب|أسطوانة|رندر|render|إضاءة|كاميرا|مشهد|ثلاثي الأبعاد|3d|خشب|معدن|زجاج|رخام|glb|fbx|stl|جي ال بي|غرفة|أثاث|أرجل') },
   { prefixes: ['unreal.', 'mcp.unreal.'], words: words('انريل|أنريل|unreal|ue5|بلوبرنت|blueprint|uproject|actor') },
   { prefixes: ['browser.'], words: words('موقع|صفحة|رابط|متصفح|انترنت|النت|قوقل|جوجل|غوغل|google|يوتيوب|youtube|ابحث|سيرش|search|website|browser|www|http|.com|أخبار|خبر|سعر|طقس') },
+  { prefixes: ['polyboard.'], words: words('بولي بورد|بوليبورد|polyboard') },
   { prefixes: ['file.'], words: words('ملف|مجلد|فولدر|سطح المكتب|مستند|تنزيلات|احذف|انقل|file|folder|desktop|download|pdf|txt|doc|xls') },
   { prefixes: ['ui.', 'input.', 'screen.', 'window.'], words: words('شاشة|شايف|شوف|كبسة|اضغط|انقر|اكبس|اكتب|نافذة|قائمة|واجهة|screen|click|type|press|button|window') }
 ]
@@ -78,6 +79,9 @@ function topicsOf(text: string, context: string): typeof TOPICS {
   // "مكعب" in front of an open level is meant for the level.
   const unreal = TOPICS.find((t) => t.prefixes.includes('unreal.'))!
   if ((named.length ? named : inFront).some((p) => p.id === 'Unreal Engine') && !named.some((p) => p.id === 'Blender')) topics = [unreal, ...topics.filter((t) => t !== unreal && !t.prefixes.includes('blender.'))]
+  // Its own two tools stand beside the work by hand.
+  const cabinets = TOPICS.find((t) => t.prefixes.includes('polyboard.'))!
+  if ((named.length ? named : inFront).some((p) => p.id === 'PolyBoard') && !topics.includes(cabinets)) topics = [cabinets, ...topics]
   if (byHand) {
     if (!named.some((p) => TOOLED.has(p.id))) topics = topics.filter((t) => !t.prefixes.includes('blender.') && !t.prefixes.includes('unreal.'))
     if (!topics.includes(BY_HAND)) topics.push(BY_HAND)
@@ -93,6 +97,7 @@ const OTHERWISE = ['window.list', 'window.state', 'ui.read', 'ui.act', 'input.ty
 
 /** A small model likes to finish with these although nobody asked. It is offered them only when the request speaks of them. */
 const ON_REQUEST: Record<string, RegExp> = {
+  'blender.create_human': words('إنسان|انسان|بشري|شخص|رجل|رجال|زلمة|شاب|امرأة|مرأة|بنت|ولد|طفل|عجوز|ختيار|شعر|لبس|ملابس|بدلة|يمشي|كاركتر|human|person|man|woman|boy|girl|character'),
   'unreal.light': words('إضاءة|ضوء|ضو|نور|شمس|غروب|ليل|نهار|صباح|أجواء|light|sun|sunset|night|day|morning'),
   'unreal.play': words('شغل|العب|لعب|جرب|ابدأ|اوقف|وقف|play|start|stop|run'),
   'blender.lighting': words('إضاءة|ضوء|ضو|نور|غروب|ليل|نهار|استوديو|درامي|أجواء|light|sunset|night|mood'),
@@ -122,7 +127,8 @@ export function selectTools(registry: ToolRegistry, text: string, context: strin
   const small = limit < 40
   // Unreal's own generic tools need long nested arguments; a small model gets LAMH's simple ones, and can still find the others.
   const simple = small && !!registry.get('unreal.add')
-  const all = registry.list().filter((s) => (!small || ON_REQUEST[s.name]?.test(said) !== false) && !(simple && s.name.startsWith('mcp.unreal.')))
+  // What a question about saving is answered with is the user's to say, never the model's.
+  const all = registry.list().filter((s) => s.name !== 'ui.answer' && (!small || ON_REQUEST[s.name]?.test(said) !== false) && !(simple && s.name.startsWith('mcp.unreal.')))
   // Tools that come and go stand last, so that the part before them stays the same and is not processed again.
   const steady = (a: ToolSpec, b: ToolSpec): number => rankOf(a) - rankOf(b)
   if (all.length <= limit) return all.sort(steady)

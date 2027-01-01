@@ -19,7 +19,9 @@ import contextlib
 import ctypes
 import io
 import json
+import math
 import os
+import re
 import socket
 import struct
 import sys
@@ -539,9 +541,9 @@ def rollback(names, had_stage):
     redraw()
 
 
-def reveal(root, seconds):
+def reveal(root, seconds, whole=False):
     """Parts fly into place one after the other. Only names cross a yield: the user may undo or delete meanwhile."""
-    parts = [o for o in root.children if o.type == "MESH"] or [root]
+    parts = (not whole and [o for o in root.children if o.type == "MESH"]) or [root]
     parts.sort(key=lambda o: (o.get("nx_part") == "main", o.location.z))
     plan = []
     for i, obj in enumerate(parts):
@@ -575,7 +577,7 @@ def reveal(root, seconds):
                 obj.location, obj.scale = location, scale
 
 
-def create(label, args, builder):
+def create(label, args, builder, whole=False):
     """Shared path of everything that adds an object: stage, placement, animation, framing, undo, read-back."""
     object_mode()
     scene = bpy.context.scene
@@ -605,7 +607,7 @@ def create(label, args, builder):
         members = model.family(root)
         yield from frame_view(members, 0.0 if not seconds else 0.12 if busy else 0.3)
         if seconds:
-            yield from reveal(root, seconds)
+            yield from reveal(root, seconds, whole)
     except BaseException:
         rollback(names, had_stage)
         raise
@@ -634,6 +636,110 @@ def op_create_furniture(args):
 def op_add_object(args):
     look = {k: args[k] for k in ("color", "material", "roughness") if args.get(k) is not None}
     return create(f"Add {args['kind']}", args, lambda s, n: model.create_primitive(s, n, args["kind"], args.get("name"), args.get("text"), args.get("scale"), look, next_seed()))
+
+
+def bring(scene, names, file, collection=None, title=None):
+    """Takes what another file holds into this one, with its textures, and returns the object that carries all of it."""
+    with bpy.data.libraries.load(file, link=False) as (there, here):
+        here.objects = list(there.objects)
+    found = [o for o in here.objects if o and o.type not in {"CAMERA", "LIGHT"}]
+    # Only the finest of several levels of detail.
+    spare = [o for o in found if re.search(r"_LOD[1-9]", o.name)]
+    if len(spare) < len(found):
+        found = [o for o in found if o not in spare]
+    for obj in [o for o in here.objects if o and o not in found]:
+        bpy.data.objects.remove(obj)
+    if not any(o.type == "MESH" for o in found):
+        raise BridgeError("empty", "the file holds no model")
+    home = bpy.data.collections.new(title or collection or "Model")
+    home["nx_home"] = True
+    scene.collection.children.link(home)
+    for obj in found:
+        home.objects.link(obj)
+    tops = [o for o in found if o.parent not in found]
+    if len(tops) == 1:
+        root = tops[0]
+    else:
+        root = bpy.data.objects.new(home.name, None)
+        home.objects.link(root)
+        for obj in tops:
+            obj.parent = root
+    names.append(root.name)
+    names.extend(o.name for o in found if o is not root)
+    for obj in found:
+        for slot in obj.material_slots:
+            tree = slot.material and slot.material.node_tree
+            for node in tree.nodes if tree else ():
+                image = node.image if node.type == "TEX_IMAGE" else None
+                if image and image.source == "FILE" and not image.packed_file and os.path.exists(bpy.path.abspath(image.filepath)):
+                    image.pack()
+        if obj.type == "ARMATURE":
+            obj.hide_set(True)
+    return root
+
+
+@op
+def op_bring(args):
+    """A finished model from a file. With replace, it takes the place of the one that was brought before it."""
+    old = bpy.data.objects.get(bpy.context.scene.get("nx_person") or "") if args.get("replace") else None
+    if old:
+        args = {**args, "location": list(old.location)}
+        for name in [o.name for o in model.family(old)]:
+            bpy.data.objects.remove(bpy.data.objects[name])
+    made = []
+
+    def build(scene, names):
+        root = bring(scene, names, args["file"], args.get("collection"), args.get("title"))
+        made.append(root.name)
+        if args.get("person"):
+            scene["nx_person"] = root.name
+        return root
+
+    result = yield from create(f"Bring {args.get('title') or 'model'}", args, build, whole=True)
+    for spare in [c for c in bpy.data.collections if c.get("nx_home") and not c.all_objects]:
+        bpy.data.collections.remove(spare)
+    return {**result, "replaced": bool(old)}
+
+
+@op
+def op_compose(args):
+    """One model out of many parts. Every part says where its middle is and how large it is, in metres."""
+    def build(scene, names):
+        root = bpy.data.objects.new(args.get("name") or "Model", None)
+        scene.collection.objects.link(root)
+        names.append(root.name)
+        for i, part in enumerate(args["parts"]):
+            look = {k: part[k] for k in ("color", "material", "roughness") if part.get(k) is not None}
+            own = []
+            obj = model.create_primitive(scene, own, part["kind"], part.get("name"), part.get("text"), None, look, next_seed() + i)
+            names.extend(own)
+            bpy.context.view_layer.update()
+            box = [Vector(c) for c in obj.bound_box]
+            low, high = Vector(map(min, *box)), Vector(map(max, *box))
+            extent = high - low
+            turn = Euler([math.radians(v) for v in part.get("rotation") or (0, 0, 0)])
+            size = part.get("size")
+            if size and part["kind"] != "text":
+                obj.scale = [max(size[k], 0.001) / extent[k] if extent[k] > 1e-5 else 1 for k in range(3)]
+            elif part["kind"] == "text":
+                turn = Euler((math.pi / 2 + turn.x, turn.y, turn.z))
+                if size:
+                    obj.scale = [size[0] / max(extent.x, 1e-5)] * 3
+            obj.rotation_euler = turn
+            middle = Vector(a * b for a, b in zip((low + high) / 2, obj.scale))
+            obj.location = Vector(part.get("location") or (0, 0, 0)) - turn.to_matrix() @ middle
+            obj.parent = root
+            del obj["nx_group"]
+            obj["nx_part"] = "part"
+        root["nx_group"] = True
+        bpy.context.view_layer.update()
+        box = model.bounds(model.family(root))
+        # It stands on the floor, whatever heights were given.
+        for child in root.children:
+            child.location.z -= box[0].z
+        return root
+
+    return create(f"Model {args.get('name') or 'object'}", args, build)
 
 
 @op
@@ -816,6 +922,25 @@ def op_save(args):
         bpy.ops.wm.save_as_mainfile(filepath=path, check_existing=False)
     yield 0.05  # Blender clears the unsaved mark after the operator has returned to the event loop
     return {"path": bpy.data.filepath, "bytes": os.path.getsize(path), "dirty": bool(bpy.data.is_dirty)}
+
+
+@op
+def op_quit(args):
+    """Ends Blender without its question about saving: the copy of the unsaved work is written first."""
+    if bpy.data.is_dirty:
+        if not keeper.path:
+            raise BridgeError("no_copy", "the unsaved work could not be copied")
+        keeper.write()
+        if not keeper.path:
+            raise BridgeError("no_copy", "the unsaved work could not be copied")
+    yield 0.0
+
+    def leave():
+        with ui_context():
+            bpy.ops.wm.quit_blender()
+
+    bpy.app.timers.register(leave, first_interval=0.2)
+    return {"dirty": bool(bpy.data.is_dirty)}
 
 
 @op

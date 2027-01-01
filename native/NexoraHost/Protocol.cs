@@ -40,6 +40,8 @@ readonly record struct Rect(int X, int Y, int Width, int Height)
 /// <param name="Kind">window; dialog: belongs to another window; popup: a menu, list or nameless panel of the program in front.</param>
 /// <param name="Owner">The window a dialog or popup belongs to.</param>
 /// <param name="Blocked">An open dialog keeps this window from being used.</param>
+sealed record WindowPart(int Id, string Class, string Text, Rect Bounds, bool Enabled, int Parent);
+
 sealed record WindowInfo(string WindowId, string Title, string ProcessName, int Pid, Rect Bounds, bool Active, bool Minimized, string Kind = "window", string? Owner = null, bool Blocked = false)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Owner { get; init; } = Owner;

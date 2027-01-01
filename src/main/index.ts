@@ -19,12 +19,14 @@ import { createPolicyEngine } from './policy'
 import { createRuntimeInstaller } from './runtime'
 import { createStateMachine } from './state'
 import { createCostTracker, createTelemetry } from './telemetry'
-import { createBlenderTools } from './tools/blender'
+import { createBlenderTools, findBlender } from './tools/blender'
+import { createModelLibrary } from './tools/blender-library'
 import { createBrowserTools } from './tools/browser'
 import { createFileTools } from './tools/files'
 import { createMcpHub } from './tools/mcp'
 import { createMinecraftTools } from './tools/minecraft'
 import { createRegistry } from './tools/registry'
+import { createPolyBoardTools } from './tools/polyboard'
 import { createReferenceTools } from './tools/reference'
 import { createUnrealTools } from './tools/unreal'
 import { createUnrealSceneTools } from './tools/unreal-scene'
@@ -86,11 +88,12 @@ async function start(): Promise<void> {
   const folder = (name: 'home' | 'desktop' | 'documents' | 'downloads' | 'pictures' | 'music' | 'videos'): string => app.getPath(name)
   const roots = { home: folder('home'), desktop: folder('desktop'), documents: folder('documents'), downloads: folder('downloads'), pictures: folder('pictures'), music: folder('music'), videos: folder('videos'), data, protect: [app.isPackaged ? dirname(process.execPath) : root] }
   const mcp = createMcpHub({ getSettings: settings, registry, bus })
-  const blender = createBlenderTools({ bus, host, bridgePath: resource('blender/nexora_bridge.py', 'integrations/blender/nexora_bridge.py'), outputDir: join(roots.pictures, 'LAMH'), folders: roots })
+  const blender = createBlenderTools({ bus, host, bridgePath: resource('blender/nexora_bridge.py', 'integrations/blender/nexora_bridge.py'), outputDir: join(roots.pictures, 'LAMH'), folders: roots, library: createModelLibrary(join(data, 'models')), people: { dir: join(runtimeDir, 'people'), ready: () => runtime.ready('people'), install: () => runtime.install('people') } })
   const minecraft = createMinecraftTools({ host, bus })
   const browser = createBrowserTools({ userDataDir: join(data, 'browser'), bus, host, openExternal: (url) => shell.openExternal(url) })
   for (const tool of [
-    ...createWindowsTools({ host, bus, roots }),
+    ...createWindowsTools({ host, bus, roots, quitBlender: blender.quit }),
+    ...createPolyBoardTools({ host }),
     ...createFileTools({ host, trash: (p) => shell.trashItem(p), openPath: (p) => shell.openPath(p), roots }),
     ...createUnrealTools({ host, folders: roots, onOpened: () => mcp.poke('unreal') }),
     ...createUnrealSceneTools({ call: mcp.call, host, fromBlender: (ctx) => registry.get('blender.export')!.run({ format: 'fbx', unreal: true } as { format: 'fbx' }, ctx) }),
@@ -203,12 +206,28 @@ async function start(): Promise<void> {
     }
   }
   const complain = (e: Error): void => bus.emit('voice', { type: 'error', message: e.message, fatal: false, at: now() })
-  /** What is not needed to start listening is fetched behind it. */
-  async function complete(): Promise<void> {
+  /** What is not needed to start listening is fetched behind it, again and again until it is all there. */
+  let completing: Promise<void> | null = null
+  function complete(): Promise<void> {
+    return (completing ??= (async () => {
+      for (let wait = 30_000; ; wait = Math.min(wait * 2, 600_000)) {
+        try {
+          return await fetchRest()
+        } catch (e) {
+          trace('main', `fetching goes on in ${wait / 1000} s`, (e as Error).message)
+          // Said once; afterwards it simply goes on trying.
+          if (wait === 30_000) complain(e as Error)
+        }
+        await new Promise((ok) => setTimeout(ok, wait).unref())
+      }
+    })().finally(() => { completing = null }))
+  }
+  async function fetchRest(): Promise<void> {
     if (isLocal() && settings().voice.speakReplies && !runtime.ready('speech')) await runtime.install('speech')
     if (!runtime.ready('brain') && !findLocal(settings().brain.localModelPath, runtimeDir) && !vault.status().gemini) await runtime.install('brain')
+    if (!runtime.ready('people') && (await findBlender().catch(() => null))) await runtime.install('people')
     // The better ears: last of all, and only where they fit next to the language model. Without them everything works.
-    if (isLocal() && nvidia && !runtime.ready('sharp') && ((await totalVramMb()) ?? 0) > 7_500) await runtime.install('sharp').then(() => trace('main', 'the large hearing model is here'), (e: Error) => trace('main', 'large hearing model', e.message))
+    if (isLocal() && nvidia && !runtime.ready('sharp') && ((await totalVramMb()) ?? 0) > 7_500) await runtime.install('sharp').then(() => trace('main', 'the large hearing model is here'))
   }
   /** Opening the app, or opening it again: the notch comes out and listens. Fetches what is missing by itself. */
   async function wake(): Promise<void> {

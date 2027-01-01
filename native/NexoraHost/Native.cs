@@ -66,6 +66,8 @@ static unsafe class Native
     [DllImport("user32.dll")] public static extern bool GetWindowRect(nint hwnd, out RECT r);
     [DllImport("user32.dll")] public static extern nint GetWindow(nint hwnd, uint cmd);
     [DllImport("user32.dll")] public static extern nint GetAncestor(nint hwnd, uint flags);
+    [DllImport("user32.dll")] public static extern nint GetParent(nint hwnd);
+    [DllImport("user32.dll")] public static extern int GetDlgCtrlID(nint hwnd);
     [DllImport("user32.dll")] public static extern nint GetWindowLongPtrW(nint hwnd, int index);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(nint hwnd, out int pid);
     [DllImport("user32.dll")] public static extern nint GetForegroundWindow();
@@ -77,7 +79,7 @@ static unsafe class Native
 
     public const uint GW_OWNER = 4, GW_ENABLEDPOPUP = 6, GA_ROOT = 2;
     public const int GWL_EXSTYLE = -20, WS_EX_TOOLWINDOW = 0x80, WS_EX_APPWINDOW = 0x40000, WS_EX_LAYERED = 0x80000, WS_EX_TRANSPARENT = 0x20;
-    public const uint WM_CLOSE = 0x10, WM_HOTKEY = 0x312;
+    public const uint WM_CLOSE = 0x10, WM_COMMAND = 0x111, WM_HOTKEY = 0x312;
 
     public static string WindowText(nint hwnd)
     {

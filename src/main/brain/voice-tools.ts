@@ -6,8 +6,8 @@ import { findTools, schemaOf, wireName, type WireTool } from './tools'
 const DAILY = [
   'app.open', 'app.close', 'window.focus', 'window.state', 'window.list', 'ui.read', 'ui.act', 'input.click', 'input.type', 'input.hotkey', 'input.scroll', 'screen.look',
   'file.open', 'file.search', 'browser.open', 'browser.search', 'browser.read', 'browser.act', 'reference.find',
-  'blender.open', 'blender.create_table', 'blender.create_furniture', 'blender.add_object', 'blender.set_look', 'blender.transform', 'blender.lighting', 'blender.undo',
-  'minecraft.build', 'minecraft.change', 'minecraft.undo', 'unreal.open', 'unreal.build'
+  'blender.open', 'blender.create_human', 'blender.find_model', 'blender.compose', 'blender.create_table', 'blender.create_furniture', 'blender.add_object', 'blender.set_look', 'blender.transform', 'blender.lighting', 'blender.undo',
+  'polyboard.new', 'polyboard.add', 'minecraft.go', 'minecraft.build', 'minecraft.change', 'minecraft.undo', 'unreal.open', 'unreal.build'
 ]
 
 export const FIND_TOOL: WireTool = {

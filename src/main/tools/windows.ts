@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
 import type { AppInfo, Bus, HostClient, Rect, ToolContext, ToolResult, ToolSpec, UiNode, WindowInfo } from '@shared/contracts'
 import { HOST_ERRORS } from '@shared/contracts'
-import { implement } from '@shared/tool-catalog'
+import { implement, type ToolArgs } from '@shared/tool-catalog'
 import { type AppChoice, chooseApp, findKnownApp, isBrowser, KNOWN_APPS, type KnownApp, matchWindows, meansFront, searchQueries, windowBelongsTo, windowInUse } from '../host/apps'
 import { HOST_EXTRA_ERRORS, HostError } from '../host/client'
 import { type Assessment, assessDialogAnswer, assessHotkey, assessLabel, assessTyping, assessWindow, createRiskLedger, runsItsFiles, shortcutOfWindows, stricter, windowKind } from '../host/danger'
@@ -24,6 +24,8 @@ export interface WindowsToolOptions {
   ownPid?: number
   /** The same folders createFileTools gets; judges the file app.open is asked to open. */
   roots?: FileRoots
+  /** Closes the Blender LAMH works in without its question about saving; null when that window is another one. */
+  quitBlender?: (pid: number, ctx: ToolContext) => Promise<ToolResult | null>
   /** How long a starting application may take to show a window. */
   launchTimeoutMs?: number
 }
@@ -33,6 +35,8 @@ const NEEDS_APPROVAL = 'أصبحت هذه الخطوة حساسة بعد تغي�
 const NO_WINDOW = 'لا توجد نافذة نشطة أتعامل معها.'
 const OWN_WINDOW = 'نافذة LAMH نفسها هي النشطة. انتقل إلى البرنامج المطلوب أولاً.'
 const SECRET_WINDOW = 'هذه نافذة كلمات مرور، ولا أقرأها ولا ألمسها.'
+
+type ActAnswer = ToolArgs<'ui.answer'>['answer']
 
 const center = (r: Rect) => ({ x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) })
 const contains = (r: Rect, x: number, y: number) => x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height
@@ -57,7 +61,7 @@ export function renderTree(root: SeenNode): string {
   return lines.join('\n')
 }
 
-export function createWindowsTools({ host, bus, ownPid = process.pid, roots, launchTimeoutMs = 45_000 }: WindowsToolOptions): ToolSpec[] {
+export function createWindowsTools({ host, bus, ownPid = process.pid, roots, quitBlender, launchTimeoutMs = 45_000 }: WindowsToolOptions): ToolSpec[] {
   const guard = createPathGuard(roots ?? defaultRoots())
   const ledger = createRiskLedger()
   const screen = screenOf(host)
@@ -377,9 +381,32 @@ export function createWindowsTools({ host, bus, ownPid = process.pid, roots, lau
     return done(`طلبت إغلاق صفحة ${page}، ولم ألاحظ أنها أُغلقت.`, false)
   }
 
-  const appClose = implement('app.close', {
+  const GOOGLE = /^(?:ال)?(?:جوجل|قوقل|غوغل|كوكل|google)$/
+  const EVERYTHING = /^(?:all|everything|كل شي?ء?|كل البرامج|كل التطبيقات|كل النوافذ|الكل)$/i
+  /** One question for all of them, then each is asked to close the way a person would do it. What wants to save stays open. */
+  async function closeAll(name: string, windows: SeenWindow[], ctx: ToolContext): Promise<ToolResult> {
+    const open = windows.filter((w) => w.kind !== 'popup' && w.kind !== 'dialog' && w.title)
+    if (!open.length) return done('لا توجد نوافذ مفتوحة.', true)
+    const asked = askedToClose.get('all')
+    askedToClose.delete('all')
+    if (!(asked && Date.now() - asked < 120_000)) {
+      askedToClose.set('all', Date.now())
+      return { ok: false, verified: true, summary: `${open.length === 1 ? 'نافذة واحدة مفتوحة' : open.length === 2 ? 'نافذتان مفتوحتان' : `${open.length} ${open.length <= 10 ? 'نوافذ' : 'نافذة'} مفتوحة`}. هل أغلقها كلها؟`, error: 'did you mean', data: { meant: name } }
+    }
+    const left: string[] = []
+    for (const w of open) {
+      if (ctx.signal.aborted) return failure('توقفت عن التنفيذ.', 'aborted')
+      const quit = /^blender/i.test(w.processName) ? await quitBlender?.(w.pid, ctx) : null
+      const r = quit ? { closed: quit.ok } : await host.call('windows.close', { epoch: ctx.epoch, windowId: w.windowId }, { signal: ctx.signal }).catch((e: unknown) => { if (ctx.signal.aborted) throw e; return { closed: false } })
+      if (!r.closed) left.push(w.title)
+    }
+    return left.length ? { ...failure(`أغلقت ${open.length - left.length}، وبقي ما يسأل قبل الإغلاق: ${left.slice(0, 4).map((t) => quote(t)).join('، ')}.`, 'blocked'), verified: true } : done('أغلقت كل النوافذ.', true)
+  }
+
+  const appClose: ToolSpec<ToolArgs<'app.close'>> = implement('app.close', {
     run: guarded(async ({ name }, ctx) => {
       const windows = await list()
+      if (EVERYTHING.test(name.trim())) return closeAll(name, windows, ctx)
       const known = findKnownApp(/^(?:ال)?متصفح$|^(?:web )?browser$/i.test(name.trim()) ? windows.find((w) => isBrowser(w.processName))?.processName ?? name : name)
       const ownBrowser = screen.browser?.pid() ?? null
       // "Close Google" is about a page. Only pages LAMH opened itself may go with it, never the user's whole browser.
@@ -393,6 +420,8 @@ export function createWindowsTools({ host, bus, ownPid = process.pid, roots, lau
       if (matches.length === 0) {
         // "سكر يوتيوب": said in Arabic, written in Latin letters on the page.
         const tab = known ? undefined : windows.find((w) => isBrowser(w.processName) && fitsPage(name, w))
+        // "سكر الجوجل" with another page in front: then the browser is meant, which many call by that name.
+        if (!tab && GOOGLE.test(fold(name)) && windows.some((w) => /^chrome$/i.test(w.processName))) return appClose.run({ name: 'Google Chrome' }, ctx)
         return tab ? closeTab(tab, ctx) : failure(`${quote(known?.name ?? name)} غير مفتوح.`, 'not open')
       }
       const first = matches[0]!
@@ -413,6 +442,10 @@ export function createWindowsTools({ host, bus, ownPid = process.pid, roots, lau
           const what = targets.length > 1 ? `${targets.length} نوافذ${tabs > targets.length ? ` و${tabs} تبويب` : ''}` : `${tabs} تبويب`
           return { ok: false, verified: true, summary: `${quote(label)} مفتوح فيه ${what}. هل أغلقه كله؟`, error: 'did you mean', data: { meant: name } }
         }
+      }
+      if (/^blender(?:\.exe)?$/i.test(first.processName)) {
+        const quit = await quitBlender?.(first.pid, ctx)
+        if (quit) return quit
       }
       let closed = 0
       for (const w of targets) {
@@ -607,6 +640,57 @@ export function createWindowsTools({ host, bus, ownPid = process.pid, roots, lau
     })
   })
 
+  // ── The dialog in front ──
+
+  /** The number a classic dialog gives its button, and what it is called when it has none. */
+  const ANSWERS: Record<ActAnswer, { ids: number[]; names: RegExp }> = {
+    ok: { ids: [1], names: /^(?:ok|okay|موافق|حسنا)$/ }, cancel: { ids: [2], names: /^(?:cancel|الغاء|الغاء الامر)$/ }, yes: { ids: [6], names: /^(?:yes|نعم)$/ }, no: { ids: [7], names: /^(?:no|لا)$/ },
+    save: { ids: [], names: /^(?:save|save and close|save changes|حفظ|نعم|yes|save all)$/ }, dont_save: { ids: [], names: /^(?:don ?t save|discard|discard changes|close without saving|عدم الحفظ|لا تحفظ|بدون حفظ|تجاهل|no|لا)$/ },
+    apply: { ids: [], names: /^(?:apply|تطبيق)$/ }, next: { ids: [12324], names: /^(?:next|التالي)$/ }, close: { ids: [8], names: /^(?:close|اغلاق)$/ }
+  }
+  const caption = (s: string) => fold(s.replace(/&(?=\S)/g, '').replace(/[’'`]/g, ' ').replace(/[.…<>:]/g, ' ')).replace(/\s+/g, ' ').trim()
+
+  const uiAnswer = implement('ui.answer', {
+    run: guarded(async ({ answer, ifAsked, sure }, ctx) => {
+      const windows = await list()
+      const front = await refreshActive()
+      const own = front && front.pid !== ownPid ? front : windows.find((w) => !w.minimized && w.kind !== 'popup')
+      // A dialog may lie beside the window it belongs to, and the click of a moment ago may have gone to that window.
+      const window = windows.find((w) => w.kind === 'dialog' && (w.windowId === own?.windowId || w.owner === own?.windowId || w.pid === own?.pid)) ?? windows.find((w) => w.windowId === own?.windowId)
+      const nothing = (): ToolResult => (ifAsked ? { ok: true, verified: true, summary: '' } : { ...failure('لا يوجد أمامي مربع ينتظر جواباً.', 'no dialog is open'), verified: true })
+      if (!window) return nothing()
+      if (windowKind(window) === 'secrets') return failure(SECRET_WINDOW)
+      if (ifAsked && window.kind !== 'dialog') return nothing()
+      const { ids, names } = ANSWERS[answer]
+      const pressed = async (at: Rect, label: string, texts: string[]): Promise<ToolResult> => {
+        const danger = stricter(assessLabel(label), answer === 'ok' || answer === 'yes' ? texts.map((t) => assessLabel(t)).find(Boolean) ?? null : null)
+        // The words "do not save" were said; what an OK would do is not always known to the one who says it.
+        if (danger && !sure && answer !== 'dont_save' && answer !== 'save') {
+          return { ok: false, verified: true, summary: `المربع يقول: ${quote((texts.join(' ') || label).slice(0, 160))}. هل أوافق؟`, error: 'did you mean', data: { meant: answer, again: { answer, sure: true } } }
+        }
+        pointer(at, 'click')
+        await screen.click(window, center(at), { epoch: ctx.epoch, signal: ctx.signal })
+        pointer(at, 'done')
+        for (const until = Date.now() + 1500; Date.now() < until && !ctx.signal.aborted; await pause(60, ctx.signal)) {
+          const now = (await list()).find((w) => w.windowId === window.windowId)
+          if (!now || (window.kind === 'dialog' ? false : now.title !== window.title)) return done(`ضغطت ${quote(label)}.`, true)
+        }
+        return done(`ضغطت ${quote(label)}، وما زالت النافذة مفتوحة.`, window.kind !== 'dialog')
+      }
+      // Classic dialogs tell everything at once.
+      const { parts = [] } = await host.call('windows.parts', { windowId: window.windowId }, { signal: ctx.signal }).catch((e: unknown) => { if (ctx.signal.aborted) throw e; return { parts: [] } })
+      const buttons = parts.filter((p) => /button/i.test(p.class) && p.enabled && p.bounds.width > 0)
+      const texts = parts.filter((p) => /^static$/i.test(p.class) && p.text.trim()).map((p) => p.text.trim())
+      const classic = buttons.find((p) => names.test(caption(p.text))) ?? (window.kind === 'dialog' ? buttons.find((p) => ids.includes(p.id)) : undefined)
+      if (classic) return pressed(classic.bounds, classic.text.replace(/&/g, '') || answer, texts)
+      const reading = await screen.read(window, ctx.signal, { maxNodes: 300 })
+      const find = (r: Reading) => r.nodes.find((n) => n.enabled && names.test(caption(n.name)) && (n.seen || n.actions.includes('invoke')) && n.bounds.width > 0)
+      const node = find(reading) ?? (reading.pixels ? undefined : find(await screen.read(window, ctx.signal, { pixels: 'always' })))
+      if (node) return pressed(node.bounds, node.name, window.kind === 'dialog' ? reading.nodes.filter((n) => n.role === 'text').map((n) => n.name) : [])
+      return window.kind === 'dialog' ? { ...failure(`لا أرى هذا الزر في ${quote(window.title)}.`, 'no such button', { elements: elementsIn(reading) }), verified: true } : nothing()
+    })
+  })
+
   async function use({ node, window, at }: Element, a: ActArgs, ctx: ToolContext): Promise<ToolResult> {
     const label = quote(node.name || a.label)
     const long = /[\r\n]/.test(a.value ?? '') || (a.value ?? '').length > BY_PATTERN || node.role === 'document' || node.role === 'combobox'
@@ -694,7 +778,7 @@ export function createWindowsTools({ host, bus, ownPid = process.pid, roots, lau
       const useless = shortcutOfWindows(a.keys)
       if (useless) return { ...failure(useless, 'Windows accepts this shortcut from the keyboard only'), verified: true }
       // The Windows key opens system surfaces and works from any window; everything else goes to the active one.
-      const system = a.keys.some((k) => /^(win|windows|meta|super)$/i.test(k))
+      const system = a.keys.some((k) => /^(win|windows|meta|super|volumeup|volumedown|volumemute|mute)$/i.test(k))
       const t = await target()
       if ('refuse' in t && !system) return t.refuse
       const window = 'window' in t ? t.window : active
@@ -707,7 +791,10 @@ export function createWindowsTools({ host, bus, ownPid = process.pid, roots, lau
         (presses && field && field.actions.includes('invoke') ? assessLabel(field.name, field.role) : null)
       if (ledger.isNewDanger('input.hotkey', a, fresh)) return failure(NEEDS_APPROVAL, 'needs approval')
       return observed(
-        () => host.call('input.hotkey', { epoch: ctx.epoch, keys: a.keys }, { signal: ctx.signal }).then(() => undefined, (e: unknown) => {
+        () => (async () => {
+          // Only what is meant to be repeated is: the volume in steps, the same arrow a few times.
+          for (let i = 0; i < (a.times ?? 1) && !ctx.signal.aborted; i++) await host.call('input.hotkey', { epoch: ctx.epoch, keys: a.keys, ...(i && { fast: true }) }, { signal: ctx.signal })
+        })().catch((e: unknown) => {
           const unknown = e instanceof HostError ? /^unknown key '(.*)'$/.exec(e.message) : null
           throw unknown ? new HostError(HOST_EXTRA_ERRORS.unknownKey, e instanceof Error ? e.message : '') : e
         }),
@@ -762,5 +849,5 @@ export function createWindowsTools({ host, bus, ownPid = process.pid, roots, lau
     })
   })
 
-  return [appOpen, appClose, windowFocus, windowState, windowList, uiRead, uiAct, inputClick, inputType, inputHotkey, inputScroll, screenLook]
+  return [appOpen, appClose, windowFocus, windowState, windowList, uiRead, uiAct, uiAnswer, inputClick, inputType, inputHotkey, inputScroll, screenLook]
 }

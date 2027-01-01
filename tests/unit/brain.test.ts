@@ -109,7 +109,7 @@ describe('free by default', () => {
     const c = await t.brain.voiceCredentials('gemini-live')
     expect(c).toMatchObject({ token: 'auth_tokens/abc', model: 'gemini-4-live', toolNames: { blender_create_table: 'blender.create_table' } })
     const declared = (c.session as { tools: { functionDeclarations: { name: string }[] }[] }).tools[0]!.functionDeclarations.map((f) => f.name)
-    expect(declared.length).toBeLessThan(35)
+    expect(declared.length).toBeLessThan(42)
     expect(declared).toEqual(expect.arrayContaining(['ui_read', 'find_tools', 'use_tool']))
     const [url, init] = network.mock.calls[0]!
     expect(url).not.toContain('kkkk')

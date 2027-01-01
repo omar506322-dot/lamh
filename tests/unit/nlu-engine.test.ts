@@ -227,7 +227,7 @@ describe('streaming the development corpus word by word', () => {
           const t0 = performance.now()
           const got = engine.onPartial('u', text)
           times.push(performance.now() - t0)
-          for (const k of got) if (k.kind === 'action') expect(['read', 'reversible']).toContain(catalog[k.tool as keyof typeof catalog].risk)
+          for (const k of got) if (k.kind === 'action') expect(/^(?:app\.close|ui\.answer)$/.test(k.tool) ? 'read' : catalog[k.tool as keyof typeof catalog].risk, e.text).toMatch(/^(?:read|reversible)$/)
           expect(got.some((k) => k.kind === 'delegate' || k.kind === 'approval')).toBe(false)
           all.push(...got)
         }

@@ -7,7 +7,9 @@ import type { ToolName } from '@shared/tool-catalog'
 import { KNOWN_APPS } from '../host/apps'
 import * as L from './lexicon'
 import { matchVerb, type Lemma, type Lexicon } from './lexicon'
+import { answering, cabinetry, volume, endsInAnswer, isSize } from './desk'
 import { beforeBuild, bringing, finishesBuild, minecraft, startsBringing, unrealBuilding } from './minecraft'
+import { modelling } from './modelling'
 import { nounForms, normalize, parseNumber, tokenize, type Token } from './normalize'
 import { bestName, soundsLike, type NameCandidate } from './sounds'
 
@@ -19,6 +21,8 @@ export interface GrammarEnv {
   domain: Domain
   /** An object exists that "خليها" can refer to: its kind when known, true when not. */
   object: string | true | null
+  /** "process — title" of the window in front. */
+  front?: string | null
   /** Names of the installed programs, for names the recogniser spelled its own way. */
   programs?: () => readonly string[]
 }
@@ -156,7 +160,7 @@ function readLength(c: Cur): number | null {
 
 // ───────────────────────────── Verb handlers ─────────────────────────────
 
-interface Ctx { env: GrammarEnv; domain: Domain; object: string | true | null; pronoun: boolean; verb: boolean }
+interface Ctx { env: GrammarEnv; domain: Domain; /** PolyBoard is in front, or was opened in this sentence. */ polyboard: boolean; /** The program this sentence has opened so far. */ opened: string | null; object: string | true | null; pronoun: boolean; verb: boolean }
 type Out = Command[] | null
 
 const act = (lemma: Lemma, tool: ToolName, args: Record<string, unknown> = {}): Command => ({ type: 'action', tool, args, lemma })
@@ -270,7 +274,24 @@ function open(c: Cur, x: Ctx, lemma: Lemma): Out {
   }
 }
 
+const ALL = /^(?:كله|كلها|كلهم|الكل|كلشي|everything|all)$/
+/** "سكره" is what this sentence has just opened, otherwise the window in front. */
+function closeIt(c: Cur, x: Ctx): Out {
+  const from = c.i
+  c.skip(L.TAIL)
+  const every = !!c.tok && ALL.test(c.tok.n)
+  if (every) c.i++
+  // "سكر كل البرامج", "سكر كل شي"
+  else if (c.tok?.n === 'كل') { c.i++; if (c.tok && /^(?:شي|شيء|حاجه|اشي)$/.test(c.tok.n)) c.i++; else if (!c.take(L.APP_WORD) && !c.take(L.WINDOW_WORD) && !(c.tok && /^(?:ال)?(?:برامج|تطبيقات|نوافذ|شبابيك)$/.test(c.tok.n) && ++c.i)) { c.i = from; return null } return c.finish() ? [act('close', 'app.close', { name: 'all' })] : ((c.i = from), null) }
+  else if (!x.pronoun) return null
+  if (c.finish()) return [act('close', 'app.close', { name: every && !x.opened ? 'all' : x.opened ?? 'window' })]
+  c.i = from
+  return null
+}
+
 function close(c: Cur, x: Ctx): Out {
+  const it = closeIt(c, x)
+  if (it) return it
   const out: Command[] = []
   for (;;) {
     c.skip(L.APP_WORD, L.WINDOW_WORD, L.TAIL)
@@ -762,6 +783,8 @@ function soundedVerb(t: readonly Token[], from: number, end: number, text: strin
 
 function parseClause(t: readonly Token[], from: number, end: number, asked: boolean, text: string, x: Omit<Ctx, 'pronoun' | 'verb'>, previous: Lemma | null): { kind: 'commands'; commands: Command[]; correction: boolean } | { kind: 'negated'; lemma: Lemma | null } | { kind: 'empty' } | { kind: 'unknown' } {
   const h = readHead(t, from, end)
+  // "لا تحفظ" answers the question whether to save; after "احفظ" in the same breath it takes that back.
+  if (h.negated && h.lemma === 'save' && previous !== 'save' && x.env.hasTool('ui.answer') && answering([...t.slice(0, h.i), { ...t[h.i]!, n: 'press' }, ...t.slice(h.i)], h.i, end + 1, false)) return { kind: 'commands', commands: [act('press', 'ui.answer', { answer: 'dont_save' })], correction: false }
   if (h.negated) return { kind: 'negated', lemma: h.lemma }
   if (h.question) return { kind: 'unknown' }
   if (h.i >= end) return h.correction ? { kind: 'negated', lemma: null } : { kind: 'empty' }
@@ -771,7 +794,9 @@ function parseClause(t: readonly Token[], from: number, end: number, asked: bool
   const head = h.lemma || !h.correction ? h : { ...h, lemma: previous }
   const first = h.lemma ? h.i + 1 : h.i
   let commands: Out = (minecraft(t, first, end, head, text, x.domain === 'minecraft') ?? unrealBuilding(t, first, end, head, text, x.domain === 'unreal') ?? bringing(t, h.lemma ? h.i : first, end, x.domain === 'blender' || x.object !== null))?.map(({ tool, args, lemma, openEnded }) => ({ ...act(lemma, tool, args), ...(openEnded && { openEnded }) }) as Command) ?? null
-  if (commands) { /* said to the game */ }
+  const own = commands ? null : answering(t, h.i, end, from === h.i && !previous) ?? volume(t, from, end) ?? (x.polyboard ? cabinetry(t, h.i, end, h.want) : null) ?? modelling(t, first, end, h.lemma, h.want, x.domain === 'blender', x.domain === 'blender' || x.domain === null || x.domain === 'other')
+  if (own?.every((k) => x.env.hasTool(k.tool))) commands = own.map(({ tool, args, lemma, ...more }) => ({ ...act(lemma, tool, args), ...more }) as Command)
+  if (commands) { /* said to the game, to a dialog or to the program in front */ }
   else if (h.lemma) commands = handle(h.lemma, cur(h.i + 1), ctx)
   else {
     // "ارجع لكروم" is navigation; bare "ارجع" was already taken as an interrupt.
@@ -779,7 +804,10 @@ function parseClause(t: readonly Token[], from: number, end: number, asked: bool
     if (!commands && h.correction && previous) commands = handle(previous, cur(h.i), ctx)
     if (!commands) commands = setLook(cur(h.i), ctx, 'set') ?? soundedVerb(t, h.i, end, text, ctx)
   }
-  if (!commands || !commands.every((k) => x.env.hasTool(k.tool))) return { kind: 'unknown' }
+  if (!commands || !commands.every((k) => x.env.hasTool(k.tool))) {
+    const answer = x.env.hasTool('ui.answer') ? endsInAnswer(t, from, end) : null
+    return answer ? { kind: 'commands', commands: answer.commands.map((k) => act(k.lemma, k.tool, k.args)), correction: false } : { kind: 'unknown' }
+  }
   return { kind: 'commands', commands, correction: h.correction }
 }
 
@@ -843,6 +871,8 @@ export function parse(text: string, env: GrammarEnv): Parsed {
   const items: Item[] = []
   let domain = env.domain
   let object = env.object
+  let opened = null as string | null
+  let polyboard = /^polyboard/i.test(env.front ?? '')
   let previous: Lemma | null = null
   /** "لا،" or "مش هيك،" on its own: the next clause is the correction. */
   let correcting = false
@@ -860,7 +890,7 @@ export function parse(text: string, env: GrammarEnv): Parsed {
       if (STOPS.has(interrupt.word.kind)) previous = null
       continue
     }
-    const base = { env, domain, object }
+    const base: Omit<Ctx, 'pronoun' | 'verb'> = { env, domain, object, opened, polyboard }
     const run = (end: number) => parseClause(t, p, end, asked && end === hard, text, base, previous)
     const free = FREE_TEXT.has(readHead(t, p, hard).lemma ?? 'open')
     let end = hard
@@ -877,6 +907,7 @@ export function parse(text: string, env: GrammarEnv): Parsed {
       if (verb?.conj || startsBringing(t, j, hard)) { end = j; break }
       if (/^و(لا|بدون|بلاش)$/.test(tok.n)) { end = j; break }
       if (free) continue
+      if (polyboard && isSize(tok) && run(j).kind === 'commands') { end = j; break }
       const stop = L.INTERRUPTS.match(t, j, hard)
       if (stop?.value.instant && STOPS.has(stop.value.kind) && readInterrupt(t, j, hard) && !mentioned(t, p, j, stop.value.kind)) { end = j; break }
       if (verb || L.REPLACE.match(t, j, hard) || tok.n === 'لا' || L.NEGATION.match(t, j, hard)) {
@@ -898,6 +929,8 @@ export function parse(text: string, env: GrammarEnv): Parsed {
         if (command.type === 'action') {
           previous = command.lemma
           items.push({ ...span, ...command, freeText: FREE_TEXT.has(command.lemma) || command.openEnded === true })
+          const program: string | null = command.tool === 'app.open' ? String(command.args.name) : command.tool === 'blender.open' ? 'Blender' : command.tool === 'unreal.open' ? 'Unreal Engine' : null
+          if (program) { opened = program; polyboard = /^polyboard/i.test(program) }
           if (command.tool.startsWith('blender.')) domain = 'blender'
           else if (command.tool.startsWith('unreal.')) domain = 'unreal'
           else if (command.tool.startsWith('minecraft.')) domain = 'minecraft'

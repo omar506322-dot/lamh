@@ -40,6 +40,8 @@ export function worldTitle(a: ToolArgs<'minecraft.world'>): string {
   return `أنشئ عالم ماينكرافت جديداً${a.name ? ` ${quote(a.name, 32)}` : ''}${a.mode ? ` بنمط ${MODE_NAMES[a.mode]}` : ''}${a.type === 'flat' ? '، أرضه مسطحة' : ''}`
 }
 
+const GOING = { open: 'إلى مكان مفتوح', build: 'إلى البناء', surface: 'إلى السطح', up: 'إلى أعلى', down: 'إلى أسفل', forward: 'إلى الأمام', back: 'إلى الخلف', left: 'إلى اليسار', right: 'إلى اليمين' } as const
+
 const REFUSED = /^(op|deop|ban|ban-ip|banlist|pardon|pardon-ip|kick|stop|whitelist|allowlist|permission|save-all|save-off|save-on|reload|function|schedule|datapack|publish|debug|perf|jfr|transfer|connect|wsserver|setmaxplayers|script|scriptevent|changesetting|tick|return|test)$/
 const FREE = /^(time|weather|gamemode|difficulty|tp|teleport|give|effect|xp|experience|seed|locate|spawnpoint|daylock|alwaysday|help|list|playsound|title|particle)$/
 
@@ -92,10 +94,18 @@ export function createMinecraftTools({ host, bus, now = Date.now, places = gameP
         run: guarded(async ({ command, purpose }, ctx) => {
           const { verdict, why } = judge(command)
           if (verdict === 'refuse') return { ok: false, verified: false, summary: `لا أنفذ هذا الأمر (${why}): فهو يخص إدارة الخادم أو ملفاته. اكتبه بنفسك إن أردت.`, error: 'refused' }
-          return builder.command(command.trim().replace(/^\/+/, ''), `${purpose?.trim() || `نفّذت ${quote(command)}`}.`, ctx, approved())
+          const said = builder.command(command.trim().replace(/^\/+/, ''), `${purpose?.trim() || `نفّذت ${quote(command)}`}.`, ctx, approved())
+          if (command !== 'gamemode creative') return said
+          // Asked for in the menus, where there is no player yet: then a creative world is what is wanted.
+          const result = await said.catch((e: unknown) => { if ((e as { code?: string }).code === 'menu') return null; throw e })
+          return result && result.error !== 'menu' ? result : builder.world({ action: 'create', mode: 'creative' }, ctx, false)
         })
       }),
       describe: ({ command, purpose }) => `ماينكرافت: ${purpose?.trim() || command}`
+    },
+    {
+      ...implement('minecraft.go', { assess: onServer, run: guarded((args, ctx) => builder.go(args, ctx, approved())) }),
+      describe: ({ to, blocks }: ToolArgs<'minecraft.go'>) => `أطير ${GOING[to]}${blocks && !/^(open|build|surface)$/.test(to) ? ` ${blocks} مكعباً` : ''} في ماينكرافت`
     },
     implement('minecraft.play', { run: guarded((_, ctx) => builder.play(ctx)) }),
     {

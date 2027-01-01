@@ -8,7 +8,7 @@ import * as L from './lexicon'
 import { Lexicon, type Lemma } from './lexicon'
 import { parseNumber, type Token } from './normalize'
 
-export interface MinecraftCommand { tool: 'minecraft.build' | 'minecraft.change' | 'minecraft.undo' | 'minecraft.command' | 'minecraft.world' | 'minecraft.play'; args: Record<string, unknown>; lemma: Lemma; openEnded?: boolean }
+export interface MinecraftCommand { tool: 'minecraft.build' | 'minecraft.change' | 'minecraft.undo' | 'minecraft.command' | 'minecraft.world' | 'minecraft.play' | 'minecraft.go'; args: Record<string, unknown>; lemma: Lemma; openEnded?: boolean }
 
 const PROGRAM = /^(minecraft|tlauncher|prismlauncher|multimc|polymc|atlauncher|sklauncher|lunar ?client|badlion ?client|curseforge|modrinth)/i
 /** "process — title". A web page about the game is not the game. */
@@ -84,6 +84,19 @@ const HALT = /^(وقف|وقفي|اوقف|بطل|stop)$/
 const RAISE = /^(علي|عليه|عليها)$/
 const LENGTHEN = /^(طوله|طولها|علي|ارفعه|ارفعها)$/
 const DRAW = /^(ارسم|ارسمي|ارسملي|ارسمي لي|draw)$/
+/** Orders to move. "اطلع" and "ارجع" alone could as well mean leaving, so they need a direction or a place. */
+const MOVING = /^(طير|طيري|طيرلي|طيرني|طيرنا|حلق|روح|روحي|وديني|ودينا|خذني|خدني|خذنا|امشي|امش|مشيني|اركض|اطلع|اطلعي|طلعني|انزل|انزلي|نزلني|تقدم|ارجع|ارجعي|رجعني|تحرك|انتقل|انقلني|اصعد|fly|go|move|walk|take)$/
+const FLYING = /^(طير|طيري|طيرلي|طيرني|طيرنا|حلق|fly)$/
+const WALKING = /^(امشي|امش|مشيني|اركض|تقدم|walk)$/
+type Way = 'open' | 'build' | 'surface' | 'up' | 'down' | 'forward' | 'back' | 'left' | 'right'
+const WAYS = new Lexicon<Way>([
+  ['open', 'مكان فاضي|مكان مفتوح|مكان واسع|مكان خالي|مكان فارغ|مكان كبير|مكان مسطح|مكان نظيف|مكان حلو|مكان تاني|مكان ثاني|محل فاضي|محل واسع|منطقة فاضية|منطقة مفتوحة|منطقة واسعة|منطقة فارغة|أرض فاضية|أرض واسعة|أرض فارغة|أرض مفتوحة|أرض خالية|سهل|سهول|صحراء|صحرا|empty place|open place|empty area|open area|open field|plains'],
+  ['surface', 'أرض|سطح|سطح الأرض|ground|surface'],
+  ['up', 'فوق|أعلى|لفوق|up|higher'], ['down', 'تحت|أسفل|لتحت|down|lower'], ['forward', 'قدام|لقدام|أمام|الأمام|forward|ahead'], ['back', 'ورا|لورا|وراء|خلف|الخلف|back|backwards'],
+  ['left', 'يسار|شمال|اليسار|الشمال|left'], ['right', 'يمين|اليمين|right']
+])
+const STEPS = new Lexicon<true>([[true, 'بلوك|بلوكات|مكعب|مكعبات|خطوة|خطوات|متر|أمتار|blocks|block|steps']])
+const SINGLE = new Lexicon<true>([[true, 'سنجل بلاير|سنقل بلاير|سينجل بلاير|سنجل|لعب فردي|لاعب واحد|لعب لحالي|single player|singleplayer']])
 const TURN_ME = /^(خليني|حولني|صيرني|اعملني|سويني)$/
 
 export interface MinecraftHead { lemma: Lemma | null; pronoun: boolean; want: boolean }
@@ -126,7 +139,19 @@ export function minecraft(t: readonly Token[], from: number, end: number, head: 
   // Said about cheats after the end of what looks like a whole sentence: "عالم كرييتف | بدون غش".
   if (WITHOUT.test(t[end]?.n ?? '') && CHEATS.match(t, end + 1)) return null
 
-  return world(w, head, verb, own) ?? play(w, head, verb, named, inGame, own) ?? sky(w, head, own) ?? goOn(w, own) ?? take(w, head) ?? change(w, head, own, t, from) ?? build(w, head, verb)
+  // "ابنِ لي بيتاً بمكان مفتوح": first there, then the building.
+  if (lemma === 'make' || (head.want && !lemma)) {
+    const at = words.findIndex((_, i) => WAYS.match(words, i)?.value === 'open')
+    if (at >= 0) {
+      const rest = [...words.slice(0, at), ...words.slice(at + WAYS.match(words, at)!.len)]
+      while (/^(في|ب|علي|ع|in|on|at)$/.test(rest[at - 1]?.n ?? '')) rest.splice(at - 1, 1)
+      const left = new Words(rest, text)
+      const built = left.done || (left.take(BUILDING) && left.done) ? [{ tool: 'minecraft.build' as const, args: { design: 'house' }, lemma: 'make' as const, openEnded: true }] : build(new Words(rest, text), head, verb)
+      return built && [{ tool: 'minecraft.go', args: { to: 'open' }, lemma: 'move', openEnded: true }, ...built]
+    }
+  }
+
+  return world(w, head, verb, own) ?? play(w, head, verb, named, inGame, own) ?? sky(w, head, own) ?? going(w, head, verb, own) ?? goOn(w, own) ?? take(w, head) ?? change(w, head, own, t, from) ?? build(w, head, verb)
 }
 
 const UNREAL: Partial<Record<MinecraftCommand['tool'], [tool: 'unreal.build' | 'unreal.rebuild' | 'unreal.undo', allowed: RegExp]>> = {
@@ -219,6 +244,14 @@ function world(w: Words, head: MinecraftHead, verb: string, own: Own): Minecraft
     }
     return out && w.done ? [{ tool: 'minecraft.world', args: { action: 'leave' }, lemma }] : back()
   }
+  // "سوّي single player": into the world that was played last.
+  if (w.has(SINGLE) && (head.lemma || ENTERING.test(verb) || head.want)) {
+    own(ENTERING)
+    w.skip()
+    w.take(MODE_WORD)
+    if (w.take(SINGLE) && w.done) return [{ tool: 'minecraft.world', args: { action: 'open' }, lemma }]
+    return back()
+  }
   if (!w.has(WORLD)) return back()
   own(ENTERING)
   const making = head.lemma === 'make' || (!head.lemma && head.want)
@@ -268,7 +301,7 @@ function sky(w: Words, head: MinecraftHead, own: Own): MinecraftCommand[] | null
   const say = ([command, purpose]: [string, string]): MinecraftCommand[] => [{ tool: 'minecraft.command', args: { command, purpose }, lemma: head.lemma ?? 'set' }]
   if (own(HALT)) { if (w.take(RAIN) && w.done) return say(['weather clear', 'وقفت المطر']); w.i = start; return null }
   const me = own(TURN_ME)
-  if (me || head.lemma === 'set' || head.lemma === 'change' || head.lemma === 'go' || !head.lemma) {
+  if (me || head.lemma === 'make' || head.lemma === 'open' || head.lemma === 'set' || head.lemma === 'change' || head.lemma === 'go' || !head.lemma) {
     w.skip()
     const about = !!w.take(SKY)
     w.skip()
@@ -281,6 +314,29 @@ function sky(w: Words, head: MinecraftHead, own: Own): MinecraftCommand[] | null
   }
   w.i = start
   return null
+}
+
+function going(w: Words, head: MinecraftHead, verb: string, own: Own): MinecraftCommand[] | null {
+  const start = w.i
+  if (!own(MOVING)) return null
+  let to: Way | null = null
+  let blocks: number | undefined
+  for (;;) {
+    if (w.done) break
+    const way = w.take(WAYS)
+    if (way) { if (to) { w.i = start; return null } to = way.value; continue }
+    if (!to && (w.take(BUILDING) ?? w.take(DESIGN))) { to = 'build'; continue }
+    const n = parseNumber(w.t, w.i)
+    if (n && Number.isInteger(n.value) && n.value > 0 && n.value <= 500) { blocks = n.value; w.i += n.len; w.take(STEPS); continue }
+    if (w.take(L.DEGREE)) continue
+    w.i = start
+    return null
+  }
+  // "طير" alone may still go on with "لمكان فاضي", "لقدام" with "عشرين خطوة".
+  const alone = !to || (!blocks && /^(?:up|down|forward|back|left|right)$/.test(to))
+  to ??= FLYING.test(verb) ? 'up' : WALKING.test(verb) ? 'forward' : null
+  if (!to) { w.i = start; return null }
+  return [{ tool: 'minecraft.go', args: { to, ...(blocks && { blocks }) }, lemma: head.lemma ?? 'move', ...(alone && { openEnded: true }) }]
 }
 
 function goOn(w: Words, own: Own): MinecraftCommand[] | null {

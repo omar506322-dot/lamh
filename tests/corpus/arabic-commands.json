@@ -428,7 +428,7 @@
     {"id":406,"split":"dev","dialect":"palestinian","context":"M","text":"بكرا ببني قلعة","negative":true,"expect":[{"kind":"delegate"}]},
     {"id":407,"split":"dev","dialect":"syrian","context":"M","text":"اليوم الجو مطر","negative":true,"expect":[{"kind":"delegate"}]},
     {"id":408,"split":"dev","dialect":"palestinian","context":"M","text":"الوقت ليل","negative":true,"expect":[{"kind":"delegate"}]},
-    {"id":409,"split":"dev","dialect":"palestinian","context":"M","text":"روح على البيت","negative":true,"expect":[{"kind":"delegate"}]},
+    {"id":409,"split":"dev","dialect":"palestinian","context":"M","text":"روح على البيت","negative":false,"expect":[{"kind":"action","tool":"minecraft.go","args":{"to":"build"}}]},
     {"id":410,"split":"dev","dialect":"palestinian","context":"M","text":"شو يعني كرييتف","negative":true,"expect":[{"kind":"delegate"}]},
     {"id":411,"split":"dev","dialect":"palestinian","context":"M","text":"العب لحالك","negative":true,"expect":[{"kind":"delegate"}]},
     {"id":412,"split":"dev","dialect":"palestinian","context":"-","text":"نزلي ماينكرافت","negative":true,"expect":[{"kind":"delegate"}]},

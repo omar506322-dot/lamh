@@ -93,6 +93,7 @@ const MAX_COMMANDS = 3000
 
 const blocksOf = (n: number): string => (n === 1 ? 'مكعباً واحداً' : n === 2 ? 'مكعبين' : n % 100 >= 3 && n % 100 <= 10 ? `${n} مكعبات` : n % 100 >= 11 ? `${n} مكعباً` : `${n} مكعب`)
 
+export interface GoArgs { to: 'open' | 'build' | 'surface' | 'up' | 'down' | 'forward' | 'back' | 'left' | 'right'; blocks?: number | undefined }
 interface Session { window: WindowInfo; edition: Edition; console: Console; world: string; java?: JavaGame }
 
 export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, tick = 1, tell }: BuilderOptions) {
@@ -291,6 +292,79 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
     if (!top) return
     await ask(s.console, `tp @s ${top.x}.5 ${top.y} ${top.z}.5 facing ${Math.round(to.x)} ${Math.round(to.y)} ${Math.round(to.z)}`, 'any', ctx)
     tell('كانت تلة تحجب المكان، فرفعتك فوقها لترى البناء.')
+  }
+
+  /** The nearest plain, as the game itself knows it; null where it cannot tell. */
+  async function plains(s: Session, ctx: ToolContext): Promise<{ x: number; z: number } | null> {
+    const modern = s.edition === 'bedrock' || atLeast(s.java!.number, [1, 19, 0])
+    for (const biome of ['plains', 'desert']) {
+      const command = s.edition === 'bedrock' ? `locate biome ${biome}` : modern ? `locate biome minecraft:${biome}` : `locatebiome minecraft:${biome}`
+      const text = s.edition === 'bedrock' ? (await link.command(command, ctx.signal))?.statusMessage ?? '' : (await ask(s.console, command, 'any', ctx))?.text ?? ''
+      // "… is at [120, ~, -340] (361 blocks away)", and without brackets in Bedrock.
+      const at = /(-?\d+)\s*[,،]\s*(?:(?:-?\d+|~|\(y\?\))\s*[,،]\s*)(-?\d+)/.exec(text)
+      if (at) return { x: Number(at[1]), z: Number(at[2]) }
+    }
+    return null
+  }
+  /** Carries the player there in steps that can be watched, then lets them hover. */
+  async function go({ to, blocks }: GoArgs, ctx: ToolContext, approved: boolean): Promise<ToolResult> {
+    const s = await enter(ctx, approved)
+    const tpOnly = async (command: string): Promise<void> => { const a = await ask(s.console, command, 'any', ctx); if (s.console.confirms) heard(a, s) }
+    await tpOnly('gamemode creative')
+    const step = blocks ?? (to === 'up' ? 20 : to === 'down' ? 10 : 30)
+    const local = { up: `~ ~${step} ~`, down: `~ ~-${step} ~`, forward: `^ ^ ^${step}`, back: `^ ^ ^-${step}`, left: `^${step} ^ ^`, right: `^-${step} ^ ^` }
+    if (to in local) {
+      await tpOnly(`tp @s ${local[to as keyof typeof local]}`)
+      if (to !== 'down') await hover(s, ctx)
+      return done(`${{ up: 'ارتفعت بك', down: 'نزلت بك', forward: 'تقدّمت بك', back: 'رجعت بك', left: 'انتقلت بك يساراً', right: 'انتقلت بك يميناً' }[to as keyof typeof local]} ${blocksOf(step)}.`, s.console.confirms)
+    }
+    if (!s.console.confirms) {
+      // Nothing can be asked here: high up everything is open, and the game itself finds the ground again.
+      await tpOnly(to === 'surface' ? 'spreadplayers ~ ~ 0 2 @s' : 'tp @s ~ ~45 ~')
+      await hover(s, ctx)
+      return done(to === 'surface' ? 'أعدتك إلى السطح.' : 'رفعتك عالياً فوق مكان مفتوح.', false)
+    }
+    const me = await stand(s, ctx)
+    const home = to === 'build' ? builds.findLast((b) => b.site && !b.site.anchor && b.world === s.world && b.placed.size) : undefined
+    if (to === 'build' && !home) return no('لا يوجد لي بناء في هذا العالم لآخذك إليه.', 'no build')
+    let goal = { x: me.x, z: me.z }
+    if (home) goal = { x: home.site!.x, z: home.site!.z + 14 }
+    else if (to === 'open') {
+      const found = await plains(s, ctx)
+      const far = found ? Math.hypot(found.x - me.x, found.z - me.z) : 0
+      // Already on it, or nothing known: a good way further on, in the direction the player looks.
+      const yaw = (me.yaw * Math.PI) / 180
+      goal = found && far > 40 && far < 6000 ? found : { x: me.x - Math.sin(yaw) * 80, z: me.z + Math.cos(yaw) * 80 }
+    }
+    const up = Math.max(me.y + 12, 110)
+    const way = Math.hypot(goal.x - me.x, goal.z - me.z)
+    const hops = way < 4 ? 0 : Math.min(6, Math.max(3, Math.ceil(way / 60)))
+    for (let i = 1; i <= hops; i++) {
+      const part = i / hops
+      const [x, z] = [me.x + (goal.x - me.x) * part, me.z + (goal.z - me.z) * part]
+      const [ax, az] = [me.x + (goal.x - me.x) * (part + 1), me.z + (goal.z - me.z) * (part + 1)]
+      await tpOnly(`tp @s ${Math.round(x)} ${Math.round(up)} ${Math.round(z)} facing ${Math.round(ax)} ${Math.round(up - 30)} ${Math.round(az)}`)
+      if (i === 1) await hover(s, ctx)
+    }
+    const [x, z] = [Math.round(goal.x), Math.round(goal.z)]
+    let floor: number | null = null
+    // A place that was never visited needs a moment until the game has made it.
+    for (let i = 0; i < 6 && floor === null; i++) {
+      try { floor = await ground(s, x, Math.floor(s.edition === 'bedrock' ? me.y : up), z, ctx) } catch (e) { if (!(e instanceof Trouble)) throw e }
+      if (floor === null) await pause(400 * tick, ctx.signal)
+    }
+    const height = (floor ?? Math.floor(me.y)) + (to === 'surface' ? 0 : 8)
+    await tpOnly(`tp @s ${x} ${height} ${z} facing ${x} ${height - 5} ${z - 20}`)
+    if (to !== 'surface') await hover(s, ctx)
+    return done(home ? 'وصلت بك إلى البناء.' : to === 'surface' ? 'أعدتك إلى السطح.' : 'طرت بك إلى مكان مفتوح وخالٍ.', true, { x, y: height, z })
+  }
+  /** Two quick presses of the space bar fly in creative. Where the game tells, it is asked first: twice more would end it. */
+  async function hover(s: Session, ctx: ToolContext): Promise<void> {
+    if (s.edition === 'java') {
+      const a = await ask(s.console, 'data get entity @s abilities.flying', 'any', ctx)
+      if (/\b1b\b/.test(a?.text ?? '')) return
+    }
+    for (let i = 0; i < 2; i++) { await host.call('input.hotkey', { epoch: ctx.epoch, keys: ['space'] }, { signal: ctx.signal }); await pause(70, ctx.signal) }
   }
 
   // ── The work ──
@@ -631,6 +705,7 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
       return fine ? done(what, true, { answer: answer.text }) : no('لم تقبل ماينكرافت هذا الأمر.', answer.text)
     }),
 
+    go: (args: GoArgs, ctx: ToolContext, approved: boolean) => honest(() => go(args, ctx, approved)),
     play: (ctx: ToolContext) => honest(() => play(ctx)),
     world: (args: WorldArgs, ctx: ToolContext, approved: boolean) => honest(() => world(args, ctx, approved)),
     /** A saved world of an older version is rewritten by the game when it is opened: the user has to know that before. */

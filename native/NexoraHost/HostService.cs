@@ -198,6 +198,7 @@ sealed class HostService
                 break;
             case "ui.find": Read(id, cancel => new { elements = _uia.Find(OptWindow(a), a.OptString("name"), a.OptString("role"), a.Int("limit", 20, 1, 200), cancel) }); break;
             case "ui.get": Read(id, _ => new { element = _uia.Get(a.String("elementId")) }); break;
+            case "windows.parts": Read(id, _ => new { parts = _windows.Parts(a.String("windowId")) }); break;
             case "screen.capture": Read(id, _ => Capture(a)); break;
             case "screen.ocr": Read(id, _ => Recognise(a)); break;
             case "screen.watch":
@@ -215,6 +216,7 @@ sealed class HostService
                     return blockedBy is null ? new { closed } : new { closed, blockedBy, open };
                 });
                 break;
+            case "windows.command": Mutate(id, a, t => new { ok = _windows.Command(t, a.String("windowId"), a.Int("command", 0, 1, 0xEFFF)) }); break;
             case "windows.setState": Mutate(id, a, t => new { ok = _windows.SetState(t, a.String("windowId"), a.String("state")) }); break;
             case "ui.act": Mutate(id, a, t => { _cursor.Show(); return _uia.Act(t, a.String("elementId"), a.String("action"), a.OptString("value"), _windows, _input); }); break;
             case "input.move": Mutate(id, a, t => { _cursor.Show(); _input.Move(t, a.Coordinate("x"), a.Coordinate("y")); return Ok; }); break;

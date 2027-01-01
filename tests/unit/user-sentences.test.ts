@@ -1,0 +1,96 @@
+/** What the user said to LAMH 0.3.0 and what it did not do, word for word. Each line is heard growing, as the recogniser sends it. */
+import { describe, expect, it } from 'vitest'
+import { catalog } from '@shared/tool-catalog'
+import type { LiveIntent } from '@shared/contracts'
+import { addressee } from '../../src/main/nlu/address'
+import { createLiveIntentEngine } from '../../src/main/nlu'
+import { readSaving } from '../../src/main/conversation'
+import { tokenize } from '../../src/main/nlu/normalize'
+
+const GAME = 'javaw — Minecraft* Forge 26.3 - Singleplayer'
+const POLY = 'Polyboard_ — PolyBoard 7.09a – Pro-PP Version'
+const FORM = 'Polyboard_ — New Cabinet'
+const BLENDER = 'blender — (Unsaved) - Blender 5.3.1'
+const CHROME = 'chrome — YouTube'
+
+/** Each action with the number of words that had been said when it started. */
+function hear(app: string, text: string): { all: LiveIntent[]; done: string[]; at: number[]; words: number } {
+  let clock = 0
+  const engine = createLiveIntentEngine({ now: () => (clock += 130), hasTool: (n) => n in catalog })
+  engine.setContext({ activeApp: app })
+  const words = text.split(' ')
+  const steps = [...words.map((_, i) => engine.onPartial('u', words.slice(0, i + 1).join(' '))), engine.onFinal('u', text)]
+  const found = steps.flatMap((intents, i) => intents.flatMap((k) => (k.kind === 'action' ? [{ i: i + 1, text: `${k.tool} ${JSON.stringify(k.args)}` }] : [])))
+  return { all: steps.flat(), done: found.map((f) => f.text), at: found.map((f) => f.i), words: words.length }
+}
+
+it.each([
+  [CHROME, 'افتح بولي بورد لا سكره', ['app.open {"name":"PolyBoard"}', 'app.close {"name":"PolyBoard"}']],
+  [CHROME, 'افتح بولي بورد وسكره', ['app.open {"name":"PolyBoard"}', 'app.close {"name":"PolyBoard"}']],
+  [CHROME, 'سكر كله', ['app.close {"name":"all"}']],
+  [CHROME, 'افتح الريل انجن', ['unreal.open {}']],
+  [CHROME, 'كبّر الصوت', ['input.hotkey {"keys":["volumeup"],"times":6}']],
+  [CHROME, 'وطي الصوت شوي', ['input.hotkey {"keys":["volumedown"],"times":3}']],
+  [POLY, 'سوي نيو كابينت', ['polyboard.new {}']],
+  [POLY, 'افتح new cabinet', ['polyboard.new {}']],
+  [POLY, 'افتح الخزانة', ['polyboard.new {}']],
+  [CHROME, 'افتح بولي بورد وسوي كابينت جديد', ['app.open {"name":"PolyBoard"}', 'polyboard.new {}']],
+  [FORM, 'سوي أوكي', ['ui.answer {"answer":"ok"}']],
+  [FORM, 'انت بس سوي اوكي', ['ui.answer {"answer":"ok"}']],
+  [FORM, 'خلاص القياسات محطوطة منيح انت بس سوي اوكي', ['ui.answer {"answer":"ok"}']],
+  [FORM, 'أوكي', ['ui.answer {"answer":"ok","ifAsked":true}']],
+  [POLY, 'حط جواتها الرفوف', ['polyboard.add {"part":"shelves"}']],
+  [POLY, 'حط لي جواتها من داخلها ثلاث رفوف', ['polyboard.add {"part":"shelves","count":3}']],
+  [POLY, 'ضيف رفين', ['polyboard.add {"part":"shelves","count":2}']],
+  [POLY, 'ركب لها بابين', ['polyboard.add {"part":"door","count":2}']],
+  [POLY, 'لا تحفظ', ['ui.answer {"answer":"dont_save"}']],
+  [GAME, 'طير لمكان فاضي', ['minecraft.go {"to":"open"}']],
+  [GAME, 'روح لمكان مفتوح', ['minecraft.go {"to":"open"}']],
+  [GAME, 'طير', ['minecraft.go {"to":"up"}']],
+  [GAME, 'انزل على الأرض', ['minecraft.go {"to":"surface"}']],
+  [GAME, 'امشي لقدام عشرين خطوة', ['minecraft.go {"to":"forward","blocks":20}']],
+  [GAME, 'ابني لي بمكان مفتوح', ['minecraft.go {"to":"open"}', 'minecraft.build {"design":"house"}']],
+  [GAME, 'ابني لي بيت بمكان فاضي', ['minecraft.go {"to":"open"}', 'minecraft.build {"design":"cottage"}']],
+  [GAME, 'سوي single player', ['minecraft.world {"action":"open"}']],
+  ['java — TLauncher 2.9391', 'ادخل عالم', ['minecraft.world {"action":"open"}']],
+  [BLENDER, 'سوي لي مجسم إنسان واقعي', ['blender.create_human {}']],
+  [BLENDER, 'اعمل رجل واقعي', ['blender.create_human {"gender":"male"}']]
+])('%s «%s»', (app, text, wanted) => {
+  const { all, done } = hear(app, text)
+  expect(done).toEqual(wanted)
+  expect(all.filter((k) => k.kind === 'delegate' || (k.kind === 'amend' && k.target === 'retract'))).toEqual([])
+})
+
+it('opening, flying and cabinets start before the sentence is over', () => {
+  expect(hear(CHROME, 'افتح بولي بورد لا سكره').at[0]).toBe(3)
+  for (const [app, text] of [[GAME, 'طير لمكان فاضي'], [POLY, 'حط جواتها الرفوف'], [POLY, 'سوي نيو كابينت']] as const) {
+    const { at, words } = hear(app, text)
+    expect(at[0], text).toBeLessThanOrEqual(words)
+  }
+})
+
+it('closing does not wait for the end when the words stay the same for a moment', () => {
+  let clock = 0
+  const engine = createLiveIntentEngine({ now: () => clock, hasTool: (n) => n in catalog })
+  const closes = (): number => { const got = engine.onPartial('u', 'سكر بولي بورد'); return got.filter((k) => k.kind === 'action').length }
+  expect(closes()).toBe(0)
+  clock += 260
+  expect(closes()).toBe(1)
+})
+
+describe('what must not be taken for an order', () => {
+  it.each([[POLY, 'شايف الخزانة؟'], [POLY, 'الباب مفتوح'], [POLY, 'لا تحط رفوف'], [GAME, 'لا تطير'], [GAME, 'كنت طاير لمكان فاضي'], [FORM, 'لا تسوي أوكي'], [CHROME, 'حط جواتها الرفوف'], [CHROME, 'طير لمكان فاضي'], [CHROME, 'لا تسكره'], [CHROME, 'ممتاز'], [CHROME, 'لا لا مش هيك']])('%s «%s»', (app, text) => {
+    expect(hear(app, text).done).toEqual([])
+  })
+  it('praise starts nothing, also right after something was done', () => {
+    for (const text of ['ممتاز', 'نعم', 'تمام شكراً', 'أوكي']) expect(addressee(text, { followUp: true }).addressed, text).toBe(false)
+    expect(addressee('نعم', { asked: true }).addressed).toBe(true)
+  })
+})
+
+it('the question about saving is answered the way people answer it', () => {
+  const answer = (s: string) => readSaving(tokenize(s))
+  expect(['احفظ', 'نعم', 'آه احفظه', 'save'].map(answer)).toEqual(['save', 'save', 'save', 'save'])
+  expect(['لا تحفظ', 'لا', 'لا لا تحفظ', 'بدون حفظ'].map(answer)).toEqual(['dont_save', 'dont_save', 'dont_save', 'dont_save'])
+  expect(['إلغاء', 'شو رأيك بالخزانة', 'افتح كروم'].map(answer)).toEqual(['cancel', null, null])
+})

@@ -82,7 +82,7 @@ describe('the session of 31 December, as it should have gone', () => {
   })
 
   it.each(['اضغط على Cancel', 'اكبس إلغاء', 'كبس كنسل'])('«%s» presses the button and stops nothing', async (line) => {
-    expect((await session().hear(line, { app: DIALOG })).ran).toEqual(['ui.act {"action":"invoke","label":"Cancel"}'])
+    expect((await session().hear(line, { app: DIALOG })).ran).toEqual(['ui.answer {"answer":"cancel"}'])
   })
   it.each(['كنسل', 'وقف', 'اضغط وقف'])('«%s» still stops and presses nothing', async (line) => {
     expect((await session().hear(line, { app: DIALOG })).ran).toEqual([])

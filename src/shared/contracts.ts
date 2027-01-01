@@ -306,6 +306,8 @@ export interface WindowInfo {
   /** A dialog of the same program is open, so this window takes no input. */
   blocked?: boolean
 }
+export interface WindowPart { id: number; class: string; text: string; bounds: Rect; enabled: boolean; /** Number of the control it lies in. */ parent: number }
+
 export interface UiNode {
   elementId: string
   role: string
@@ -335,6 +337,10 @@ export interface HostMethods {
   'windows.focus': [{ epoch: number; windowId: string }, { focused: boolean }]
   'windows.close': [{ epoch: number; windowId: string }, { closed: boolean; blockedBy?: string; open?: boolean }]
   'windows.setState': [{ epoch: number; windowId: string; state: 'minimize' | 'maximize' | 'restore' }, { ok: boolean }]
+  /** The controls of a classic window, with the numbers its program gave them. */
+  'windows.parts': [{ windowId: string }, { parts: WindowPart[] }]
+  /** Chooses a menu entry by its number. ok: false when a dialog is in the way. */
+  'windows.command': [{ epoch: number; windowId: string; command: number }, { ok: boolean }]
   'windows.waitFor': [{ processName?: string; titleContains?: string; timeoutMs: number }, { window: WindowInfo | null }]
   'ui.tree': [{ windowId: string; maxDepth?: number; maxNodes?: number }, { root: UiNode; truncated: boolean }]
   'ui.find': [{ windowId?: string; name?: string; role?: string; limit?: number }, { elements: UiNode[] }]
@@ -430,7 +436,7 @@ export type Settings = z.infer<typeof settingsSchema>
 
 /** The free local engines, fetched in this order and only when needed. */
 /** sharp: the large model for hearing, fetched last and only for a graphics card that has the room. */
-export type RuntimeGroup = 'hearing' | 'speech' | 'brain' | 'sharp'
+export type RuntimeGroup = 'hearing' | 'speech' | 'brain' | 'sharp' | 'people'
 
 export interface BusEvents {
   state: { state: AssistantState; detail?: string; at: number }

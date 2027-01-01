@@ -138,6 +138,18 @@ public class LogicTests
         Assert.Throws<RpcException>(() => a.String("missing"));
     }
 
+    [Theory]
+    [InlineData("chrome", true)]
+    [InlineData("vlc", true)]
+    [InlineData("Spotify", true)]
+    [InlineData("javaw", false)]
+    [InlineData("Minecraft.Windows", false)]
+    [InlineData("RobloxPlayerBeta", false)]
+    [InlineData("Polyboard_", false)]
+    [InlineData("blender", false)]
+    [InlineData("UnrealEditor", false)]
+    public void OnlyProgramsThatPlayVoicesMakeLamhCareful(string process, bool talks) => Assert.Equal(talks, AudioActivity.CanTalk(process));
+
     [Fact]
     public void WindowTitlesLoseDirectionMarks() => Assert.Equal("نظام NEXORA", Native.StripDirectionMarks("\u202Bنظام NEXORA\u202C"));
 }

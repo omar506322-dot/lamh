@@ -111,6 +111,9 @@ function Notch() {
     return () => ro.disconnect()
   }, [mode])
 
+  // That it listens goes without saying; only what it does is worth a word.
+  const word = state === 'listening' || state === 'idle' ? '' : t.states[state]
+
   const setKeyboard = (on: boolean) => {
     setTyping(on)
     api.notch.focus(on)
@@ -121,7 +124,7 @@ function Notch() {
       <canvas ref={canvas} aria-hidden />
       <div ref={body} className="body" data-state={state}>
         <div ref={content} key={mode} className={`content ${mode}`} style={{ width: WIDTH[mode] }}>
-          {(mode === 'rest' || mode === 'ready') && <Head label={mode === 'ready' ? (offline ? t.offline : session.muted ? t.muted : t.states[state]) : ''} />}
+          {(mode === 'rest' || mode === 'ready') && <Head label={mode === 'ready' ? (offline ? t.offline : session.muted ? t.muted : word) : ''} />}
           {mode === 'preparing' && <Preparing install={install} />}
           {mode === 'notice' && <p className="reply" role="alert" dir="auto">{notice}</p>}
           {mode === 'update' && (offered ? <Update onLater={() => setLater(update.version)} /> : <p className="reply">{t.updated} <bdi>{updatedTo}</bdi></p>)}
@@ -142,7 +145,7 @@ function Notch() {
           )}
           {mode === 'open' && (
             <>
-              <Head label={offline ? t.offline : t.states[state]} />
+              <Head label={offline ? t.offline : word} />
               {partial ? <p className="said" dir="auto">{partial}</p> : reply ? <p className="reply" dir="auto">{reply.text}</p> : notice ? <p className="reply" dir="auto">{notice}</p> : session.starting ? null : <p className="reply">{session.active ? t.hearing : t.asleep}</p>}
               {(session.starting || fetching(install, 'speech') || fetching(install, 'brain')) && <Preparing install={install} />}
               <Cards cards={cards} />

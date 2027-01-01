@@ -18,7 +18,7 @@ import { createRegistry } from '../../src/main/tools/registry'
 import { StandInWorld, standInHost, type StandInOptions } from '../live/minecraft-standin'
 
 const GAME = 'javaw — Minecraft* Forge 26.3'
-const engineIn = (activeApp: string | null) => { const e = createLiveIntentEngine({ now: () => 0, hasTool: (n) => n in catalog }); e.setContext({ activeApp }); return e }
+const engineIn = (activeApp: string | null) => { let clock = 0; const e = createLiveIntentEngine({ now: () => (clock += 300), hasTool: (n) => n in catalog }); e.setContext({ activeApp }); return e }
 /** Every word is a new partial, as the recogniser sends them. */
 function speak(e: ReturnType<typeof engineIn>, id: string, text: string): LiveIntent[][] {
   const words = text.split(' ')
@@ -28,9 +28,11 @@ const tools = (intents: LiveIntent[]): string[] => intents.flatMap((i) => (i.kin
 
 describe('starting while the user speaks', () => {
   it('a build begins before the sentence is over, and the rest corrects it', () => {
-    const steps = speak(engineIn(GAME), 'u', 'ابني لي بيت كبير من خشب')
-    expect(tools(steps[2]!)).toEqual(['minecraft.build'])
-    const later = steps.slice(3).flat()
+    const engine = engineIn(GAME)
+    expect(tools(engine.onPartial('u', 'ابني لي بيت'))).toEqual([])
+    // "بيت" may still go on with "بمكان فاضي"; the same words a moment later are enough.
+    expect(tools(engine.onPartial('u', 'ابني لي بيت'))).toEqual(['minecraft.build'])
+    const later = speak(engine, 'u', 'ابني لي بيت كبير من خشب').slice(3).flat()
     expect(tools(later)).toEqual([])
     expect(later.filter((i) => i.kind === 'amend').map((i) => i.kind === 'amend' && i.patch)).toEqual([{ size: 'large' }, { walls: 'oak' }])
   })
@@ -77,6 +79,7 @@ describe('spoken and built', () => {
     const queue: LiveIntent[] = []
     const hear = (intents: LiveIntent[]): void => { for (const i of intents) { bus.emit('intent', i); if (i.kind === 'action') { if (jobs.length) queue.push(i); else jobs.push(start(i)) } } }
     const start = (i: LiveIntent): Promise<ToolResult> => { if (i.kind !== 'action') throw new Error('no action'); const spec = specs.find((s) => s.name === i.tool)!; return spec.run(spec.input.parse(i.args), ctx) }
+    hear(engine.onPartial('u1', 'ابني بيت'))
     hear(engine.onPartial('u1', 'ابني بيت'))
     expect(await jobs[0]).toMatchObject({ ok: true, verified: true })
     for (const i of queue) expect(await start(i)).toMatchObject({ ok: true, verified: true })

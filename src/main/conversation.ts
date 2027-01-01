@@ -62,7 +62,7 @@ const NEWS_TTL_MS = 12_000
 const MAX_TURNS = 12
 
 interface Turn { controller: AbortController; taskId?: string }
-interface Question { tool: string; args: Record<string, unknown>; meant: string; at: number }
+interface Question { tool: string; args: Record<string, unknown>; at: number; /** "احفظ التغييرات؟": yes saves, no does not. */ saving?: boolean }
 
 /** Text that arrives in pieces, as a stream the speaker can start on immediately. */
 function pipe(): { push(s: string): void; end(): void; stream: AsyncIterable<string> } {
@@ -82,6 +82,18 @@ function pipe(): { push(s: string): void; end(): void; stream: AsyncIterable<str
       }
     }
   }
+}
+
+/** The answer to "save the changes?": احفظ، لا تحفظ، إلغاء, or a plain yes or no. */
+export function readSaving(tokens: ReturnType<typeof tokenize>): 'save' | 'dont_save' | 'cancel' | null {
+  const words = tokens.filter((t) => !t.punct).map((t) => t.n)
+  if (!words.length || words.length > 6) return null
+  const line = ` ${words.join(' ')} `
+  if (/ (?:لا|ما|بدون|بلا|من غير|عدم) (?:ت|ال)?(?:احفظ|حفظ|تحفظ|حفظه|تحفظه|تحفظها|سيف)\S* /.test(line) || / (?:dont|don't) save /.test(line)) return 'dont_save'
+  if (/ (?:الغاء?|الغي|كنسل|cancel) /.test(line)) return 'cancel'
+  if (/ (?:و|ف)?(?:احفظ|حفظ|خزن|سيف|save)(?:ه|ها|لي|هم)? /.test(line)) return 'save'
+  const yes = readApproval(tokens)
+  return yes === null ? null : yes ? 'save' : 'dont_save'
 }
 
 /** What a model gets to see of a result: bounded, without pictures. */
@@ -152,13 +164,23 @@ export function createConversation({ bus, engine, orchestrator, registry, brain,
   /** A plain yes or no to "قصدك PolyBoard؟". Everything else leaves the question open until it is out of date. */
   function answered(id: string, text: string): boolean {
     if (!question || waiting.size) return false
-    const { tool, args, meant, at } = question
+    const { tool, args, at, saving } = question
     if (now() - at > ASKED_MS) { question = null; return false }
-    const yes = readApproval(tokenize(text))
+    const tokens = tokenize(text)
+    if (saving) {
+      const answer = readSaving(tokens)
+      if (!answer) return false
+      question = null
+      askedAt = -Infinity
+      void orchestrator.run({ tool: 'ui.answer', args: { answer }, origin: isTyped(id) ? 'text' : 'voice' })
+      return true
+    }
+    // "هل أغلقه كله؟" — "سكر كله".
+    const yes = tool === 'app.close' && tokens.some((t) => /^(?:كله|كلها|كلهم|الكل)$/.test(t.n)) && !tokens.some((t) => /^(?:لا|مش|مو)$/.test(t.n)) ? true : readApproval(tokens)
     if (yes === null) return false
     question = null
     askedAt = -Infinity
-    if (yes) void orchestrator.run({ tool, args: { ...args, name: meant }, origin: isTyped(id) ? 'text' : 'voice' })
+    if (yes) void orchestrator.run({ tool, args, origin: isTyped(id) ? 'text' : 'voice' })
     return true
   }
 
@@ -173,6 +195,8 @@ export function createConversation({ bus, engine, orchestrator, registry, brain,
       // A cloud model hears the same sentence and calls tools itself; only the reflexes stay local.
       if (cloud() && !isTyped(id) && intent.kind !== 'interrupt' && intent.kind !== 'approval') continue
       // Commands are strict enough by themselves; what is left for the brain may be a video or somebody else in the room.
+      // A lone "أوكي" out of a video presses nothing.
+      if (intent.kind === 'action' && intent.tool === 'ui.answer' && intent.args.ifAsked && !isTyped(id) && (pcSound?.() ?? 0) > 0.02) { ours = false; continue }
       if (intent.kind === 'delegate' && !isTyped(id) && !meantForUs(text).addressed) { ours = false; continue }
       bus.emit('intent', intent)
       if (!orchestrator.handleIntent(intent)) think(intent as Extract<LiveIntent, { kind: 'delegate' }>)
@@ -246,7 +270,8 @@ export function createConversation({ bus, engine, orchestrator, registry, brain,
       if (!moves) return false
       const results: string[] = []
       for (const move of moves) {
-        const r = await runTool('ui.act', move)
+        const answer = move.action === 'invoke' ? ({ OK: 'ok', Cancel: 'cancel', Apply: 'apply', Next: 'next' } as Record<string, string>)[move.label] : undefined
+        const r = move.label === 'New' && registry.get('polyboard.new') ? await runTool('polyboard.new', {}) : answer && registry.get('ui.answer') ? await runTool('ui.answer', { answer }) : await runTool('ui.act', move)
         if (signal.aborted) return true
         if (!r.ok && needsEyes(r.error)) return false
         results.push(r.summary)
@@ -286,12 +311,18 @@ export function createConversation({ bus, engine, orchestrator, registry, brain,
     const newest = [...latest.values()].filter((t) => t.status !== 'cancelled').sort((a, b) => b.updatedAt - a.updatedAt)[0] ?? null
     engine.setContext({ activeTask: newest })
     for (const s of task.steps) {
-      const meant = (s.result?.data as { meant?: unknown } | undefined)?.meant
+      const { meant, again } = (s.result?.data ?? {}) as { meant?: unknown; again?: Record<string, unknown> }
+      if (s.tool === 'app.close' && s.result?.error === 'blocked' && (s.result.data as { blockedBy?: unknown } | undefined)?.blockedBy && !asked.has(s.id) && registry.get('ui.answer')) {
+        asked.add(s.id)
+        question = { tool: 'ui.answer', args: {}, saving: true, at: now() }
+        askedAt = now()
+        continue
+      }
       if (s.result?.error !== 'did you mean' || typeof meant !== 'string' || asked.has(s.id)) continue
       asked.add(s.id)
       // A cloud model hears the answer itself and calls again.
       if (cloudTask?.id === task.id) continue
-      question = { tool: s.tool, args: (s.args ?? {}) as Record<string, unknown>, meant, at: now() }
+      question = { tool: s.tool, args: { ...((s.args ?? {}) as Record<string, unknown>), ...(again ?? { name: meant }) }, at: now() }
       askedAt = now()
     }
     if (task.steps.some((s) => s.status === 'done')) actedAt = now()

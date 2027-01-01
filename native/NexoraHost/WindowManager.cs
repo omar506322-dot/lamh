@@ -201,6 +201,35 @@ sealed class WindowManager
         return (false, IsHungAppWindow(hwnd) ? "not responding" : uia.InWindowDialog(hwnd), false);
     }
 
+    /// <summary>
+    /// The controls of a classic window with the numbers its program gave them. They are the same in every language and are there
+    /// at once, where the accessibility tree of the same window can take seconds.
+    /// </summary>
+    public List<WindowPart> Parts(string windowId)
+    {
+        var found = new List<WindowPart>();
+        EnumChildWindows(Resolve(windowId), (child, _) =>
+        {
+            if (IsWindowVisible(child))
+            {
+                var parent = GetParent(child);
+                found.Add(new WindowPart(GetDlgCtrlID(child), ClassName(child), WindowText(child), VisibleBounds(child), IsWindowEnabled(child), parent == 0 ? 0 : GetDlgCtrlID(parent)));
+            }
+            return found.Count < 400;
+        }, 0);
+        return found;
+    }
+
+    /// <summary>What choosing a menu entry does, without the menu. A program ignores an entry that is greyed out. False: a dialog is in the way.</summary>
+    public bool Command(Gate.Ticket ticket, string windowId, int command)
+    {
+        var hwnd = Resolve(windowId);
+        InputInjector.GuardTarget(hwnd);
+        if (command is < 1 or > 0xDFFF and not (>= 0xE100 and < 0xF000)) throw new RpcException(ErrorCode.InvalidParams, "not a menu command");
+        ticket.Check();
+        return IsWindowEnabled(hwnd) && PostMessageW(hwnd, WM_COMMAND, command, 0);
+    }
+
     static string? Question(nint hwnd) =>
         !IsWindowEnabled(hwnd) && GetWindow(hwnd, GW_ENABLEDPOPUP) is var popup && popup != 0 && popup != hwnd
             ? WindowText(popup) is { Length: > 0 } title ? title : "dialog"

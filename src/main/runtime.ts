@@ -9,11 +9,14 @@ import type { Bus, RuntimeGroup } from '@shared/contracts'
 
 export interface Asset { id: string; group: RuntimeGroup; url: string; sha256: string; bytes: number; extract?: string; file?: string; requires?: 'nvidia' | 'no-nvidia' }
 
-const TRIES = 4
+/** In a row without a single new byte. A connection that breaks every few minutes still gets there. */
+const TRIES = 6
+/** A connection that sends nothing for this long is dead, whatever it says. */
+const STALL_MS = 30_000
 const gb = (n: number): string => (n / 1e9).toFixed(1)
 
 /** Fetches the free local engines, group by group. Same manifest and layout as scripts/fetch-runtime.mjs. */
-export function createRuntimeInstaller(dir: string, bus: Bus, hasNvidia: () => boolean, assets = manifest.assets as Asset[]) {
+export function createRuntimeInstaller(dir: string, bus: Bus, hasNvidia: () => boolean, assets = manifest.assets as Asset[], retryMs = 800) {
   const stamp = (id: string): string => join(dir, '.installed', id)
   const needed = (group: RuntimeGroup): Asset[] => assets.filter((a) => a.group === group && (!a.requires || (a.requires === 'nvidia') === hasNvidia()))
   /** An update of the app may bring a newer engine under the same name: the mark of an older one no longer counts. */
@@ -31,35 +34,43 @@ export function createRuntimeInstaller(dir: string, bus: Bus, hasNvidia: () => b
       received = (await stat(tmp)).size
       for await (const chunk of createReadStream(tmp)) hash.update(chunk as Uint8Array)
     }
-    const res = await fetch(a.url, received ? { headers: { range: `bytes=${received}-` } } : {})
-    if (res.status === 416) return hash.digest('hex') // nothing left to fetch; the fingerprint decides
-    if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`)
-    if (res.status !== 206) {
-      received = 0
-      hash = createHash('sha256')
-    }
-    const total = received + Number(res.headers.get('content-length')) || a.bytes
-    const report = (): void => bus.emit('runtimeInstall', { id: a.id, group: a.group, received, total, phase: 'download' })
-    report()
-    const out = createWriteStream(tmp, { flags: received ? 'a' : 'w' })
-    let failure: Error | undefined
-    out.on('error', (e) => (failure = e))
-    let reported = received
+    const dead = new AbortController()
+    let watch = setTimeout(() => dead.abort(), STALL_MS)
+    const alive = (): void => { clearTimeout(watch); watch = setTimeout(() => dead.abort(), STALL_MS) }
     try {
-      for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
-        if (failure) throw failure
-        hash.update(chunk)
-        received += chunk.length
-        if (!out.write(chunk)) await once(out, 'drain')
-        if (received - reported > 2_000_000) {
-          reported = received
-          report()
-        }
+      const res = await fetch(a.url, { signal: dead.signal, ...(received && { headers: { range: `bytes=${received}-` } }) })
+      if (res.status === 416) return hash.digest('hex') // nothing left to fetch; the fingerprint decides
+      if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`)
+      if (res.status !== 206) {
+        received = 0
+        hash = createHash('sha256')
       }
-    } finally {
-      if (!failure) { out.end(); await once(out, 'close') }
-    }
-    return hash.digest('hex')
+      const total = received + Number(res.headers.get('content-length')) || a.bytes
+      const report = (): void => bus.emit('runtimeInstall', { id: a.id, group: a.group, received, total, phase: 'download' })
+      report()
+      const out = createWriteStream(tmp, { flags: received ? 'a' : 'w' })
+      let failure: Error | undefined
+      out.on('error', (e) => (failure = e))
+      let reported = received
+      try {
+        for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+          if (failure) throw failure
+          alive()
+          hash.update(chunk)
+          received += chunk.length
+          if (!out.write(chunk)) await once(out, 'drain')
+          if (received - reported > 2_000_000) {
+            reported = received
+            report()
+          }
+        }
+      } finally {
+        if (!failure) { out.end(); await once(out, 'close') }
+      }
+      // Cut off without an error: what is here is a beginning, and the next try goes on from it.
+      if (received < total) throw new Error('incomplete')
+      return hash.digest('hex')
+    } finally { clearTimeout(watch) }
   }
 
   async function install(a: Asset): Promise<void> {
@@ -67,12 +78,16 @@ export function createRuntimeInstaller(dir: string, bus: Bus, hasNvidia: () => b
     const tmp = partial(a)
     await mkdir(dirname(tmp), { recursive: true })
     let got = ''
-    for (let attempt = 1; !got; attempt++) {
+    const have = (): number => (existsSync(tmp) ? statSync(tmp).size : 0)
+    for (let attempt = 1, before = have(); !got; attempt++) {
       try {
         got = await download(a, tmp)
       } catch (e) {
-        if (attempt === TRIES) throw new Error('انقطع التنزيل. تأكد من اتصال الإنترنت، وسأكمل من حيث توقف.', { cause: e })
-        await new Promise((r) => setTimeout(r, 800 * attempt))
+        const now = have()
+        if (now > before) attempt = 1
+        before = now
+        if (attempt >= TRIES) throw new Error('انقطع التنزيل. تأكد من اتصال الإنترنت، وسأكمل من حيث توقف.', { cause: e })
+        await new Promise((r) => setTimeout(r, retryMs * attempt))
       }
     }
     if (got !== want) {

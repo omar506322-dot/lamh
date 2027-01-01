@@ -60,7 +60,7 @@ describe('Unreal', () => {
     const tools = createUnrealTools({ host: { call: (async (m: string) => (m === 'windows.list' ? { windows: [] } : { window })) as never }, folders: { documents: own, desktop: join(own, 'none') }, engines: () => [engine], start: start as never })
     expect(await tools.find((t) => t.name === 'unreal.open')!.run({ project: 'Oasis' }, ctx)).toMatchObject({ ok: true })
     expect(start).toHaveBeenCalledOnce()
-  })
+  }, 30_000) // also looks through the real drives
   it('asks when the name fits several projects', async () => {
     const t = setup()
     expect(await t.open('cit')).toMatchObject({ ok: false, error: 'several projects match' })

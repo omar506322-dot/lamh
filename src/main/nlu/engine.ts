@@ -1,6 +1,7 @@
 import type { InterruptKind, LiveIntent, Task } from '@shared/contracts'
 import { catalog } from '@shared/tool-catalog'
 import { createdKind, DESIGN_PROGRAM, parse, type Domain, type GrammarEnv, type Item } from './grammar'
+import { answering } from './desk'
 import { INTERRUPTS, NO, PREFACE, QUESTION, YES, matchVerb } from './lexicon'
 import { isMinecraft } from './minecraft'
 import { tokenize, type Token } from './normalize'
@@ -53,9 +54,13 @@ function domainOf(app: string | null): Domain {
   return /blender/i.test(app) ? 'blender' : /unreal|ue5|ue4/i.test(app) ? 'unreal' : 'other'
 }
 
+/** Waiting for the end of the sentence is felt here; that the words stayed the same for a moment, or went on to something else, is enough. */
+const SWIFT: ReadonlySet<string> = new Set(['app.close', 'ui.answer', 'minecraft.build'])
+
 /** Relative changes (scale, move, rotate) cannot be applied twice, so they wait for the final text. */
-const mayStartEarly = (item: ActionItem | AmendItem): boolean => {
+const mayStartEarly = (item: ActionItem | AmendItem, settled: boolean): boolean => {
   const risk = catalog[item.tool].risk
+  if (SWIFT.has(item.tool)) return settled && !/save|^(?:yes|no|close)$/.test(String(payload(item).answer ?? ''))
   return (risk === 'read' || risk === 'reversible') && item.tool !== 'blender.transform' && item.tool !== 'input.scroll'
 }
 
@@ -124,7 +129,7 @@ export function createLiveIntentEngine({ now, hasTool, programs }: EngineOptions
     let u = utterances.get(id)
     if (!u) {
       // The surroundings are frozen for the whole utterance: re-reading a longer partial must not change the meaning of its beginning.
-      u = { env: { hasTool, domain: domainOf(ctx.activeApp), object: objectInScene(), ...(programs && { programs }) }, text: '', since: now(), emitted: [], interrupts: [], counters: new Map(), done: false }
+      u = { env: { hasTool, domain: domainOf(ctx.activeApp), front: ctx.activeApp, object: objectInScene(), ...(programs && { programs }) }, text: '', since: now(), emitted: [], interrupts: [], counters: new Map(), done: false }
       utterances.set(id, u)
       if (utterances.size > 32) utterances.delete(utterances.keys().next().value!)
     }
@@ -153,7 +158,7 @@ export function createLiveIntentEngine({ now, hasTool, programs }: EngineOptions
     const { items } = parse(text, u.env)
     if (final && ctx.awaitingApproval) {
       const answer = readApproval(tokens)
-      const forbids = items.length > 0 && items.every((k) => k.type === 'negated' && k.lemma)
+      const forbids = items.length > 0 && items.every((k) => (k.type === 'negated' && k.lemma) || (k.type === 'action' && k.tool === 'ui.answer' && /^(?:no|cancel|dont_save)$/.test(String(k.args.answer))))
       if (answer !== null || forbids) return [{ kind: 'approval', approved: answer ?? false, confidence: 0.95, utteranceId: id, text }]
     }
 
@@ -223,7 +228,7 @@ export function createLiveIntentEngine({ now, hasTool, programs }: EngineOptions
         continue
       }
       if (blocked) continue
-      if (!stable || (!final && !mayStartEarly(k))) { blocked = true; continue }
+      if (!stable || (!final && !mayStartEarly(k, held || k.closed))) { blocked = true; continue }
       const common = { confidence: final ? 0.95 : 0.85, stable: true, utteranceId: id, text: text.slice(k.start, k.end) }
       if (k.type === 'action') {
         const key = newKey(u, id, k.tool)
@@ -261,6 +266,12 @@ export function createLiveIntentEngine({ now, hasTool, programs }: EngineOptions
       if (tail < 0 && !commands && !u.interrupts.length) {
         const chat = live.some((k) => k.type === 'negated') || tokens.some((_, i) => YES.match(tokens, i) || NO.match(tokens, i))
         if (chat) tail = 0
+      }
+      // "أوكي" and nothing else, with a dialog on the screen, means its button.
+      const button = !commands && !u.interrupts.length && hasTool('ui.answer') ? answering(tokens, 0, tokens.length, true)?.[0] : null
+      if (button?.args.ifAsked) {
+        out.push({ kind: 'action', key: newKey(u, id, button.tool), tool: button.tool, args: button.args, complete: true, confidence: 0.95, stable: true, utteranceId: id, text })
+        return out
       }
       const rest = tail < 0 ? '' : text.slice(tail).trim()
       const restTokens = tokenize(rest)

@@ -66,6 +66,11 @@ const PERSONAL = /^(?:و?كيفك|كيف حالك|كيف الحال|كيف صح�
 const PERSONAL_WISH = /^(?:اروح|انام|اكل|اطلع|اشرب|اتزوج|ارجع|اسافر|اتحمم|البس|ارتاح|اموت|احكي معك|اقوم|انزل|مي|ميه|مويه|قهوه|شاي|اكله|سيجاره|مصاري|فلوس|حمام|دوا|غدا|عشا)(?: |$)/
 /** Things of the room, unless a design is open in which they are parts. */
 const ROOM = /(?:^| )(?:ال)?(?:باب|شباك|شبابيك|ضو|مكيف|تلاجه|غاز|مي|ميه|سياره|تلفزيون|ريموت|تلفون|موبايل|ولد|غرفه|مطبخ|سوق|غسيل|صحون|اكل|قلبك|قلبي|عيونك)(?= |$)/
+/** Orders to a player. To anybody else they are said at home, so a game has to be in front. */
+const GAME_ORDERS = set('طير طيرني طيري حلق امشي امش اركض نط اقفز انزل نزلني اطلع طلعني تقدم ارجع احفر ازرع اضرب اصعد خذني خدني وديني روح fly walk jump dig')
+const GAME = /minecraft|javaw/i
+/** "ممتاز", "تمام": said after something was done. It asks for nothing more. */
+const PRAISE = set('ممتاز تمام نعم ايوه ايوا اه اوكي اوك ok okay حلو شكرا يسلمو تسلم كويس منيح مظبوط مزبوط صح برافو عظيم رائع جيد حسنا ماشي طيب خلص خلاص يعطيك العافيه كتير جدا الله عليك great good perfect thanks nice yes')
 const DESIGN = /blender|unreal|polyboard|sketchup|autocad|3ds|revit|solidworks|minecraft|javaw|roblox/i
 const CORRECTION = /^(?:لا|لأ|مش|مو|غلط|قصدي|كمان|اكثر|اقل|اكبر|اصغر|اعلي|اطول|اقصر|اعرض|اغمق|افتح|ارفع|شوي|ما|طيب|تمام|حلو|ممتاز|شكرا|يسلمو|يعطيك|هيك|هذا|هاي|هاد|هذه|الاول|الاولي|الثاني|الثانيه|التاني|التانيه|الاخير|نفس|برضه|برضو|والباقي|thanks|thank|more|less|no|wrong|bigger|smaller|again)$/
 
@@ -102,12 +107,13 @@ export function addressee(text: string, s: Situation = {}): Address {
   const later = all.some((t, i) => i > 0 && !t.punct && ((isOrder(t) && (all[i - 1]!.punct || (/^و/.test(t.n) && isOrder({ ...t, n: t.n.slice(1) })))) || (i < 3 && isWished(t))))
   // "ما في مشكلة" states and "what a goal" exclaims.
   const question = !!first && (!!L.QUESTION.match(rest, 0) || /^ب(?:كم|شو|ايش)$/.test(first.n)) && !(first.n === 'ما' && !/^(?:هو|هي|معني|اسم|سبب|الفرق|افضل)$/.test(rest[1]?.n ?? '')) && !/^what an? /.test(line)
-  const order = !!first && (isOrder(first) || (evidence && (opener || OPENERS.has(first.n) || later)))
+  const order = !!first && (isOrder(first) || (words.length <= 12 && GAME.test(s.activeApp ?? '') && GAME_ORDERS.has(first.n)) || (evidence && (opener || OPENERS.has(first.n) || later)))
   const polished = words.some((_, i) => /^(?:لو سمحت|من فضلك|بليز|please)/.test(words.slice(i, i + 2).map((t) => t.n).join(' ')))
 
   const full = words.map((t) => t.n).join(' ')
   if (AUDIENCE.test(full) || (first && PLURAL_ORDER.test(first.n) && !isOrder(first))) return no('audience')
 
+  if (!s.asked && words.every((t) => PRAISE.has(t.n))) return no('fragment')
   if (s.asked && words.length <= (loud ? 4 : 10) && !(story && !evidence)) return yes('answer')
   if (!first) return s.followUp && !loud ? yes('follow-up') : no('fragment')
   if (BEGINS_PIECE.has(words[0]!.n) && !order) return no(story ? 'narration' : 'fragment')

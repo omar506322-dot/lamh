@@ -22,7 +22,7 @@ const KNOWN: [RegExp, string][] = [[/^(?:اوكي|اوكيه|اوك|موافق|o
 /** "سوي كابينت جديد ارتفاعه 275": in PolyBoard that is the button New, and its dialog has the sizes. */
 const MAKE = /^(?:و|ف)?(?:سوي|سويلي|اعمل|اعملي|اعمللي|تعمل|تسوي|انشي|انشئ|ابدا|ضيف|اضف|create|new)$/
 const CABINET = /^(?:ال)?(?:كابينت|كابينه|كبينه|كابنت|خزانه|كبت|دولاب|cabinet)$/
-const NEW = /^(?:جديد|جديده|واحد|واحده|new)$/
+const NEW = /^(?:نيو|جديد|جديده|واحد|واحده|new)$/
 const WITH = /^(?:فيه|فيها|مع|ب)$/
 /** They have tools of their own, where a height is no field. */
 const ELSEWHERE = /blender|unreal|minecraft|ماينكرافت|بلندر/i

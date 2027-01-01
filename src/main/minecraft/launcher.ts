@@ -21,8 +21,14 @@ export function startButton(lines: Line[]): { start?: ReturnType<typeof find>[nu
 
 /** Presses the start button and makes sure that something came of it. */
 export async function startGame(sight: Sight, launched: () => Promise<boolean>, ctx: ToolContext, waitMs: number): Promise<{ label: string; running: boolean }> {
-  const before = await sight.read(ctx)
-  const { start, fetch } = startButton(before)
+  let before = await sight.read(ctx)
+  let { start, fetch } = startButton(before)
+  // Opened a moment ago, it still draws its window: the button comes when it is done.
+  for (const until = Date.now() + waitMs; !start && !fetch && Date.now() < until;) {
+    await pause(Math.min(500, waitMs / 4), ctx.signal)
+    before = await sight.read(ctx)
+    ;({ start, fetch } = startButton(before))
+  }
   if (!start) {
     throw new Trouble(fetch
       ? `يحتاج المشغّل إلى تنزيل هذا الإصدار أولاً (كُتب على الزر «${fetch.slice(0, 30)}»)، ولم أضغطه من دون إذنك. إن أردت التنزيل فاضغطه، أو اختر إصداراً منزّلاً.`
