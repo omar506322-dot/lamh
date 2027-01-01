@@ -236,8 +236,8 @@ function almost(a: string, b: string): boolean {
 
 /** What the same field or button is called in programs of another language. */
 const SAME = [['height', 'الارتفاع', 'hauteur', 'höhe'], ['width', 'العرض', 'largeur', 'breite'], ['depth', 'العمق', 'profondeur', 'tiefe'], ['thickness', 'السماكة', 'épaisseur'], ['length', 'الطول', 'longueur', 'länge'], ['name', 'الاسم', 'nom'], ['material', 'المادة', 'matériau'], ['quantity', 'الكمية', 'العدد', 'quantité'], ['ok', 'موافق', 'حسناً'], ['cancel', 'إلغاء الأمر', 'إلغاء', 'annuler', 'abbrechen'], ['apply', 'تطبيق', 'appliquer'], ['next', 'التالي', 'suivant'], ['back', 'السابق', 'رجوع'], ['yes', 'نعم'], ['no', 'لا'], ['save', 'حفظ'], ['close', 'إغلاق'], ['open', 'فتح'], ['search', 'بحث']]
-/** A model repeats the line it read: Edit "Height". */
-const bare = (label: string): string => /^[\p{L} ]{3,20}\s*["«“]([^"»”]+)["»”]$/u.exec(label.trim())?.[1] ?? label
+/** A model repeats the line it read: Edit "Height", CheckBox "Keep proportions" off. */
+const bare = (label: string): string => /^[\p{L} ]{3,20}\s*["«“]([^"»”]+)["»”](?: (?:on|off|= .*|\([^)]*\)))*$/u.exec(label.trim())?.[1] ?? label
 function otherNames(label: string): string[] {
   const wanted = compact(label)
   return SAME.find((group) => group.some((name) => [compact(name), compact(name).replace(/^ال/, '')].includes(wanted)))?.filter((name) => compact(name) !== wanted) ?? []

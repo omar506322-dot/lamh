@@ -3,11 +3,13 @@
  * model has to think about it, so it is done in the time the mouse needs. One word that is not understood, and the whole
  * sentence goes to the model instead.
  */
-import { isUnit } from '../host/sight'
+import { findByLabel, isUnit, parseAmount, type SeenNode } from '../host/sight'
 import { parseNumber, tokenize } from '../nlu/normalize'
 import { fieldOf } from './field'
 
 export interface Move { action: 'setValue' | 'invoke'; label: string; value?: string }
+/** "زيد الارتفاع 10": the field has to be read first. */
+export interface Change { label: string; by: number }
 
 const LABELS = { width: 'Width', height: 'Height', depth: 'Depth', thickness: 'Thickness', length: 'Length' } as const
 /** Says nothing about what is wanted. Words that make a change relative ("زيد", "كبر") or negative are not here on purpose. */
@@ -53,6 +55,29 @@ export function readForm(text: string, front: string | null): Move[] | null {
     i++
   }
   return moves.length ? moves : null
+}
+
+const MORE = /^(?:زيد|زد|زود|ارفع|كبر|علي|increase|raise)$/
+const LESS = /^(?:نقص|انقص|قلل|نزل|صغر|قصر|خفض|decrease|reduce|lower)$/
+
+/** "زيد الارتفاع 10" and nothing else in the sentence; percentages and "شوي" are the model's. */
+export function readChange(text: string, front: string | null): Change | null {
+  if (!front || ELSEWHERE.test(front) || ELSEWHERE.test(text)) return null
+  const t = tokenize(text).filter((w) => !w.punct)
+  const sign = MORE.test(t[0]?.n ?? '') ? 1 : LESS.test(t[0]?.n ?? '') ? -1 : 0
+  const field = t[1] && fieldOf(t[1].n)
+  if (!sign || !field) return null
+  const at = t[2] && /^ب$/.test(t[2].n) ? 3 : 2
+  const number = parseNumber(t, at)
+  return number && at + number.len === t.length ? { label: LABELS[field], by: sign * number.value } : null
+}
+
+/** The new value, worked out from the window as ui.read shows it; null when the field or its number is not there. */
+export function changed({ label, by }: Change, elements: unknown): Move | null {
+  const fields = [...String(elements).matchAll(/"([^"\n]+)"[^"\n]*? = "([^"\n]*)"/g)].map(([, name, value], i) => ({ elementId: String(i), name: name!, value: value!, role: 'edit', enabled: true, actions: ['setValue'], bounds: { x: 0, y: 0, width: 1, height: 1 } }) as unknown as SeenNode)
+  const { best, rivals } = findByLabel(label, fields, 'setValue')
+  const now = best && !rivals.length ? parseAmount(best.value ?? '') : null
+  return now && now.value + by > 0 ? { action: 'setValue', label, value: String(Number((now.value + by).toFixed(4))) } : null
 }
 
 /** The window had no such field or button, so somebody has to look at it. */

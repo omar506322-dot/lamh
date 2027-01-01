@@ -7,7 +7,7 @@ import { knowledgeFor } from './knowledge'
 import { addressee, readApproval, tokenize, type LiveIntentEngine } from './nlu'
 import type { Orchestrator } from './orchestrator'
 import { isBlind } from './brain/sense'
-import { needsEyes, readForm } from './brain/form'
+import { changed, needsEyes, readChange, readForm } from './brain/form'
 import { withoutStarted } from './brain/levels'
 import { FIND_TOOL, USE_TOOL, voiceToolsFor, voiceToolCall } from './brain/voice-tools'
 
@@ -234,7 +234,15 @@ export function createConversation({ bus, engine, orchestrator, registry, brain,
     }
     /** Sizes and buttons that were said in full need no model, only hands. false: somebody has to look and think after all. */
     const byHand = async (): Promise<boolean> => {
-      const moves = resumed || !registry.get('ui.act') ? null : readForm(text, activeApp)
+      if (resumed || !registry.get('ui.act')) return false
+      let moves = readForm(text, activeApp)
+      const change = moves ? null : readChange(text, activeApp)
+      if (change) {
+        const seen = await runTool('ui.read', {})
+        if (signal.aborted) return true
+        const move = seen.ok ? changed(change, (seen.data as { elements?: unknown } | undefined)?.elements) : null
+        moves = move && [move]
+      }
       if (!moves) return false
       const results: string[] = []
       for (const move of moves) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readForm } from '../../src/main/brain/form'
+import { changed, readChange, readForm } from '../../src/main/brain/form'
 import { findByLabel, type SeenNode } from '../../src/main/host/sight'
 
 const POLY = 'PolyBoard 7.09a'
@@ -30,4 +30,17 @@ it('a field is found under its name in another language, and as the model read i
   const found = (label: string, nodes: SeenNode[]) => findByLabel(label, nodes, 'setValue').best?.elementId
   for (const label of ['Height', 'الارتفاع', 'ارتفاع', 'Edit "Height"', 'الحقل «Height»']) expect([label, found(label, english), found(label, arabic)]).toEqual([label, 'h', 'h'])
   expect(found('Weight limit', arabic)).toBeUndefined()
+})
+
+describe('a size that is changed by an amount', () => {
+  const seen = 'e14 Edit "Height" = "720.0"\ne15 Edit "Width" = "600,5"'
+  it.each([['زيد الارتفاع 10', 'Height', '730'], ['نقص العرض 100', 'Width', '500.5']])('%s', (text, label, value) => {
+    expect(changed(readChange(text, POLY)!, seen)).toEqual(set(label, value))
+  })
+  it('is left to the model when there is nothing to count with', () => {
+    expect(readChange('زيد الارتفاع شوي', POLY)).toBeNull()
+    expect(readChange('زيد الارتفاع 10 بالمية', POLY)).toBeNull()
+    expect(changed({ label: 'Depth', by: 5 }, seen)).toBeNull()
+    expect(changed({ label: 'Height', by: -900 }, seen)).toBeNull()
+  })
 })
