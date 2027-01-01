@@ -29,7 +29,7 @@ const SHAPES = {
   tree: { n: 'x y z h', need: 3, words: '' },
   lantern: { n: 'x y z', need: 3, words: '' },
   path: { n: 'x z x2 z2 w', need: 4, words: '' },
-  water: { n: 'x y z w d', need: 5, words: '' },
+  water: { n: 'x y z w d', need: 5, words: 'plain' },
   waterfall: { n: 'x y z w', need: 3, words: 'side' },
   island: { n: 'x y z r', need: 4, words: '' },
   crenels: { n: 'x y z w d', need: 5, words: '' },
@@ -153,7 +153,10 @@ export function drawPart(c: Canvas, part: Part, palette: Palette): void {
       }
       break
     }
-    case 'water': c.box(x - 1, y, z - 1, x + w, y, z + h, (m ?? palette.accent).block).ring(x - 1, y + 1, z - 1, x + w, z + h, (m ?? palette.accent).block).box(x, y + 1, z, x + w - 1, y + 1, z + h - 1, 'water'); break
+    case 'water':
+      // "plain" is only the water, for a basin that is already drawn.
+      if (words.includes('plain')) { c.box(x, y, z, x + w - 1, y, z + h - 1, 'water'); break }
+      c.box(x - 1, y, z - 1, x + w, y, z + h, (m ?? palette.accent).block).ring(x - 1, y + 1, z - 1, x + w, z + h, (m ?? palette.accent).block).box(x, y + 1, z, x + w - 1, y + 1, z + h - 1, 'water'); break
     case 'waterfall': {
       // Only its sources are placed, held from behind and from both sides; the game lets the water fall.
       const [dx, dz] = STEP[side]

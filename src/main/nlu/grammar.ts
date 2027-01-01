@@ -8,7 +8,7 @@ import { KNOWN_APPS } from '../host/apps'
 import * as L from './lexicon'
 import { matchVerb, type Lemma, type Lexicon } from './lexicon'
 import { answering, cabinetry, volume, endsInAnswer, isSize } from './desk'
-import { beforeBuild, bringing, finishesBuild, minecraft, startsBringing, unrealBuilding } from './minecraft'
+import { beforeBuild, bringing, catalogQuestion, GAME, kindAt, finishesBuild, minecraft, startsBringing, unrealBuilding } from './minecraft'
 import { modelling } from './modelling'
 import { nounForms, normalize, parseNumber, tokenize, type Token } from './normalize'
 import { reword } from './reword'
@@ -790,6 +790,8 @@ function parseClause(t: readonly Token[], from: number, end: number, asked: bool
   // "لا تحفظ" answers the question whether to save; after "احفظ" in the same breath it takes that back.
   if (h.negated && h.lemma === 'save' && previous !== 'save' && x.env.hasTool('ui.answer') && answering([...t.slice(0, h.i), { ...t[h.i]!, n: 'press' }, ...t.slice(h.i)], h.i, end + 1, false)) return { kind: 'commands', commands: [act('press', 'ui.answer', { answer: 'dont_save' })], correction: false }
   if (h.negated) return { kind: 'negated', lemma: h.lemma }
+  const catalog = x.env.hasTool('minecraft.catalog') ? catalogQuestion(t, from, end, x.domain === 'minecraft', x.domain === 'blender' || x.domain === 'unreal' || x.domain === 'design' || !!x.polyboard) : null
+  if (catalog) return { kind: 'commands', commands: [{ ...act(catalog.lemma, catalog.tool, catalog.args), openEnded: true } as Command], correction: false }
   if (h.question) return { kind: 'unknown' }
   if (h.i >= end) return h.correction ? { kind: 'negated', lemma: null } : { kind: 'empty' }
   if (asked && !h.polite && (h.person !== 'present' || REFERS_TO_SELF.test(t[h.i]!.raw))) return { kind: 'unknown' }
@@ -896,12 +898,18 @@ export function parse(text: string, env: GrammarEnv): Parsed {
       continue
     }
     const base: Omit<Ctx, 'pronoun' | 'verb'> = { env, domain, object, opened, polyboard, cabinet }
+    // A question is asked as a whole: "شو القلاع اللي بتعرف | تبنيها" is not two sentences.
+    const wholeQuestion = env.hasTool('minecraft.catalog') && catalogQuestion(t, p, hard, domain === 'minecraft', domain === 'blender' || domain === 'unreal' || domain === 'design' || polyboard) !== null
     const run = (end: number) => parseClause(t, p, end, asked && end === hard, text, base, previous)
+    const gaming = domain === 'minecraft' || t.some((_, i) => GAME.match(t, i, hard))
     const free = FREE_TEXT.has(readHead(t, p, hard).lemma ?? 'open')
     let end = hard
-    for (let j = p + 1; j < hard; j++) {
+    for (let j = p + 1; j < hard && !wholeQuestion; j++) {
       const tok = t[j]!
       if (tok.quoted) continue
+      // "وردة", "طاحونة ماء": the name of something to build is no verb and no "not".
+      const name = gaming ? kindAt(t, j, hard) : 0
+      if (name) { j += name - 1; continue }
       if (tok.punct) {
         if (startsClause(t, j + 1, hard)) { end = j; break }
         continue

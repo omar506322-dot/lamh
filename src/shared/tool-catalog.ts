@@ -105,7 +105,7 @@ export const catalog = {
   // ── Minecraft ──
   'minecraft.build': {
     title: { ar: 'البناء في ماينكرافت', en: 'Build in Minecraft' },
-    description: 'Build in the running Minecraft world by typing commands into its chat, in front of the player. Use a ready `design` with materials when one fits; for anything else write `parts`, or add parts to a design. ' +
+    description: 'Build in the running Minecraft world by typing commands into its chat, in front of the player. Use a ready `design` or `kind` with a `style` and materials when one fits; for anything else write `parts`, or add parts to a design. ' +
       'Each part is one short line. x = right (0 is the middle), y = up (0 is the ground), z = away from the player (0 is the front). Numbers are whole blocks, in this order:\n' +
       'box x y z w h d [hollow|frame|walls] | walls x y z w h d | floor x y z w d | roof x y z w d [gable|hip|flat|dome] | cylinder x y z radius h [hollow] | cone x y z radius h | sphere x y z radius | dome x y z radius | line x y z x2 y2 z2 [thick] | arch x y z w h d | stairs x y z w steps | windows x y z count gap w h [front|back|left|right] | door x y z [front|back|left|right] | tree x y z [height] | lantern x y z | path x z x2 z2 w | water x y z w d | waterfall x y z w | island x y z radius | crenels x y z w d | text x y z size "WORDS" | clear x y z w h d\n' +
       'End a line with its material: wall, roof, trim, floor, base, accent, or a name such as oak, stone, brick, quartz, red, light_blue, gold, glass. A box starts at its left front bottom corner. Give walls a base, a roof that covers them, a door, windows and lanterns.\n' +
@@ -113,8 +113,10 @@ export const catalog = {
       'Floating castle with a waterfall: ["island 0 20 14 14 stone","box -7 21 8 15 9 12 stone walls","crenels -7 30 8 15 12 stone","cylinder -8 21 8 3 13 stone","cone -8 34 8 4 8 blue","cylinder 8 21 8 3 13 stone","cone 8 34 8 4 8 blue","arch -2 21 8 5 6 1 brick","waterfall 0 20 0 3 stone"]',
     input: z.object({
       design: minecraftDesign.optional(),
+      kind: z.string().max(60).optional().describe('one of 700 other ready kinds, by id or Arabic name: restaurant, white_castle, pirate_ship, dragon. minecraft_catalog finds ids'),
+      style: z.string().max(40).optional().describe('japanese, modern, medieval, moroccan, gothic, futuristic, … with a design or kind'),
       size: minecraftSize.optional(),
-      floors: z.number().int().min(1).max(8).optional(),
+      floors: z.number().int().min(1).max(40).optional(),
       ...minecraftLook,
       art: z.enum(['heart', 'star', 'creeper', 'sword', 'diamond', 'smile', 'flower', 'cat']).optional().describe('the picture, for pixel_art'),
       text: z.string().max(24).optional().describe('Latin letters and digits on a statue'),
@@ -131,7 +133,8 @@ export const catalog = {
       scale: z.number().min(0.4).max(3).optional(),
       taller: z.number().min(0.4).max(3).optional(),
       size: minecraftSize.optional(),
-      floors: z.number().int().min(1).max(8).optional(),
+      style: z.string().max(40).optional().describe('rebuild it in this style: japanese, modern, medieval, …; "another" for the next one'),
+      floors: z.number().int().min(1).max(40).optional(),
       addFloors: z.number().int().min(-7).max(7).optional(),
       ...minecraftLook,
       text: z.string().max(24).optional(),
@@ -139,7 +142,8 @@ export const catalog = {
     }),
     risk: 'reversible', usesInput: true, resource: 'minecraft'
   },
-  'minecraft.undo': { title: { ar: 'تراجع في ماينكرافت', en: 'Undo in Minecraft' }, description: 'Take back the last change of the Minecraft build, or with whole=true remove the whole last build. Only blocks that were built are removed.', input: z.object({ whole: z.boolean().optional() }), risk: 'reversible', usesInput: true, resource: 'minecraft' },
+  'minecraft.catalog': { title: { ar: 'ما يمكن بناؤه في ماينكرافت', en: 'What can be built in Minecraft' }, description: 'The encyclopedia of 700 ready kinds of buildings and things, and the styles. Search it by a word (Arabic or English) to get the `kind` for minecraft.build; without a search it says in general what can be built.', input: z.object({ search: z.string().max(60).optional(), group: z.string().max(40).optional().describe('houses, shops, civic, castles, towers, skyscrapers, worship, bridges, monuments, ships, aircraft, vehicles, nature, animals, characters, pixel, gardens, fun, industry, objects, compounds'), styles: z.boolean().optional() }), risk: 'read' },
+  'minecraft.undo': { title: { ar: 'تراجع في ماينكرافت', en: 'Undo in Minecraft' }, description: 'Take back the last change of the Minecraft build, or with whole=true remove the whole last build. Only blocks that were built are removed.', input: z.object({ whole: z.boolean().optional(), kind: z.string().max(60).optional().describe('only when the last build is this kind') }), risk: 'reversible', usesInput: true, resource: 'minecraft' },
   'minecraft.command': { title: { ar: 'أمر ماينكرافت', en: 'Minecraft command' }, description: 'Run one other command in the user\'s own world, without the slash: time set day, weather clear, gamemode creative, tp, give. Not for building.', input: z.object({ command: z.string().min(2).max(240), purpose: z.string().max(120).optional().describe('Arabic, a few words') }), risk: 'reversible', usesInput: true, resource: 'minecraft' },
   'minecraft.go': {
     title: { ar: 'تحرّك في ماينكرافت', en: 'Move in Minecraft' },

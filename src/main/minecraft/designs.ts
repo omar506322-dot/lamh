@@ -13,7 +13,11 @@ export const ART = ['heart', 'star', 'creeper', 'sword', 'diamond', 'smile', 'fl
 export type Art = (typeof ART)[number]
 
 export interface Plan {
-  design: Design
+  /** One of the ready designs, or `kind`: an entry of the encyclopedia. */
+  design?: Design
+  kind?: string
+  /** A style of the encyclopedia, over either of them. */
+  style?: string
   /** 1 is the medium size. */
   scale: number
   /** Extra height of the walls, 1 is normal. */
@@ -47,7 +51,7 @@ const PALETTES: Record<Design, P> = {
   wall: palette({ wall: 'stone', trim: 'deepslate', roof: 'spruce', floor: 'spruce', base: 'cobblestone', accent: 'red_wool' })
 }
 export const paletteOf = (plan: Plan, find: (said: string) => Material | null): P => {
-  const p = { ...PALETTES[plan.design] }
+  const p = { ...(plan.design ? PALETTES[plan.design] : DEFAULT_PALETTE) }
   for (const [role, said] of Object.entries(plan.materials)) { const m = said ? find(said) : null; if (m) p[role as Role] = m }
   return p
 }
@@ -774,7 +778,8 @@ const FLOORS: Record<Design, number> = { house: 2, cottage: 1, castle: 1, tower:
 
 export function draw(plan: Plan, p: Palette): Canvas {
   const c = new Canvas()
-  DRAW[plan.design]({ c, p, s: plan.scale, tall: plan.tall, floors: Math.max(1, Math.min(8, plan.floors ?? FLOORS[plan.design])), plan })
+  const { design = 'house' } = plan
+  DRAW[design]({ c, p, s: plan.scale, tall: plan.tall, floors: Math.max(1, Math.min(8, plan.floors ?? FLOORS[design])), plan })
   return c
 }
-export const floorsOf = (plan: Plan): number => plan.floors ?? FLOORS[plan.design]
+export const floorsOf = (plan: Plan): number => plan.floors ?? (plan.design ? FLOORS[plan.design] : 1)

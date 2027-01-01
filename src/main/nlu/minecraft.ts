@@ -4,12 +4,13 @@
  */
 import type { Design } from '../minecraft/designs'
 import { MATERIAL_WORDS } from '../minecraft/blocks'
+import { book, offered, type Book } from '../minecraft/encyclopedia'
 import * as L from './lexicon'
 import { Lexicon, type Lemma } from './lexicon'
 import { parseNumber, type Token } from './normalize'
 import { PEACEFUL } from './reword'
 
-export interface MinecraftCommand { tool: 'minecraft.build' | 'minecraft.change' | 'minecraft.undo' | 'minecraft.command' | 'minecraft.world' | 'minecraft.play' | 'minecraft.go'; args: Record<string, unknown>; lemma: Lemma; openEnded?: boolean }
+export interface MinecraftCommand { tool: 'minecraft.build' | 'minecraft.change' | 'minecraft.undo' | 'minecraft.command' | 'minecraft.world' | 'minecraft.play' | 'minecraft.go' | 'minecraft.catalog'; args: Record<string, unknown>; lemma: Lemma; openEnded?: boolean }
 
 const PROGRAM = /^(minecraft|tlauncher|prismlauncher|multimc|polymc|atlauncher|sklauncher|lunar ?client|badlion ?client|curseforge|modrinth)/i
 /** "process — title". A web page about the game is not the game. */
@@ -39,9 +40,26 @@ const DESIGN = new Lexicon<Design>([
   ['cottage', 'بيت|بيوت|منزل|دار|بيتا|منزلا|كوخا|كوخ|house|home|cottage|cabin'],
   ['house', 'بيت حديث|بيت مودرن|بيت عصري|منزل حديث|فيلا|فيلا حديثة|modern house|villa'],
   ['castle', 'قلعة|قصر|حصن|قصرا|حصنا|castle|palace'], ['tower', 'برج|برجا|ابراج|tower'], ['bridge', 'جسر|جسرا|كبري|كوبري|bridge'], ['pyramid', 'هرم|هرما|pyramid'],
-  ['pagoda', 'معبد|معبد ياباني|باغودا|بيت ياباني|pagoda|japanese temple'], ['mosque', 'مسجد|مسجدا|جامع|mosque'], ['lighthouse', 'منارة|فنار|lighthouse'], ['ship', 'سفينة|مركب|قارب|ship|boat'],
+  ['pagoda', 'معبد|معبد ياباني|باغودا|pagoda|japanese temple'], ['mosque', 'مسجد|مسجدا|جامع|mosque'], ['lighthouse', 'منارة|فنار|lighthouse'], ['ship', 'سفينة|مركب|قارب|ship|boat'],
   ['garden', 'حديقة|جنينة|garden'], ['pool', 'مسبح|مسبحا|بركة|بركة سباحة|حمام سباحة|pool|swimming pool'], ['farm', 'مزرعة|farm'], ['fountain', 'نافورة|fountain'], ['statue', 'تمثال|تمثالا|statue'], ['wall', 'سور|سورا|wall']
 ])
+/** Everything in the encyclopedia by its names; made again when a newer copy arrives. */
+let known: { from: Book; kinds: Lexicon<string>; styles: Lexicon<string> } | null = null
+function names(): { kinds: Lexicon<string>; styles: Lexicon<string> } {
+  const from = book()
+  if (known?.from !== from) known = { from, kinds: new Lexicon(offered(from).map((e) => [e.id, e.names.join('|')])), styles: new Lexicon([...from.styles.values()].map((s) => [s.id, s.names.join('|')])) }
+  return known
+}
+/** An entry the ready designs would swallow although it is another thing. */
+const RATHER: ReadonlySet<string> = new Set(['palace', 'university'])
+/** How many words from here are the name of an entry; one after a name that began earlier counts as part of it. */
+export function kindAt(t: readonly Token[], i: number, end: number): number {
+  for (let back = Math.min(3, i); back > 0; back--) { const m = names().kinds.match(t, i - back, end); if (m && m.len > back) return m.len - back }
+  return names().kinds.match(t, i, end)?.len ?? 0
+}
+const STYLE_WORD = new Lexicon<true>([[true, 'ستايل|ستايله|ستايلها|استايل|استايله|استايلها|اسطايل|ستيل|ستايلو|طراز|طرازه|طرازها|طابع|نمط|نمطه|نمطها|شكل|شكله|شكلها|تصميم|تصميمه|تصميمها|style|look|design']])
+const OTHER = /^(?:ال)?(?:ثاني|تاني|اخر|اخري|مختلف|غيره|غير|جديد|another|different|other|new)$/
+const OWNER = /^(?:تبع|تبعه|تبعها|حق|حقه|حقها|مال|بتاع|بتاعه|بتاعها|of|for)$/
 /** The houses of the game's own villages. */
 const VILLAGE = new Lexicon<true>([[true, ['نفس', 'مثل', 'زي', 'متل', 'شبه', 'like', ''].flatMap((l) => ['بيوت القرويين', 'بيت القرويين', 'بيوت القرية', 'بيوت القروي', 'القرويين', 'القرية', 'قروي', 'villagers', 'villager', 'village'].map((h) => `${l} ${h}`.trim())).join('|')]])
 type Art = 'heart' | 'star' | 'creeper' | 'sword' | 'diamond' | 'smile' | 'flower' | 'cat'
@@ -105,7 +123,7 @@ const TURN_ME = /^(خليني|حولني|صيرني|اعملني|سويني)$/
 export interface MinecraftHead { lemma: Lemma | null; pronoun: boolean; want: boolean }
 
 /** "كمّل البناء" finishes the build that was left; the bare "كمّل" goes on with whatever was paused. */
-export const finishesBuild = (t: readonly Token[], i: number, end: number): boolean => GO_ON.test(t[i]!.n) && !!(BUILDING.match(t, i + 1, end) ?? DESIGN.match(t, i + 1, end))
+export const finishesBuild = (t: readonly Token[], i: number, end: number): boolean => GO_ON.test(t[i]!.n) && !!(BUILDING.match(t, i + 1, end) ?? DESIGN.match(t, i + 1, end) ?? names().kinds.match(t, i + 1, end))
 
 /** "وقف البناء" stops like a bare "وقف": where the words before "the build" end, when it closes the sentence. */
 export function beforeBuild(t: readonly Token[], from: number, end: number): number {
@@ -133,7 +151,7 @@ export function minecraft(t: readonly Token[], from: number, end: number, head: 
   if (!named && !inGame) return null
   if (words[0]?.n === 'تراجع' && words[1]?.n === 'عن' && (BUILDING.match(words, 2) ?? DESIGN.match(words, 2))?.len === words.length - 2) return [{ tool: 'minecraft.undo', args: {}, lemma: 'make' }]
   // Another program in the same sentence, or a word in quotation marks, is not for this table.
-  if (words.some((w, i) => w.quoted || L.APPS.match(words, i))) return null
+  if (words.some((w, i) => w.quoted || (L.APPS.match(words, i) && !kindAt(words, i, words.length)))) return null
   const w = new Words(words, text)
   const { lemma } = head
   const verb = lemma ? t[from - 1]!.n : w.at?.n ?? ''
@@ -144,7 +162,7 @@ export function minecraft(t: readonly Token[], from: number, end: number, head: 
 
   // "ابنِ لي بيتاً بمكان مفتوح": first there, then the building.
   if (lemma === 'make' || (head.want && !lemma)) {
-    const at = words.findIndex((_, i) => WAYS.match(words, i)?.value === 'open')
+    const at = words.findIndex((_, i) => WAYS.match(words, i)?.value === 'open' && !kindAt(words, i, words.length))
     if (at >= 0) {
       const rest = [...words.slice(0, at), ...words.slice(at + WAYS.match(words, at)!.len)]
       while (/^(في|ب|علي|ع|in|on|at)$/.test(rest[at - 1]?.n ?? '')) rest.splice(at - 1, 1)
@@ -177,9 +195,11 @@ export function unrealBuilding(t: readonly Token[], from: number, end: number, h
   }
   if (!named && !inFront) return null
   const found = minecraft(words, from, words.length, head, text, true)
-  const out = found?.map(({ tool, args, ...rest }): UnrealCommand | null => {
+  const out = found?.map(({ tool, args: said, ...rest }): UnrealCommand | null => {
+    const { kind, ...others } = said
+    const args: Record<string, unknown> = kind === 'palace' ? { design: 'castle', ...others } : said
     const [to, allowed] = UNREAL[tool] ?? []
-    return to && Object.keys(args).every((k) => allowed!.test(k)) && (to !== 'unreal.build' || (args.design && args.design !== 'pixel_art')) ? { ...rest, tool: to, args } : null
+    return to && Object.keys(args).every((k) => allowed!.test(k)) && !(Number(args.floors) > 8) && (to !== 'unreal.build' || (args.design && args.design !== 'pixel_art')) ? { ...rest, tool: to, args } : null
   })
   return out?.every((c) => c !== null) ? (out as UnrealCommand[]) : null
 }
@@ -217,6 +237,15 @@ class Words {
   get at(): Token | undefined { return this.t[this.i] }
   take<T>(lex: Lexicon<T>): { value: T } | null { const m = lex.match(this.t, this.i); if (m) this.i += m.len; return m }
   has(lex: Lexicon<unknown>): boolean { return this.t.some((_, i) => lex.match(this.t, i)) }
+  /** A ready design or an entry of the encyclopedia, whichever name is longer; "short" leaves the words behind it to be a style. */
+  thing(short = false): { design: Design } | { kind: string } | null {
+    const end = short ? this.i + 1 : undefined
+    const design = DESIGN.match(this.t, this.i, end)
+    const kind = names().kinds.match(this.t, this.i, end)
+    if (kind && (!design || kind.len > design.len || (kind.len === design.len && RATHER.has(kind.value)))) { this.i += kind.len; return { kind: kind.value } }
+    if (design) { this.i += design.len; return { design: design.value } }
+    return short ? this.thing() : null
+  }
   skip(): void {
     for (;;) {
       const tok = this.at
@@ -350,7 +379,7 @@ function going(w: Words, head: MinecraftHead, verb: string, own: Own): Minecraft
     if (w.done) break
     const way = w.take(WAYS)
     if (way) { if (to) { w.i = start; return null } to = way.value; continue }
-    if (!to && (w.take(BUILDING) ?? w.take(DESIGN))) { to = 'build'; continue }
+    if (!to && (w.take(BUILDING) ?? w.thing())) { to = 'build'; continue }
     const n = parseNumber(w.t, w.i)
     if (n && Number.isInteger(n.value) && n.value > 0 && n.value <= 500) { blocks = n.value; w.i += n.len; w.take(STEPS); continue }
     if (w.take(L.DEGREE)) continue
@@ -366,7 +395,7 @@ function going(w: Words, head: MinecraftHead, verb: string, own: Own): Minecraft
 
 function goOn(w: Words, own: Own): MinecraftCommand[] | null {
   const start = w.i
-  if (own(GO_ON)) { w.skip(); if ((w.take(BUILDING) || w.take(DESIGN)) && w.done) return [{ tool: 'minecraft.build', args: { resume: true }, lemma: 'make' }] }
+  if (own(GO_ON)) { w.skip(); if ((w.take(BUILDING) || w.thing()) && w.done) return [{ tool: 'minecraft.build', args: { resume: true }, lemma: 'make' }] }
   w.i = start
   return null
 }
@@ -375,9 +404,10 @@ function take(w: Words, head: MinecraftHead): MinecraftCommand[] | null {
   if (head.lemma !== 'delete') return null
   const start = w.i
   w.skip()
-  const what = w.take(BUILDING) ?? w.take(DESIGN)
+  const what = w.take(BUILDING) ?? w.thing()
   if (what) w.take(SIZES)
-  if ((what || head.pronoun) && w.done) return [{ tool: 'minecraft.undo', args: { whole: true }, lemma: 'delete' }]
+  // The name of an entry goes along, so that only that one is taken away.
+  if ((what || head.pronoun) && w.done) return [{ tool: 'minecraft.undo', args: { whole: true, ...(what && 'kind' in what && { kind: what.kind }) }, lemma: 'delete' }]
   w.i = start
   return null
 }
@@ -396,7 +426,7 @@ function storeys(w: Words): number | null {
   if (w.take(TWO_STOREYS)) return 2
   const n = parseNumber(w.t, w.i)
   const start = w.i
-  if (n) { w.i += n.len; if (w.take(STOREY) && Number.isInteger(n.value) && n.value >= 1 && n.value <= 8) return n.value; w.i = start; return null }
+  if (n) { w.i += n.len; if (w.take(STOREY) && Number.isInteger(n.value) && n.value >= 1 && n.value <= 40) return n.value; w.i = start; return null }
   return w.take(STOREY) ? 1 : null
 }
 function factor(w: Words, bigger: boolean): number {
@@ -413,7 +443,7 @@ function change(w: Words, head: MinecraftHead, own: Own, t: readonly Token[], fr
   const back = (): null => { w.i = start; return null }
   const lemma = head.lemma
   const done = (args: Record<string, unknown>, relative = false): MinecraftCommand[] => [{ tool: 'minecraft.change', args, lemma: lemma ?? 'set', ...(relative && { openEnded: true }) }]
-  const thing = (): boolean => { w.skip(); return !!(w.take(BUILDING) ?? w.take(DESIGN)) }
+  const thing = (): boolean => { w.skip(); return !!(w.take(BUILDING) ?? w.thing()) }
 
   // "اعمل طابقين" alone does not say of what, so only verbs of adding count.
   const more = own(MORE) || (lemma === 'make' && t[from - 1]!.n === 'حط')
@@ -438,6 +468,26 @@ function change(w: Words, head: MinecraftHead, own: Own, t: readonly Token[], fr
       return w.done ? done({ taller: degree?.value === 'little' ? 1.15 : degree ? 1.7 : 1.35 }, true) : back()
     }
   }
+  // "غيّر ستايل البيت [إلى ياباني]", "أريد ستايلاً آخر", "خلي شكله ياباني".
+  if ((lemma ? ['change', 'set', 'make'].includes(lemma) : head.want || w.at?.n === 'another') && !(lemma === 'make' && !head.want && !STYLE_WORD.match(w.t, w.i))) {
+    w.skip()
+    let other = OTHER.test(w.at?.n ?? '')
+    if (other) w.i++
+    if (w.take(STYLE_WORD)) {
+      const owner = (): void => { w.skip(); while (OWNER.test(w.at?.n ?? '')) { w.i++; w.skip() } }
+      owner()
+      const style = (): string | null => { w.skip(); const s = names().styles.match(w.t, w.i); if (s) w.i += s.len; return s?.value ?? null }
+      let to = style()
+      const what = !to && !!(w.take(BUILDING) ?? w.thing(true))
+      owner()
+      w.take(STYLE_WORD)
+      to ??= style()
+      if (!to && OTHER.test(w.at?.n ?? '')) { w.i++; other = true; owner(); if (!what && !(w.take(BUILDING) ?? w.thing(true)) && !w.done) other = false }
+      // "بدي شكل البيت" asks for nothing.
+      if (w.done && (to || other || lemma === 'change') && (lemma !== 'make' || to || other || what)) return done({ style: to ?? 'another' }, !to)
+    }
+    w.i = start
+  }
   // "make it bigger", "make the roof red": the one English verb that both builds and changes.
   const english = lemma === 'make' && t[from - 1]!.n === 'make'
   const pronoun = head.pronoun || (english && w.at?.n === 'it')
@@ -454,7 +504,7 @@ function change(w: Words, head: MinecraftHead, own: Own, t: readonly Token[], fr
     const part = w.take(PARTS)
     w.skip()
     if (part) {
-      w.take(BUILDING) ?? w.take(DESIGN)
+      w.take(BUILDING) ?? w.thing()
       w.take(L.COLOR_WORD)
       w.skip()
       const m = material(w)
@@ -462,7 +512,7 @@ function change(w: Words, head: MinecraftHead, own: Own, t: readonly Token[], fr
       args[part.value] = m
       continue
     }
-    if (!Object.keys(args).length && (w.take(BUILDING) ?? w.take(DESIGN))) { if (!lemma) return back(); w.skip() } else if (!pronoun || !lemma) return back()
+    if (!Object.keys(args).length && (w.take(BUILDING) ?? w.thing(true))) { if (!lemma) return back(); w.skip() } else if (!pronoun || !lemma) return back()
     const cmp = w.take(L.COMPARE)
     if (cmp) { args.scale = factor(w, cmp.value > 1); relative = true; continue }
     const tall = w.take(TALLER)
@@ -473,6 +523,9 @@ function change(w: Words, head: MinecraftHead, own: Own, t: readonly Token[], fr
     if (size) { args.size = size.value; continue }
     const m = material(w)
     if (m) { args.walls = m; continue }
+    w.take(STYLE_WORD)
+    const style = lemma ? w.take(names().styles) : null
+    if (style && !args.style) { args.style = style.value; continue }
     return back()
   }
   return Object.keys(args).length ? done(args, relative) : back()
@@ -485,32 +538,96 @@ function build(w: Words, head: MinecraftHead, verb: string): MinecraftCommand[] 
   let part: Part | null = null
   for (;;) {
     if (w.done) break
+    const long = names().kinds.match(w.t, w.i)
+    if (long && long.len > 1 && !args.kind && !args.design && long.len >= (DESIGN.match(w.t, w.i)?.len ?? 0) + 1) { args.kind = long.value; w.i += long.len; continue }
     if (!args.design && w.take(PIXELS)) { args.design = 'pixel_art'; continue }
     if (args.design === 'pixel_art') { const art = w.take(ART); if (art) { args.art = art.value; continue } }
     // "ارسم كريبر" needs no "pixel art": what is drawn here can only be a picture.
     const drawn = !args.design && DRAW.test(verb) ? w.take(ART) : null
     if (drawn) { args.design = 'pixel_art'; args.art = drawn.value; continue }
     if (args.design && w.take(VILLAGE)) { args.design = 'cottage'; continue }
-    const design = w.take(DESIGN)
-    if (design) { if (args.design) return null; args.design = design.value; continue }
-    if (!args.design && w.take(L.SHAPES)) return null
-    const floors = storeys(w)
-    if (floors) { args.floors = floors; continue }
+    // Before the names: "كبيرة" alone could be read as "like a well".
     const size = w.take(SIZES)
     if (size) { if (part) return null; args.size = size.value; continue }
+    const styled = w.i
+    if ((args.design || args.kind) && w.take(STYLE_WORD)) {
+      w.skip()
+      const style = w.take(names().styles)
+      if (!style || args.style) { w.i = styled; return null }
+      args.style = style.value
+      continue
+    }
+    const thing = w.thing()
+    if (thing) {
+      if (args.design || args.kind) return null
+      Object.assign(args, thing)
+      continue
+    }
+    if (!args.design && !args.kind && w.take(L.SHAPES)) return null
+    const floors = storeys(w)
+    if (floors) { args.floors = floors; continue }
     w.take(L.COLOR_WORD)
     const named = w.take(PARTS)
     if (named) { part = named.value; continue }
     const m = material(w)
-    if (!m) return null
+    if (!m) {
+      const style = args.design || args.kind ? w.take(names().styles) : null
+      if (!style || args.style || part) return null
+      args.style = style.value
+      continue
+    }
     const place = part ?? 'walls'
     if (materials[place]) return null
     materials[place] = m
     part = null
   }
-  if (!args.design || part) return null
+  if ((!args.design && !args.kind) || part) return null
   if (args.design === 'pixel_art' && !args.art) return null
   // "سور" is the thing itself here, and its colour is that of its stones.
   return [{ tool: 'minecraft.build', args: { ...args, ...materials }, lemma: 'make' }]
 }
 
+
+// ───────────────────────────── "What can you build?" ─────────────────────────────
+
+const ASKING = new Lexicon<true>([[true, 'ايش|شو|وش|شنو|شنهو|ماذا|ما هي|ما هو|ما|كم|هل|قل لي|قلي|قولي|احكيلي|خبرني|عددلي|عدد|اعرض|ورجيني|what|which|tell me|show me|how many|list']])
+const ABLE = new Lexicon<true>([[true, 'تقدر|بتقدر|تستطيع|بتستطيع|تعرف|بتعرف|تعرفه|تعرفها|بتعرفه|بتعرفها|فيك|بإمكانك|ممكن|يمكنك|يمكن|قادر|عندك|لديك|حافظ|تحفظ|can|know|do|have|able|could']])
+const TO_BUILD = new Lexicon<true>([[true, 'تبني|تبنيه|تبنيها|تبنيهم|تبنيلي|بتبني|بتبنيه|بتبنيها|بتبنيلي|تبني لي|بناؤه|بناؤها|بناءه|بناءها|تعمر|بتعمر|build|building|make']])
+const SORTS = new Lexicon<true>([[true, 'نوع|انواع|أشياء|شي|شيء|شغلات|أبنية|مباني|بنايات|مبان|عمارات|اشكال|تصاميم|kinds|kind|things|buildings|types|sorts']])
+const STYLES = new Lexicon<true>([[true, 'ستايل|ستايلات|استايل|استايلات|ستايلز|طراز|طرز|أنماط|نمط|styles|style']])
+const GROUPS = new Lexicon<string>([
+  ['houses', 'بيوت|منازل|بيت|houses|homes'], ['shops', 'محلات|مطاعم|دكاكين|متاجر|shops|restaurants'], ['civic', 'مباني عامة|مدارس|مستشفيات'], ['castles', 'قلاع|قلعة|حصون|قصور|castles|palaces'],
+  ['towers', 'أبراج|برج|towers'], ['skyscrapers', 'ناطحات|ناطحات سحاب|skyscrapers'], ['worship', 'مساجد|جوامع|كنائس|معابد|mosques|temples'], ['bridges', 'جسور|جسر|أسوار|بوابات|كباري|bridges|walls|gates'],
+  ['monuments', 'معالم|آثار|تماثيل|اهرامات|monuments|statues'], ['ships', 'سفن|سفينة|قوارب|مراكب|ships|boats'], ['aircraft', 'طائرات|طيارات|صواريخ|planes|rockets'], ['vehicles', 'سيارات|مركبات|قطارات|cars|vehicles|trains'],
+  ['nature', 'أشجار|شجر|طبيعة|trees'], ['animals', 'حيوانات|حيوان|animals'], ['characters', 'شخصيات|characters'], ['pixel', 'رسومات|رسمات|بكسل ارت|pixel art'], ['gardens', 'حدائق|مزارع|gardens|farms'],
+  ['fun', 'ملاعب|ألعاب|ملاهي|stadiums|rides'], ['industry', 'مصانع|factories'], ['objects', 'ديكور|ديكورات|أثاث|decorations'], ['compounds', 'قرى|جزر|أطلال|villages|islands|ruins']
+])
+const LINKS = /^(?:اللي|الي|يلي|التي|الذي|ان|انك|انت|انه|كل|كلها|غير|ثاني|ثانيه|مختلفه|مختلف|من|في|ب|علي|لي|لنا|هي|هو|حتي|يا|all|the|a|of|you|to|in|me|are|there|that|different)$/
+
+/** "إيش تقدر تبني؟", "شو القلاع اللي بتعرف تبنيها", "كم ستايل عندك": every word has to belong to the question. */
+export function catalogQuestion(t: readonly Token[], from: number, end: number, inGame: boolean, elsewhere: boolean): MinecraftCommand | null {
+  let [asks, able, builds, sorts, named] = [false, false, false, false, false]
+  let styles = false
+  let group: string | undefined
+  for (let i = from; i < end; ) {
+    if (t[i]!.quoted) return null
+    const game = GAME.match(t, i, end)
+    if (game) { named = true; i += game.len; continue }
+    const step = (lex: Lexicon<unknown>): number => lex.match(t, i, end)?.len ?? 0
+    let n = 0
+    if ((n = step(TO_BUILD))) builds = true
+    else if ((n = step(STYLES))) styles = true
+    else if ((n = GROUPS.match(t, i, end)?.len ?? 0)) { const g = GROUPS.match(t, i, end)!.value; if (group && group !== g) return null; group = g }
+    else if ((n = step(SORTS))) sorts = true
+    else if ((n = step(ABLE))) able = true
+    else if ((n = step(ASKING))) asks = true
+    else if (LINKS.test(t[i]!.n) || t[i]!.punct) n = 1
+    else if (!(n = step(L.TAIL))) return null
+    i += n
+  }
+  if (!asks && !able) return null
+  // Away from the game only what is surely about building counts, and never in front of another program that builds.
+  if (!named && (elsewhere || (!inGame && !builds))) return null
+  if (!(builds || (able && (styles || sorts || group)) || (asks && (styles || group) && inGame))) return null
+  return { tool: 'minecraft.catalog', args: { ...(styles ? { styles: true } : group ? { group } : {}) }, lemma: 'make' }
+}

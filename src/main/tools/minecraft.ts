@@ -10,6 +10,7 @@ import { gamePlaces, type GamePlaces } from '../minecraft/game'
 import type { Pace } from '../minecraft/hands'
 import { DESIGN_NAMES as NAMES } from '../minecraft/names'
 import { MODE_NAMES } from '../minecraft/menus'
+import { book, catalogAnswer, entryNamed, searchKinds, styleNamed } from '../minecraft/encyclopedia'
 
 export interface MinecraftToolOptions { host: HostClient; bus: Bus; now?: () => number; /** Where games keep their files; tests give their own. */ places?: GamePlaces; pace?: Pace; tick?: number }
 
@@ -19,14 +20,16 @@ const said = (m: string | undefined): string => (m ? findMaterial(m)?.ar ?? m : 
 
 export function buildTitle(a: ToolArgs<'minecraft.build'>): string {
   if (a.resume) return 'أكمل البناء في ماينكرافت'
-  const name = a.purpose?.trim() || (a.design ? NAMES[a.design] : a.art ? NAMES.pixel_art : 'بناء خاص')
-  const size = a.size && SIZE[a.size] ? ` ${SIZE[a.size]}${a.design && FEMININE.has(a.design) ? 'ة' : ''}` : ''
-  const looks = [a.walls && `من ${said(a.walls)}`, a.roof && `بسقف ${said(a.roof)}`].filter(Boolean).join(' و')
+  const kind = a.kind ? entryNamed(book(), a.kind) : null
+  const name = a.purpose?.trim() || (kind ? kind.ar : a.design ? NAMES[a.design] : a.art ? NAMES.pixel_art : 'بناء خاص')
+  const style = a.style ? styleNamed(book(), a.style) : null
+  const size = a.size && SIZE[a.size] ? ` ${SIZE[a.size]}${(!kind && a.design && FEMININE.has(a.design)) || (kind && /^\S+ة(?: |$)/.test(kind.ar)) ? 'ة' : ''}` : ''
+  const looks = [style && `بستايل ${style.ar}`, a.walls && `من ${said(a.walls)}`, a.roof && `بسقف ${said(a.roof)}`].filter(Boolean).join(' و')
   return `أبني ${name}${a.purpose ? '' : size}${looks && !a.purpose ? ` ${looks}` : ''} في ماينكرافت`
 }
 export function changeTitle(a: ToolArgs<'minecraft.change'>): string {
   const what = [
-    a.scale !== undefined && (a.scale >= 1 ? 'أكبّره' : 'أصغّره'), a.size && `الحجم ${SIZE[a.size] || 'وسط'}`, a.taller !== undefined && (a.taller >= 1 ? 'أعلّيه' : 'أوطّيه'),
+    a.style && (a.style === 'another' ? 'ستايل آخر' : `ستايل ${styleNamed(book(), a.style)?.ar ?? a.style}`), a.scale !== undefined && (a.scale >= 1 ? 'أكبّره' : 'أصغّره'), a.size && `الحجم ${SIZE[a.size] || 'وسط'}`, a.taller !== undefined && (a.taller >= 1 ? 'أعلّيه' : 'أوطّيه'),
     a.floors !== undefined && `${a.floors} طوابق`, a.addFloors !== undefined && (a.addFloors > 0 ? 'أزيد طابق' : 'أنقص طابق'),
     a.walls && `الحيطان ${said(a.walls)}`, a.roof && `السقف ${said(a.roof)}`, a.floor && `الأرضية ${said(a.floor)}`, a.trim && `الأطراف ${said(a.trim)}`, a.base && `القاعدة ${said(a.base)}`, a.accent && `التفاصيل ${said(a.accent)}`,
     a.text && 'الكتابة', a.add?.length && 'أضيف عليه'
@@ -86,7 +89,14 @@ export function createMinecraftTools({ host, bus, now = Date.now, places = gameP
     },
     implement('minecraft.undo', {
       assess: ({ whole }) => { const mixed = builder.mixed(whole ?? false); return onServer() ?? (mixed ? { risk: 'sensitive', reason: mixed } : null) },
-      run: guarded(({ whole }, ctx) => builder.undo(whole ?? false, ctx, approved()))
+      run: guarded(({ whole, kind }, ctx) => builder.undo(whole ?? false, ctx, approved(), kind))
+    }),
+    implement('minecraft.catalog', {
+      run: ({ search, group, styles }) => {
+        const found = search ? searchKinds(search) : []
+        if (search) return Promise.resolve({ ok: true, verified: true, summary: found.length ? `أعرف من هذا: ${found.slice(0, 8).map((f) => f.name).join('، ')}.` : 'لا أعرف بناءً جاهزاً بهذا الاسم، لكني أستطيع تصميمه.', data: { found, note: found.length ? 'pass kind to minecraft.build' : 'write parts for minecraft.build' } })
+        return Promise.resolve({ ok: true, verified: true, summary: catalogAnswer({ group, styles }), data: { groups: book().groups.map((g) => g.id), styles: [...book().styles.keys()] } })
+      }
     }),
     {
       ...implement('minecraft.command', {

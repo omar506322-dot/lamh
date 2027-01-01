@@ -7,6 +7,7 @@ import { boundsOf, Canvas, pack, type Box, type Cells } from './canvas'
 import { CHEATS_BEDROCK, connectBedrock, createGameLink, createLinkConsole, createTypedConsole } from './bedrock'
 import { draw, floorsOf, paletteOf, type Design, type Plan } from './designs'
 import { DEFAULT_PALETTE, drawParts, type Palette, type Role } from './parts'
+import { book, drawKind, entryNamed, entryOf, findEntries, floorsIn, named, nextStyle, styleMaterials, styleNamed } from './encyclopedia'
 import { bedrockRoots, createEyes, javaFiles, languageOf, openJava, type Edition, type GamePlaces, type JavaGame } from './game'
 import { ask, createChat, createJavaConsole, PACE, pause, say, Trouble, type Console, type Pace } from './hands'
 import { isLauncher, startGame } from './launcher'
@@ -29,32 +30,58 @@ const ROLE_OF = { walls: 'wall', roof: 'roof', trim: 'trim', floor: 'floor', bas
 const materialsIn = (a: Partial<Record<keyof typeof ROLE_OF, string>>): Partial<Record<Role, string>> =>
   Object.fromEntries(Object.entries(ROLE_OF).flatMap(([arg, role]) => (a[arg as keyof typeof ROLE_OF] ? [[role, a[arg as keyof typeof ROLE_OF]!]] : [])))
 
+const DESIGN_FLOORS = 8
+const MOST_FLOORS = 40
+
 export function wishFrom(a: BuildArgs): Wish {
   const scale = SIZES[a.size ?? 'medium']
   const materials = materialsIn(a)
-  const design: Design | undefined = a.design ?? (a.art ? 'pixel_art' : undefined)
+  // "ابنِ قلعة … يابانية" begins as a design and becomes an entry of the encyclopedia while it is said, so the entry counts.
+  let kind = a.kind ? entryNamed(book(), a.kind)?.id : undefined
+  let design: Design | undefined = kind ? undefined : a.design ?? (a.art ? 'pixel_art' : undefined)
+  // A tower of twenty storeys is a skyscraper; the ready designs end at eight.
+  if (a.floors && a.floors > DESIGN_FLOORS && (design === 'tower' || design === 'house')) [design, kind] = [undefined, 'skyscraper']
+  const floors = a.floors && Math.min(a.floors, design ? DESIGN_FLOORS : MOST_FLOORS)
+  const style = a.style ? styleIn(a.style, undefined) : undefined
+  const ready = design || kind
   return {
-    ...(design && { plan: { design, scale, tall: 1, materials, ...(a.floors && { floors: a.floors }), ...(a.art && { art: a.art }), ...(a.text && { text: a.text }) } }),
-    parts: a.parts ?? [], scale: design ? 1 : scale, tall: 1, materials
+    ...(ready && { plan: { ...(design && { design }), ...(kind && { kind }), ...(style && { style }), scale, tall: 1, materials, ...(floors && { floors }), ...(a.art && { art: a.art }), ...(a.text && { text: a.text }) } }),
+    parts: a.parts ?? [], scale: ready ? 1 : scale, tall: 1, materials
   }
 }
 const clamp = (v: number): number => Math.min(3, Math.max(0.5, v))
+const styleIn = (said: string, now: string | undefined): string | undefined => (said === 'another' ? nextStyle(now) : styleNamed(book(), said)?.id)
+const storeysOf = (plan: Plan): number => { const e = plan.design ? null : entryOf(plan); return e ? plan.floors ?? floorsIn(e) : floorsOf(plan) }
 export function changed(w: Wish, a: ChangeArgs): Wish {
-  const materials = { ...w.materials, ...materialsIn(a) }
+  const style = a.style && w.plan ? styleIn(a.style, w.plan.style) : undefined
+  // A new style brings its own materials; only what is asked for together with it stays.
+  const materials = { ...(style ? {} : w.materials), ...materialsIn(a) }
   const by = a.scale ?? 1
   const tall = a.taller ?? 1
   const parts = [...w.parts, ...(a.add ?? [])]
   if (!w.plan) return { ...w, parts, materials, scale: clamp(w.scale * by * (a.size ? SIZES[a.size] / w.scale : 1)), tall: clamp(w.tall * tall) }
   const plan: Plan = { ...w.plan, scale: clamp((a.size ? SIZES[a.size] : w.plan.scale) * by), tall: clamp(w.plan.tall * tall), materials }
-  if (a.floors) plan.floors = a.floors
-  else if (a.addFloors) plan.floors = Math.max(1, Math.min(8, floorsOf(plan) + a.addFloors))
+  if (style) plan.style = style
+  const most = plan.design ? DESIGN_FLOORS : MOST_FLOORS
+  if (a.floors) plan.floors = Math.min(most, a.floors)
+  else if (a.addFloors) plan.floors = Math.max(1, Math.min(most, storeysOf(plan) + a.addFloors))
   if (a.text) plan.text = a.text
   return { ...w, plan, parts, materials }
 }
+/** A kind or a style that is not in the encyclopedia, with what comes closest to it. */
+function unheardOf(a: { kind?: string | undefined; design?: string | undefined; style?: string | undefined }): { said: string; near: string } | null {
+  if (a.kind && !a.design && !entryNamed(book(), a.kind)) {
+    const near = findEntries(book(), a.kind, 8)
+    return { said: near.length ? `لا أعرف بناءً بهذا الاسم. الأقرب إليه: ${near.slice(0, 3).map((e) => e.ar).join('، ')}.` : 'لا أعرف بناءً بهذا الاسم.', near: near.length ? `no such kind; use one of: ${near.map((e) => e.id).join(', ')}, or write parts` : 'no such kind; write parts' }
+  }
+  if (a.style && a.style !== 'another' && !styleNamed(book(), a.style)) return { said: 'لا أعرف ستايلاً بهذا الاسم.', near: `no such style; use one of: ${[...book().styles.keys()].join(', ')}` }
+  return null
+}
 export function drawWish(w: Wish): { cells: Cells; errors: string[]; palette: Palette } {
-  const palette = w.plan ? paletteOf({ ...w.plan, materials: w.materials }, findMaterial) : { ...DEFAULT_PALETTE }
-  if (!w.plan) for (const [role, said] of Object.entries(w.materials)) { const m = findMaterial(said); if (m) palette[role as Role] = m }
-  const canvas = w.plan ? draw(w.plan, palette) : new Canvas()
+  const entry = w.plan && entryOf(w.plan)
+  const kind = entry && drawKind(w.plan!, entry, named(w.materials, findMaterial))
+  const palette = kind ? kind.palette : w.plan ? paletteOf({ ...w.plan, materials: { ...styleMaterials(w.plan), ...w.materials } }, findMaterial) : { ...DEFAULT_PALETTE, ...named(w.materials, findMaterial) }
+  const canvas = kind ? kind.canvas : w.plan ? draw(w.plan, palette) : new Canvas()
   const errors = drawParts(canvas, w.parts, palette, w.scale, w.tall)
   for (const said of Object.values(w.materials)) if (!findMaterial(said)) errors.push(`unknown material "${said}"`)
   return { cells: canvas.cells, errors, palette }
@@ -668,6 +695,8 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
       }
       if (old && !old.complete && (resume || JSON.stringify(old.wish) === JSON.stringify(wishFrom(args)))) return work(old, entry?.[0], resume ? 'أكملت البناء.' : what, ctx, approved)
       if (resume) return no('لا يوجد بناء ناقص لأكمله.', 'nothing to resume')
+      const unknown = unheardOf(rest)
+      if (unknown) return no(unknown.said, unknown.near)
       const wish = wishFrom(rest)
       const { cells, errors } = drawWish(wish)
       if (!cells.size || errors.length > wish.parts.length * 0.3) return no(cells.size || errors.length ? 'لم أستطع قراءة أجزاء من التصميم، فلم أبدأ.' : 'لم يصلني ما تريد بناءه.', errors.join('\n') || 'give a design or parts')
@@ -685,6 +714,9 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
       if (!build) return no('لا يوجد بناء لي لأعدّله. قل لي أولاً ماذا أبني.', 'no build')
       const note = noteOf('minecraft.change', args)
       if (!build.complete && build.making === note) return work(build, undefined, what, ctx, approved)
+      const unknown = unheardOf(args)
+      if (unknown) return no(unknown.said, unknown.near)
+      if (args.style && !build.wish.plan) return no('هذا البناء من أجزاء خاصة وليس له ستايل جاهز. قل لي ما الذي أغيّره فيه.', 'built from parts: change walls, roof, trim, floor, base or accent instead')
       const wish = changed(build.wish, args)
       const { errors } = drawWish(wish)
       if (errors.length) return no('لم أفهم التعديل، فلم أغيّر شيئاً.', errors.join('\n'))
@@ -695,9 +727,11 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
       return work(build, undefined, what, ctx, approved)
     }),
 
-    undo: (whole: boolean, ctx: ToolContext, approved: boolean) => honest(async () => {
+    undo: (whole: boolean, ctx: ToolContext, approved: boolean, kind?: string) => honest(async () => {
       const build = last()
       if (!build) return no('لا يوجد بناء لي لأتراجع عنه.', 'no build')
+      const meant = kind ? entryNamed(book(), kind) : null
+      if (meant && build.wish.plan?.kind !== meant.id) return no(`آخر ما بنيته ليس ${meant.ar}. إن أردت إزالة آخر بناء فقل: احذف البناء.`, 'the last build is something else')
       const before = whole ? undefined : build.past.pop()
       if (before) { build.wish = before; return work(build, undefined, 'تراجعت عن آخر تعديل.', ctx, approved) }
       if (!build.site) { builds.splice(builds.indexOf(build), 1); return done('لم يكن قد بُني منه شيء.', true) }
