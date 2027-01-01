@@ -5,12 +5,13 @@ import type { PolicyEngine, ResolveOutcome } from '../policy'
 import { stepTitle } from '../policy/describe'
 import { redact } from '../policy/secrets'
 import { correctRun, createsObject, followUps, mergeAmendment, undoCall, type Call } from './amend'
+import { failure } from '../common'
 
 type Args = Record<string, unknown>
 type ActionIntent = Extract<LiveIntent, { kind: 'action' }>
 type AmendIntent = Extract<LiveIntent, { kind: 'amend' }>
 
-export interface RunRequest {
+interface RunRequest {
   tool: string
   args: unknown
   /** Reuse one id for everything a brain turn does, so that an interrupt reaches all of it. An unknown id creates the task. */
@@ -45,7 +46,7 @@ export interface Orchestrator {
   dispose(): void
 }
 
-export interface OrchestratorOptions {
+interface OrchestratorOptions {
   registry: ToolRegistry
   policy: PolicyEngine
   host: HostClient
@@ -103,7 +104,6 @@ interface TaskRecord {
   onContinue?: () => void
 }
 
-const refusal = (summary: string, error: string): ToolResult => ({ ok: false, verified: false, summary, error })
 const settled = (s: Step): boolean => !['pending', 'awaiting_approval', 'running'].includes(s.data.status)
 const DONE_WORDS: Record<InterruptKind, string> = {
   stop: 'توقفت. التحكم معك.', pause: 'توقفت مؤقتاً.', cancel: 'ألغيت المهمة.', undo: 'أتراجع خطوة.', takeover: 'التحكم معك.', replan: 'أوقفت الخطة الحالية لنغيّرها.', resume: 'أكمل من حيث توقفت.'
@@ -223,9 +223,9 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
   /** Validated call, or the reason it cannot run. */
   function validate(tool: string, args: unknown): { call: Call } | { error: ToolResult } {
     const spec = registry.get(tool)
-    if (!spec) return { error: refusal('هذه الأداة غير متوفرة الآن.', `unknown tool "${tool}"`) }
+    if (!spec) return { error: failure('هذه الأداة غير متوفرة الآن.', `unknown tool "${tool}"`) }
     const parsed = spec.input.safeParse(args ?? {})
-    if (!parsed.success) return { error: refusal('لم أستطع تنفيذها لأن المعلومات ناقصة أو غير صحيحة.', `invalid arguments: ${parsed.error.issues.map((i) => `${i.path.join('.') || 'args'}: ${i.message}`).join('; ')}`) }
+    if (!parsed.success) return { error: failure('لم أستطع تنفيذها لأن المعلومات ناقصة أو غير صحيحة.', `invalid arguments: ${parsed.error.issues.map((i) => `${i.path.join('.') || 'args'}: ${i.message}`).join('; ')}`) }
     return { call: { tool, args: parsed.data as Args } }
   }
 
@@ -240,7 +240,7 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
       if (step.data.status !== 'pending' || step.task.data.status !== 'active') continue
       const needs = step.data.dependsOn.map((id) => steps.get(id))
       if (needs.some((d) => d && settled(d) && d.data.status !== 'done')) {
-        settle(step, 'skipped', refusal('لم أنفذها لأن خطوة قبلها لم تنجح.', 'dependency failed'))
+        settle(step, 'skipped', failure('لم أنفذها لأن خطوة قبلها لم تنجح.', 'dependency failed'))
         log({ kind: 'action', taskId: step.task.data.id, stepId: step.data.id, tool: step.data.tool, message: `${step.data.title}: لم تُنفذ لأن خطوة قبلها لم تنجح`, ok: false })
         // Steps depending on this one come later in the same order, but not across priorities.
         queueMicrotask(pump)
@@ -248,7 +248,7 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
       }
       if (needs.some((d) => d && !settled(d)) || step.after.some((d) => !settled(d))) continue
       const spec = registry.get(step.data.tool)
-      if (!spec) { settle(step, 'failed', refusal('هذه الأداة لم تعد متوفرة.', 'tool disappeared')); continue }
+      if (!spec) { settle(step, 'failed', failure('هذه الأداة لم تعد متوفرة.', 'tool disappeared')); continue }
       const mine = (s: Step): boolean => {
         const other = registry.get(s.data.tool)
         return s.seq < step.seq && !settled(s) && ((!!spec.resource && other?.resource === spec.resource) || (!!spec.usesInput && !!other?.usesInput))
@@ -279,7 +279,7 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
       if (ready || epoch !== at) pump()
       else {
         log({ kind: 'error', message: 'خدمة التحكم لم تستأنف العمل بعد الإيقاف.', ok: false })
-        for (const s of active()) if (s.data.status === 'pending') settle(s, 'failed', refusal('خدمة التحكم لا تستجيب.', 'host did not resume'))
+        for (const s of active()) if (s.data.status === 'pending') settle(s, 'failed', failure('خدمة التحكم لا تستجيب.', 'host did not resume'))
       }
     })
   }
@@ -292,7 +292,7 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
       if (step.approvalId !== request.id || step.data.status !== 'awaiting_approval') return
       dropApproval(step, 'timeout')
       log({ kind: 'approval', taskId: step.task.data.id, stepId: step.data.id, tool: spec.name, message: `انتهت مهلة الموافقة: ${request.summary}`, ok: false })
-      settle(step, 'cancelled', refusal('انتهت مهلة الموافقة فلم أنفذها.', 'approval expired'))
+      settle(step, 'cancelled', failure('انتهت مهلة الموافقة فلم أنفذها.', 'approval expired'))
       pump()
     }, request.expiresAt - now())
     step.approvalTimer.unref()
@@ -322,7 +322,7 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
     } catch (error) {
       outcome = Promise.reject(error)
     }
-    outcome.catch((error: unknown): ToolResult => refusal('حدث خطأ أثناء التنفيذ.', error instanceof Error ? error.message : String(error))).then((result) => finish(run, result, risk))
+    outcome.catch((error: unknown): ToolResult => failure('حدث خطأ أثناء التنفيذ.', error instanceof Error ? error.message : String(error))).then((result) => finish(run, result, risk))
   }
 
   function finish(run: Run, result: ToolResult, risk: Risk): void {
@@ -354,7 +354,7 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
       if (!run.controller.signal.aborted) run.controller.abort(new Error(error))
       setTimeout(() => { if (running.delete(run)) pump() }, WIND_DOWN_MS).unref()
     }
-    settle(step, 'cancelled', refusal(summary, error))
+    settle(step, 'cancelled', failure(summary, error))
   }
 
   // ── Interrupts ──
@@ -491,7 +491,7 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
     const anew = new Map<string, string>()
     for (const old of [...task.steps]) {
       if (!repeats(old)) continue
-      old.data.result = refusal('أعيدت بعد الاستئناف.', 'repeated')
+      old.data.result = failure('أعيدت بعد الاستئناف.', 'repeated')
       old.superseded = true
       const again = addStep(task, { tool: old.data.tool, args: old.data.args }, { priority: old.priority, title: old.data.title, fromIntent: false })
       // It takes the place of the interrupted attempt, in front of whatever waited for that.
@@ -635,7 +635,7 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
     } else {
       step.approvalId = undefined
       log({ kind: 'approval', ...ref, message: `رُفضت: ${step.data.title}`, ok: false })
-      settle(step, 'cancelled', refusal(outcome === 'expired' ? 'انتهت مهلة الموافقة فلم أنفذها.' : 'لم توافق، فلم أنفذها.', outcome === 'expired' ? 'approval expired' : 'refused by the user'))
+      settle(step, 'cancelled', failure(outcome === 'expired' ? 'انتهت مهلة الموافقة فلم أنفذها.' : 'لم توافق، فلم أنفذها.', outcome === 'expired' ? 'approval expired' : 'refused by the user'))
     }
     pump()
     return outcome
@@ -712,8 +712,8 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
     },
     run({ tool, args, taskId, origin, title }) {
       const known = taskId === undefined ? undefined : tasks.get(taskId)
-      if (known?.data.status === 'cancelled') return Promise.resolve(refusal('المهمة ملغاة.', 'cancelled'))
-      if (known?.data.status === 'paused') return Promise.resolve(refusal('المهمة متوقفة الآن.', 'paused'))
+      if (known?.data.status === 'cancelled') return Promise.resolve(failure('المهمة ملغاة.', 'cancelled'))
+      if (known?.data.status === 'paused') return Promise.resolve(failure('المهمة متوقفة الآن.', 'paused'))
       const checked = validate(tool, args)
       if ('error' in checked) return Promise.resolve(checked.error)
       const task = known ?? createTask(title ?? stepTitle(registry.get(tool)!, checked.call.args), origin, taskId)
@@ -753,7 +753,7 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
           if (step.status === 'running') {
             // Nobody saw how it ended.
             step.status = 'cancelled'
-            step.result = refusal('أُغلق البرنامج قبل أن أعرف نتيجتها.', INTERRUPTED)
+            step.result = failure('أُغلق البرنامج قبل أن أعرف نتيجتها.', INTERRUPTED)
           } else if (step.status === 'awaiting_approval') step.status = 'pending'
           const restored: Step = { task: record, data: step, seq: ++seq, priority: 1, after: [], requestedAt: now() }
           record.steps.push(restored)

@@ -277,7 +277,7 @@ export const FINISHES = new Lexicon<number>([
   [0.1, 'لامع|لامعة|لماع|لماعة|بيلمع|glossy|shiny']
 ])
 
-export type Mood = 'sunset' | 'day' | 'night' | 'studio' | 'dramatic' | 'soft'
+type Mood = 'sunset' | 'day' | 'night' | 'studio' | 'dramatic' | 'soft'
 export const MOODS = new Lexicon<Mood>([
   ['sunset', 'غروب|وقت الغروب|المغرب|مغرب|شمس الغروب|sunset|golden hour'],
   ['day', 'نهار|نهاري|نهارية|ظهر|صباح|مشمس|مشمسة|day|daylight'],
@@ -296,7 +296,7 @@ export const PARTS = new Lexicon<Part>([
   ['accent', 'الإطار|إطار|القاعدة|فريم|frame'],
   ['all', 'كلها|كله|كل شي|كل شيء|الكل|كاملة|everything|it all|all']
 ])
-export type Thing =
+type Thing =
   | { type: 'table' }
   | { type: 'furniture'; kind: 'chair' | 'shelf' | 'bed' | 'lamp' }
   | { type: 'primitive'; kind: 'cube' | 'sphere' | 'cylinder' | 'cone' | 'torus' | 'plane' | 'monkey' }

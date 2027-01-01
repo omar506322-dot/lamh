@@ -7,9 +7,10 @@ import { implement, type ToolArgs } from '@shared/tool-catalog'
 import { type AppChoice, chooseApp, findKnownApp, isBrowser, KNOWN_APPS, type KnownApp, matchWindows, meansFront, searchQueries, windowBelongsTo, windowInUse } from '../host/apps'
 import { HOST_EXTRA_ERRORS, HostError } from '../host/client'
 import { type Assessment, assessDialogAnswer, assessHotkey, assessLabel, assessTyping, assessWindow, createRiskLedger, runsItsFiles, shortcutOfWindows, stricter, windowKind } from '../host/danger'
-import { failure, hostFailure } from '../host/errors'
+import { done, failure } from '../common'
+import { hostFailure } from '../host/errors'
 import { type Element, screenOf, type Reading, type SeenWindow } from '../host/screen'
-import { findByLabel, flat, needsPixels, sameValue, type SeenNode, wordingFor } from '../host/sight'
+import { findByLabel, needsPixels, sameValue, type SeenNode, wordingFor } from '../host/sight'
 import { fold, quote, untrusted, words } from '../host/text'
 import { assessOpening, createPathGuard, defaultRoots, type FileRoots } from '../host/paths'
 import { isProtectedName } from '../host/web'
@@ -17,7 +18,7 @@ import { SITES } from '../nlu/lexicon'
 import { tokenize } from '../nlu/normalize'
 import { bestName, soundsLike } from '../nlu/sounds'
 
-export interface WindowsToolOptions {
+interface WindowsToolOptions {
   host: HostClient
   bus: Bus
   /** NEXORA's own process: its windows, where approvals are clicked, are out of the assistant's reach. */
@@ -30,7 +31,6 @@ export interface WindowsToolOptions {
   launchTimeoutMs?: number
 }
 
-const done = (summary: string, verified: boolean, data?: unknown): ToolResult => ({ ok: true, verified, summary, ...(data !== undefined && { data }) })
 const NEEDS_APPROVAL = 'أصبحت هذه الخطوة حساسة بعد تغيّر ما على الشاشة، فلم أنفذها. أحتاج موافقتك عليها أولاً.'
 const NO_WINDOW = 'لا توجد نافذة نشطة أتعامل معها.'
 const OWN_WINDOW = 'نافذة LAMH نفسها هي النشطة. انتقل إلى البرنامج المطلوب أولاً.'

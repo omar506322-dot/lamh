@@ -20,23 +20,6 @@ export function normalize(text: string): string {
 
 export const words = (text: string): string[] => normalize(text).split(' ').filter(Boolean)
 
-/** Word error rate: edit distance over reference length. */
-export function wordErrorRate(reference: string, hypothesis: string): number {
-  const r = words(reference)
-  const h = words(hypothesis)
-  if (!r.length) return h.length ? 1 : 0
-  let row = h.map((_, i) => i + 1)
-  row.unshift(0)
-  for (let i = 1; i <= r.length; i++) {
-    const next = [i]
-    for (let j = 1; j <= h.length; j++) {
-      next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (r[i - 1] === h[j - 1] ? 0 : 1))
-    }
-    row = next
-  }
-  return row[h.length]! / r.length
-}
-
 // ───────────────────────────── Whisper hallucinations ─────────────────────────────
 
 /** Credits and outros learnt from subtitles. Nobody says these to an assistant, so they are dropped outright. */
@@ -61,7 +44,7 @@ export interface SttSegment {
   /** 0..1; how sure Whisper is of the segment's last word. */
   lastWordProb?: number
 }
-export interface SttQuality {
+interface SttQuality {
   /** Milliseconds the voice detector counted as speech. */
   voicedMs: number
   /** RMS of the voiced part, 0..1. */
@@ -73,7 +56,7 @@ export type Verdict = { ok: true; text: string } | { ok: false; reason: 'empty' 
  * With a shortened audio context Whisper may finish the sentence and start it again. A whole text that is one
  * phrase repeated is cut back to a single phrase, but only when it is too fast to have been spoken.
  */
-export function collapseLoop(text: string, voicedMs: number): { text: string; looped: boolean } {
+function collapseLoop(text: string, voicedMs: number): { text: string; looped: boolean } {
   const raw = text.split(/\s+/).filter(Boolean)
   const w = raw.map((x) => normalize(x))
   if (w.length < 6 || w.length / Math.max(voicedMs / 1000, 0.3) < 5) return { text, looped: false }

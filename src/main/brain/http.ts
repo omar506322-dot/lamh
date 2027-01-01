@@ -1,7 +1,7 @@
 import type { BrainProviderId } from '@shared/contracts'
 import { redactText } from '../policy/secrets'
 
-export type BrainErrorCode = 'no_key' | 'auth' | 'billing' | 'quota' | 'network' | 'overloaded' | 'model' | 'bad_request' | 'refused' | 'local_missing' | 'local_failed' | 'no_room'
+type BrainErrorCode = 'no_key' | 'auth' | 'billing' | 'quota' | 'network' | 'overloaded' | 'model' | 'bad_request' | 'refused' | 'local_missing' | 'local_failed' | 'no_room'
 
 /** `message` is what the user hears; `detail` is for the log. */
 export class BrainError extends Error {

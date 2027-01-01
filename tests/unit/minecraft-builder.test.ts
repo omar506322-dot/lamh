@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { Bus, LiveIntent, ToolContext, ToolResult, VoiceEvent } from '@shared/contracts'
 import { createBus } from '../../src/main/bus'
 import { findMaterial, forVersion, toBedrock } from '../../src/main/minecraft/blocks'
-import { unpack, type Cells } from '../../src/main/minecraft/canvas'
+import { drawWish, wishFrom, type BuildArgs } from '../../src/main/minecraft/builder'
+import { type Cells } from '../../src/main/minecraft/canvas'
 import { draw, paletteOf, type Plan } from '../../src/main/minecraft/designs'
 import type { GamePlaces } from '../../src/main/minecraft/game'
 import { followLog, loadLanguage, readWorld, sentencesFrom } from '../../src/main/minecraft/log'
@@ -299,6 +300,14 @@ describe('Bedrock', () => {
     expect(await r.run('minecraft.undo', { whole: true })).toMatchObject({ ok: true, verified: true })
     expect(standing(r.world)).toEqual([])
   }, 20_000)
+  it('a roller coaster with its rails, and another one in its place', async () => {
+    const r = bedrock()
+    const drawn = (kind: string): string[] => kinds([...drawWish(wishFrom({ kind } as BuildArgs)).cells.values()].map(toBedrock))
+    expect(await r.run('minecraft.build', { kind: 'kids_coaster' })).toMatchObject({ ok: true, verified: true })
+    expect(kinds(standing(r.world))).toEqual(drawn('kids_coaster'))
+    expect(await r.run('minecraft.change', { style: 'another' })).toMatchObject({ ok: true, verified: true })
+    expect(kinds(standing(r.world))).toEqual(drawn('rocket_coaster'))
+  }, 30_000)
   it('cheats off is said in words', async () => {
     const r = bedrock()
     r.world.cheats = false

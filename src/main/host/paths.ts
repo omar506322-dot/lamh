@@ -39,8 +39,8 @@ name('videos', 'videos|الفيديو|فيديو|الفيديوهات|مقاطع
 name('home', '~|home|المجلد الرئيسي')
 
 /** `open` only shows something, `read` takes its content, `change` creates, overwrites, moves or deletes. */
-export type Access = 'open' | 'read' | 'change'
-export type PathCheck = { path: string } | { refuse: string }
+type Access = 'open' | 'read' | 'change'
+type PathCheck = { path: string } | { refuse: string }
 
 const SECRET_FOLDERS = /^(\.ssh|\.gnupg|\.aws|\.azure|\.kube|\.docker|\.password-store|\.claude|\.codex|\.gemini|\.config|\.git)$/i
 const SECRET_FILES =
@@ -131,7 +131,6 @@ export function createPathGuard(roots: Omit<FileRoots, 'data'> & { data?: string
     allows: (path: string): boolean => judge(path, 'read') === null
   }
 }
-export type PathGuard = ReturnType<typeof createPathGuard>
 
 export const isExecutable = (path: string): boolean => EXECUTABLE.test(extname(path)) || INSTALLER.test(extname(path))
 

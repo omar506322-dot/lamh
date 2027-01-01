@@ -17,7 +17,7 @@ export class HostError extends Error {
   }
 }
 
-export interface HostStatus {
+interface HostStatus {
   connected: boolean
   /** Set when the host is down and when the next start will be tried. */
   message?: string
@@ -25,7 +25,7 @@ export interface HostStatus {
 }
 
 /** What host.hello reports beyond the contract. false: another program owns the shortcut and the keyboard hook answers it. */
-export type HostHello = HostMethods['host.hello'][1] & { hotkeys?: { emergencyStop: boolean; toggleListen: boolean; hook: boolean } }
+type HostHello = HostMethods['host.hello'][1] & { hotkeys?: { emergencyStop: boolean; toggleListen: boolean; hook: boolean } }
 
 export interface NexoraHostClient extends HostClient {
   /** Resolves when the first host process has answered host.hello. */
@@ -35,7 +35,7 @@ export interface NexoraHostClient extends HostClient {
   readonly hello: HostHello | null
 }
 
-export interface HostClientOptions {
+interface HostClientOptions {
   exePath: string
   log: (message: string, data?: unknown) => void
   /** For tests: arguments placed before the client's own. */

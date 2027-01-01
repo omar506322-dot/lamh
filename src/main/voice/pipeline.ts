@@ -24,7 +24,7 @@ export interface PipelineConfig {
   exact?: boolean
 }
 
-export interface PipelineDeps {
+interface PipelineDeps {
   /** Classifies one 512-sample window at 16 kHz. */
   detect(window: Float32Array): boolean
   stt: Stt

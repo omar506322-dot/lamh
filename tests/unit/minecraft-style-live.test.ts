@@ -56,6 +56,14 @@ const names = (list: Iterable<string>): string[] => [...list].filter((v) => v !=
 const blocksOf = (w: ReturnType<typeof build>): string[] => names(drawWish(w).cells.values())
 
 describe('spoken and built', () => {
+  it('a roller coaster, and then another one in its place', { timeout: 30_000 }, async () => {
+    const t = play()
+    const loop = build({ kind: 'loop_coaster' })
+    expect(await t.say('ابني لي أفعوانية بحلقة')).toMatchObject([{ ok: true, verified: true }])
+    expect(names(t.world.blocks.values())).toEqual(blocksOf(loop))
+    expect((await t.say('غير ستايل الأفعوانية إلى الأطفال')).at(-1)).toMatchObject({ ok: true, verified: true })
+    expect(names(t.world.blocks.values())).toEqual(blocksOf(build({ kind: 'kids_coaster' })))
+  })
   it('the house the user complained about: built, then another style, then a named one', { timeout: 30_000 }, async () => {
     const t = play()
     expect(await t.say('ابني لي بيت')).toMatchObject([{ ok: true, verified: true }])

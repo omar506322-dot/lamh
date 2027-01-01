@@ -4,13 +4,13 @@
  */
 import type { Design } from '../minecraft/designs'
 import { MATERIAL_WORDS } from '../minecraft/blocks'
-import { book, offered, type Book } from '../minecraft/encyclopedia'
+import { book, coasterThemes, offered, type Book } from '../minecraft/encyclopedia'
 import * as L from './lexicon'
 import { Lexicon, type Lemma } from './lexicon'
 import { normalize, parseNumber, type Token } from './normalize'
 import { PEACEFUL } from './reword'
 
-export interface MinecraftCommand { tool: 'minecraft.build' | 'minecraft.change' | 'minecraft.undo' | 'minecraft.command' | 'minecraft.world' | 'minecraft.play' | 'minecraft.go' | 'minecraft.catalog' | 'input.hotkey'; args: Record<string, unknown>; lemma: Lemma; openEnded?: boolean }
+interface MinecraftCommand { tool: 'minecraft.build' | 'minecraft.change' | 'minecraft.undo' | 'minecraft.command' | 'minecraft.world' | 'minecraft.play' | 'minecraft.go' | 'minecraft.catalog' | 'input.hotkey'; args: Record<string, unknown>; lemma: Lemma; openEnded?: boolean }
 
 const PROGRAM = /^(minecraft|tlauncher|prismlauncher|multimc|polymc|atlauncher|sklauncher|lunar ?client|badlion ?client|curseforge|modrinth)/i
 /** "process — title". A web page about the game is not the game. */
@@ -31,6 +31,7 @@ const MODES = new Lexicon<'creative' | 'survival' | 'hardcore'>([
   ['survival', 'نجاة|بقاء|سرفايفل|سيرفايفل|سرفايفال|سيرفايفال|سرفايفر|survival'],
   ['hardcore', 'هاردكور|هارد كور|hardcore']
 ])
+const TO_MODE: Record<'creative' | 'survival', [command: string, purpose: string]> = { creative: ['gamemode creative', 'حوّلتك إلى النمط الإبداعي'], survival: ['gamemode survival', 'حوّلتك إلى نمط النجاة'] }
 const FLAT = new Lexicon<true>([[true, 'سوبر فلات|سوبرفلات|سوبر فلت|فلات|مسطح|مسطحة|ارض مسطحة|أرضه مسطحة|سهل مسطح|superflat|super flat|flat']])
 const CHEATS = new Lexicon<true>([[true, 'غش|شيت|شيتات|شيتس|تشيت|تشيتس|cheats|cheat|أوامر|كوماند|كوماندز|commands']])
 const WITH = /^(مع|وفيه|فيه|مفعل|مفعله|شغال|شغاله|بتشغيل|with)$/
@@ -44,10 +45,10 @@ const DESIGN = new Lexicon<Design>([
   ['garden', 'حديقة|جنينة|garden'], ['pool', 'مسبح|مسبحا|بركة|بركة سباحة|حمام سباحة|pool|swimming pool'], ['farm', 'مزرعة|farm'], ['fountain', 'نافورة|fountain'], ['statue', 'تمثال|تمثالا|statue'], ['wall', 'سور|سورا|wall']
 ])
 /** Everything in the encyclopedia by its names; made again when a newer copy arrives. */
-let known: { from: Book; kinds: Lexicon<string>; styles: Lexicon<string> } | null = null
-function names(): { kinds: Lexicon<string>; styles: Lexicon<string> } {
+let known: { from: Book; kinds: Lexicon<string>; styles: Lexicon<string>; coasters: Lexicon<string> } | null = null
+function names(): { kinds: Lexicon<string>; styles: Lexicon<string>; coasters: Lexicon<string> } {
   const from = book()
-  if (known?.from !== from) known = { from, kinds: new Lexicon(offered(from).map((e) => [e.id, e.names.join('|')])), styles: new Lexicon([...from.styles.values()].map((s) => [s.id, s.names.join('|')])) }
+  if (known?.from !== from) known = { from, kinds: new Lexicon(offered(from).map((e) => [e.id, e.names.join('|')])), styles: new Lexicon([...from.styles.values()].map((s) => [s.id, s.names.join('|')])), coasters: new Lexicon(coasterThemes(from).map(([id, themes]) => [id, themes.join('|')])) }
   return known
 }
 /** An entry the ready designs would swallow although it is another thing. */
@@ -157,7 +158,7 @@ function withoutManner(words: Token[]): Token[] {
   return out
 }
 
-export interface MinecraftHead { lemma: Lemma | null; pronoun: boolean; want: boolean }
+interface MinecraftHead { lemma: Lemma | null; pronoun: boolean; want: boolean }
 
 /** "كمّل البناء" finishes the build that was left; the bare "كمّل" goes on with whatever was paused. */
 export const finishesBuild = (t: readonly Token[], i: number, end: number): boolean => GO_ON.test(t[i]!.n) && !!(BUILDING.match(t, i + 1, end) ?? DESIGN.match(t, i + 1, end) ?? names().kinds.match(t, i + 1, end))
@@ -226,7 +227,7 @@ const UNREAL: Partial<Record<MinecraftCommand['tool'], [tool: 'unreal.build' | '
   'minecraft.change': ['unreal.rebuild', /^(floors|addFloors|walls|roof|trim|floor|base|accent)$/],
   'minecraft.undo': ['unreal.undo', /^$/]
 }
-export interface UnrealCommand { tool: 'unreal.build' | 'unreal.rebuild' | 'unreal.undo' | 'unreal.import'; args: Record<string, unknown>; lemma: Lemma; openEnded?: boolean }
+interface UnrealCommand { tool: 'unreal.build' | 'unreal.rebuild' | 'unreal.undo' | 'unreal.import'; args: Record<string, unknown>; lemma: Lemma; openEnded?: boolean }
 /** The same buildings, put up in an open Unreal level: "ابنِ قلعة" in front of the editor, or "… في Unreal" anywhere. */
 export function unrealBuilding(t: readonly Token[], from: number, end: number, head: MinecraftHead, text: string, inFront: boolean): UnrealCommand[] | null {
   const words: Token[] = t.slice(0, from)
@@ -388,7 +389,7 @@ function rules(w: Words, head: MinecraftHead): MinecraftCommand[] | null {
     if (w.take(MODE_WORD)) continue
     const mode = w.take(MODES)
     if (!mode || mode.value === 'hardcore') { w.i = start; return null }
-    add(`gamemode ${mode.value}`, mode.value === 'creative' ? 'حوّلتك إلى النمط الإبداعي' : 'حوّلتك إلى نمط النجاة')
+    add(...TO_MODE[mode.value])
   }
   if (peaceful) return out
   w.i = start
@@ -407,7 +408,7 @@ function sky(w: Words, head: MinecraftHead, own: Own): MinecraftCommand[] | null
     const sort = !!w.take(MODE_WORD)
     w.skip()
     const mode = w.take(MODES)
-    if (mode && mode.value !== 'hardcore' && !about && (me || sort || head.lemma) && w.done) return say([`gamemode ${mode.value}`, mode.value === 'creative' ? 'حوّلتك إلى النمط الإبداعي' : 'حوّلتك إلى نمط النجاة'])
+    if (mode && mode.value !== 'hardcore' && !about && (me || sort || head.lemma) && w.done) return say(TO_MODE[mode.value])
     const what = !me && !sort && !mode ? w.take(TIMES) ?? w.take(WEATHER) : null
     if (what && head.lemma && (about || head.pronoun || head.lemma === 'set') && w.done) return say(what.value)
   }
@@ -486,7 +487,8 @@ function factor(w: Words, bigger: boolean): number {
 function change(w: Words, head: MinecraftHead, own: Own, t: readonly Token[], from: number): MinecraftCommand[] | null {
   const start = w.i
   const back = (): null => { w.i = start; return null }
-  const lemma = head.lemma
+  // "حوّل" goes to a window everywhere else; here it turns what stands into something else.
+  const lemma = head.lemma === 'go' && /^(?:حول|بدل)/.test(t[from - 1]?.n ?? '') ? 'change' : head.lemma
   const done = (args: Record<string, unknown>, relative = false): MinecraftCommand[] => [{ tool: 'minecraft.change', args, lemma: lemma ?? 'set', ...(relative && { openEnded: true }) }]
   const thing = (): boolean => { w.skip(); return !!(w.take(BUILDING) ?? w.thing()) }
 
@@ -513,6 +515,15 @@ function change(w: Words, head: MinecraftHead, own: Own, t: readonly Token[], fr
       return w.done ? done({ taller: degree?.value === 'little' ? 1.15 : degree ? 1.7 : 1.35 }, true) : back()
     }
   }
+  // "حوّل الأفعوانية إلى مائية", "خلي الأفعوانية خشبية": another track, not other colours.
+  if (lemma === 'change' || lemma === 'set') {
+    w.skip()
+    const coaster = (): string | null => { w.skip(); const m = names().kinds.match(w.t, w.i); if (!m || (m.value !== 'roller_coaster' && !coasterThemes().some(([id]) => id === m.value))) return null; w.i += m.len; return m.value }
+    const first = coaster()
+    const to = coaster() ?? (first ? w.take(names().coasters)?.value : null) ?? ((head.pronoun || lemma === 'set') && first !== 'roller_coaster' ? first : null)
+    if (to && w.done && (first || head.pronoun)) return done({ style: to })
+    w.i = start
+  }
   // "غيّر ستايل البيت [إلى ياباني]", "أريد ستايلاً آخر", "خلي شكله ياباني".
   if ((lemma ? ['change', 'set', 'make'].includes(lemma) : head.want || w.at?.n === 'another') && !(lemma === 'make' && !head.want && !STYLE_WORD.match(w.t, w.i))) {
     w.skip()
@@ -522,9 +533,12 @@ function change(w: Words, head: MinecraftHead, own: Own, t: readonly Token[], fr
     if (w.take(STYLE_WORD)) {
       const owner = (): void => { w.skip(); while (OWNER.test(w.at?.n ?? '')) { w.i++; w.skip() } }
       owner()
-      const style = (): string | null => { w.skip(); const s = names().styles.match(w.t, w.i); if (s) w.i += s.len; return s?.value ?? null }
+      let coaster = false
+      const style = (): string | null => { w.skip(); const s = (coaster ? names().coasters.match(w.t, w.i) : null) ?? names().styles.match(w.t, w.i) ?? names().coasters.match(w.t, w.i); if (s) w.i += s.len; return s?.value ?? null }
       let to = style()
-      const what = !to && !!(w.take(BUILDING) ?? w.thing(true))
+      const named = to ? null : w.take(BUILDING) ?? w.thing(true)
+      const what = !!named
+      coaster = !!named && 'kind' in named && named.kind === 'roller_coaster'
       owner()
       w.take(STYLE_WORD)
       to ??= style()
@@ -769,7 +783,7 @@ const GROUPS = new Lexicon<string>([
   ['towers', 'أبراج|برج|towers'], ['skyscrapers', 'ناطحات|ناطحات سحاب|skyscrapers'], ['worship', 'مساجد|جوامع|كنائس|معابد|mosques|temples'], ['bridges', 'جسور|جسر|أسوار|بوابات|كباري|bridges|walls|gates'],
   ['monuments', 'معالم|آثار|تماثيل|اهرامات|monuments|statues'], ['ships', 'سفن|سفينة|قوارب|مراكب|ships|boats'], ['aircraft', 'طائرات|طيارات|صواريخ|planes|rockets'], ['vehicles', 'سيارات|مركبات|قطارات|cars|vehicles|trains'],
   ['nature', 'أشجار|شجر|طبيعة|trees'], ['animals', 'حيوانات|حيوان|animals'], ['characters', 'شخصيات|characters'], ['pixel', 'رسومات|رسمات|بكسل ارت|pixel art'], ['gardens', 'حدائق|مزارع|gardens|farms'],
-  ['fun', 'ملاعب|ألعاب|ملاهي|stadiums|rides'], ['industry', 'مصانع|factories'], ['objects', 'ديكور|ديكورات|أثاث|decorations'], ['compounds', 'قرى|جزر|أطلال|villages|islands|ruins']
+  ['coasters', 'أفعوانيات|الأفعوانيات|أفعوانية|الأفعوانية|للأفعوانية|رولر كوستر|roller coasters|roller coaster'], ['fun', 'ملاعب|ألعاب|ملاهي|stadiums|rides'], ['industry', 'مصانع|factories'], ['objects', 'ديكور|ديكورات|أثاث|decorations'], ['compounds', 'قرى|جزر|أطلال|villages|islands|ruins']
 ])
 const LINKS = /^(?:اللي|الي|يلي|التي|الذي|ان|انك|عليها|عليه|انت|انه|كل|كلها|غير|ثاني|ثانيه|مختلفه|مختلف|من|في|ب|علي|لي|لنا|هي|هو|حتي|يا|all|the|a|of|you|to|in|me|are|there|that|different)$/
 
@@ -798,5 +812,5 @@ export function catalogQuestion(t: readonly Token[], from: number, end: number, 
   // Away from the game only what is surely about building counts, and never in front of another program that builds.
   if (!named && (elsewhere || (!inGame && !builds))) return null
   if (!(builds || (able && (styles || sorts || group)) || (asks && (styles || group) && inGame))) return null
-  return { tool: 'minecraft.catalog', args: { ...(styles ? { styles: true } : group ? { group } : {}) }, lemma: 'make' }
+  return { tool: 'minecraft.catalog', args: { ...(styles && group !== 'coasters' ? { styles: true } : group ? { group } : {}) }, lemma: 'make' }
 }

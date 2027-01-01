@@ -35,7 +35,6 @@ static unsafe class Native
     [DllImport("user32.dll")] public static extern uint MapVirtualKeyW(uint code, uint mapType);
     [DllImport("user32.dll")] public static extern nint WindowFromPoint(POINT p);
     [DllImport("winmm.dll")] public static extern uint timeBeginPeriod(uint ms);
-    [DllImport("winmm.dll")] public static extern uint timeEndPeriod(uint ms);
 
     // ── Hooks and messages ──
     public delegate nint HookProc(int code, nint wParam, nint lParam);

@@ -2,10 +2,10 @@ import type { BrainLevel, BrainProviderId, Settings } from '@shared/contracts'
 import { matchVerb, NEXT, QUESTION } from '../nlu/lexicon'
 import { tokenize } from '../nlu/normalize'
 
-export const LEVELS: readonly BrainLevel[] = ['fast', 'medium', 'strong', 'pro']
+const LEVELS: readonly BrainLevel[] = ['fast', 'medium', 'strong', 'pro']
 export type CloudProvider = Exclude<BrainProviderId, 'local'>
 
-export const DEFAULT_MODELS: Record<CloudProvider, Record<BrainLevel, string>> = {
+const DEFAULT_MODELS: Record<CloudProvider, Record<BrainLevel, string>> = {
   openai: { fast: 'gpt-6-luna', medium: 'gpt-6.1-terra', strong: 'gpt-6.2-sol', pro: 'gpt-6.3-astra' },
   // gemini-4-carbon has no free tier.
   gemini: { fast: 'gemini-3.8-flash', medium: 'gemini-3.8-flash', strong: 'gemini-4-carbon', pro: 'gemini-4-carbon' },
@@ -38,7 +38,7 @@ export function targetFor(level: BrainLevel, settings: Settings, hasKey: (p: Bra
   return provider ? { provider, model: DEFAULT_MODELS[provider][level], effort } : localTarget(level)
 }
 
-export interface Demand {
+interface Demand {
   level: BrainLevel
   /** The user wants something done, so an answer without any tool call is suspicious. */
   action: boolean

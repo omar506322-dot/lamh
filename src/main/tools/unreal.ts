@@ -8,16 +8,17 @@ import { readdir, readFile } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join } from 'node:path'
-import type { HostClient, ToolResult, ToolSpec } from '@shared/contracts'
+import type { HostClient, ToolSpec } from '@shared/contracts'
 import { implement } from '@shared/tool-catalog'
 import { bestName } from '../nlu/sounds'
+import { failure } from '../common'
 
-export const UNREAL_MCP_PORT = 8000
+const UNREAL_MCP_PORT = 8000
 const SKIP = new Set(['node_modules', '$recycle.bin', 'system volume information', 'windows', 'program files', 'program files (x86)', 'programdata', 'appdata', 'intermediate', 'saved', 'deriveddatacache', 'binaries', 'content', 'engine', '.git'])
 
-export interface UnrealProject { name: string; path: string; engine: string }
-export interface UnrealEngine { version: string; root: string; editor: string; mcp: boolean }
-export interface UnrealOptions {
+interface UnrealProject { name: string; path: string; engine: string }
+interface UnrealEngine { version: string; root: string; editor: string; mcp: boolean }
+interface UnrealOptions {
   host: Pick<HostClient, 'call'>
   /** Called once the editor window is there, so that the hub starts looking for its MCP server. */
   onOpened?: () => void
@@ -30,7 +31,6 @@ export interface UnrealOptions {
   start?: (exe: string, args: string[], options: SpawnOptions) => { pid?: number | undefined; unref(): void; once(event: 'error', fn: (e: Error) => void): unknown }
 }
 
-const failed = (summary: string, error: string, data?: unknown): ToolResult => ({ ok: false, verified: false, summary, error, ...(data !== undefined && { data }) })
 const plain = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
 
 /** Breadth-first and bounded: a project folder is never searched further. */
@@ -106,10 +106,10 @@ export function createUnrealTools({ host, onOpened, folders, searchRoots = defau
           if (heard) matches = all.filter((p) => p.name === all[heard.index]!.name)
           // Two copies of one project can only be told apart by where they are.
           const called = (p: UnrealProject): string => (matches.filter((m) => m.name === p.name).length > 1 ? `${p.name} في ${dirname(dirname(p.path))}` : p.name)
-          if (matches.length > 1) return failed(`يوجد أكثر من مشروع: ${matches.slice(0, 5).map(called).join('، ')}. أيها تقصد؟`, 'several projects match', { projects: matches })
+          if (matches.length > 1) return failure(`يوجد أكثر من مشروع: ${matches.slice(0, 5).map(called).join('، ')}. أيها تقصد؟`, 'several projects match', { projects: matches })
           chosen = matches[0]
         }
-        if (!chosen) return failed(project ? `لم أجد مشروع Unreal باسم «${project}».` : 'لم أجد مشاريع Unreal على الجهاز.', 'project not found', { projects: all })
+        if (!chosen) return failure(project ? `لم أجد مشروع Unreal باسم «${project}».` : 'لم أجد مشاريع Unreal على الجهاز.', 'project not found', { projects: all })
         const title = basename(dirname(chosen.path)) === chosen.name ? chosen.name : basename(chosen.path, '.uproject')
         const { windows } = await host.call('windows.list', {}, { signal: ctx.signal })
         const already = windows.find((w) => /^UnrealEditor/i.test(w.processName) && w.title.includes(title))
@@ -120,26 +120,26 @@ export function createUnrealTools({ host, onOpened, folders, searchRoots = defau
           return { ok: true, verified: true, summary: joined ? `مشروع ${chosen.name} مفتوح أصلاً، وأظهرته أمامك.` : `مشروع ${chosen.name} مفتوح أصلاً، وأظهرته أمامك. لكي أبني داخله يجب أن أفتحه أنا: احفظ عملك وأغلقه، ثم قل: افتح مشروع ${chosen.name}.`, data: { ...chosen, windowId: already.windowId } }
         }
         const engine = engines().find((e) => e.version === chosen.engine)
-        if (!engine) return failed(`يحتاج المشروع إلى Unreal ${chosen.engine || 'بنسخة خاصة'}، وهي غير مثبتة على الجهاز.`, 'engine not installed')
-        if (ctx.signal.aborted) return failed('توقفت قبل فتح Unreal.', 'cancelled')
+        if (!engine) return failure(`يحتاج المشروع إلى Unreal ${chosen.engine || 'بنسخة خاصة'}، وهي غير مثبتة على الجهاز.`, 'engine not installed')
+        if (ctx.signal.aborted) return failure('توقفت قبل فتح Unreal.', 'cancelled')
         // Command-line switches of UE 5.8 (ModelContextProtocolSettings.cpp, PluginManager.cpp). The server listens on this PC only.
         const args = [chosen.path, ...(engine.mcp ? ['-EnablePlugins=ModelContextProtocol,EditorToolset', '-ModelContextProtocolStartServer', `-ModelContextProtocolPort=${UNREAL_MCP_PORT}`] : [])]
         const child = start(engine.editor, args, { detached: true, stdio: 'ignore', cwd: dirname(engine.editor) })
         const error = await new Promise<Error | null>((resolve) => { child.once('error', resolve); setTimeout(() => resolve(null), 300) })
-        if (error) return failed('لم أستطع تشغيل Unreal.', error.message)
+        if (error) return failure('لم أستطع تشغيل Unreal.', error.message)
         child.unref()
         ctx.log(`تشغيل Unreal ${engine.version}`, { project: chosen.path })
         // The editor compiles shaders on the way; waiting in short rounds keeps a stop instant.
         const deadline = Date.now() + 240_000
         while (Date.now() < deadline) {
-          if (ctx.signal.aborted) return failed('توقفت. أما Unreal نفسه فما زال قيد الفتح.', 'cancelled')
+          if (ctx.signal.aborted) return failure('توقفت. أما Unreal نفسه فما زال قيد الفتح.', 'cancelled')
           const { window } = await host.call('windows.waitFor', { processName: 'UnrealEditor', titleContains: title, timeoutMs: 5000 }, { signal: ctx.signal })
           if (window) {
             onOpened?.()
             return { ok: true, verified: true, summary: `فتحت مشروع ${chosen.name} على Unreal ${engine.version}.`, data: { ...chosen, windowId: window.windowId, mcp: engine.mcp } }
           }
         }
-        return failed('شغّلت Unreal، لكن نافذة المشروع لم تظهر خلال 4 دقائق.', 'window did not appear')
+        return failure('شغّلت Unreal، لكن نافذة المشروع لم تظهر خلال 4 دقائق.', 'window did not appear')
       }
     })
   ]

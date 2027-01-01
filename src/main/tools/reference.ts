@@ -5,8 +5,9 @@
 import type { ToolResult, ToolSpec } from '@shared/contracts'
 import { implement } from '@shared/tool-catalog'
 import { normalize } from '../nlu/normalize'
+import { failure } from '../common'
 
-export interface ReferenceToolOptions {
+interface ReferenceToolOptions {
   fetch?: typeof fetch
   /** The whole look-up. After it, whatever has arrived is used, and building goes on. */
   budgetMs?: number
@@ -70,7 +71,6 @@ function matches(subject: string, page: Page): boolean {
   return met > 0 && met >= wanted.length / 2
 }
 
-const failed = (summary: string, error: string): ToolResult => ({ ok: false, verified: false, summary, error })
 
 export function createReferenceTools({ fetch: get = fetch, budgetMs = BUDGET_MS }: ReferenceToolOptions = {}): ToolSpec[] {
   const known = new Map<string, ToolResult>()
@@ -152,7 +152,7 @@ export function createReferenceTools({ fetch: get = fetch, budgetMs = BUDGET_MS 
       run: async ({ subject, want = '' }, ctx) => {
         // A model may pass the whole request; a name is never this long.
         const name = subject.replace(/\s+/g, ' ').trim().split(' ').slice(0, 8).join(' ').slice(0, 80)
-        if (words(name).length === 0) return failed('لم أعرف عمّ أبحث.', 'empty subject')
+        if (words(name).length === 0) return failure('لم أعرف عمّ أبحث.', 'empty subject')
         const key = normalize(name)
         const before = known.get(key)
         if (before) return before
@@ -163,8 +163,8 @@ export function createReferenceTools({ fetch: get = fetch, budgetMs = BUDGET_MS 
           if (known.size > KEEP) known.delete(known.keys().next().value!)
           return result
         } catch (e) {
-          if (ctx.signal.aborted) return failed('وقفت البحث.', 'cancelled')
-          return failed(`لم أستطع الوصول إلى مراجع عن ${name}، فسأعتمد على ما أعرفه.`, e instanceof Error ? e.message : String(e))
+          if (ctx.signal.aborted) return failure('وقفت البحث.', 'cancelled')
+          return failure(`لم أستطع الوصول إلى مراجع عن ${name}، فسأعتمد على ما أعرفه.`, e instanceof Error ? e.message : String(e))
         }
       }
     })

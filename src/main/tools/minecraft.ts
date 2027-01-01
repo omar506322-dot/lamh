@@ -10,15 +10,15 @@ import { gamePlaces, type GamePlaces } from '../minecraft/game'
 import type { Pace } from '../minecraft/hands'
 import { DESIGN_NAMES as NAMES } from '../minecraft/names'
 import { MODE_NAMES } from '../minecraft/menus'
-import { book, catalogAnswer, entryNamed, searchKinds, styleNamed } from '../minecraft/encyclopedia'
+import { book, catalogAnswer, coasterLike, entryNamed, searchKinds, styleNamed } from '../minecraft/encyclopedia'
 
-export interface MinecraftToolOptions { host: HostClient; bus: Bus; now?: () => number; /** Where games keep their files; tests give their own. */ places?: GamePlaces; pace?: Pace; tick?: number }
+interface MinecraftToolOptions { host: HostClient; bus: Bus; now?: () => number; /** Where games keep their files; tests give their own. */ places?: GamePlaces; pace?: Pace; tick?: number }
 
 const SIZE = { small: 'صغير', medium: '', large: 'كبير', huge: 'ضخم' } as const
 const FEMININE = new Set<Design>(['castle', 'lighthouse', 'ship', 'pixel_art', 'garden', 'farm', 'fountain'])
 const said = (m: string | undefined): string => (m ? findMaterial(m)?.ar ?? m : '')
 
-export function buildTitle(a: ToolArgs<'minecraft.build'>): string {
+function buildTitle(a: ToolArgs<'minecraft.build'>): string {
   if (a.resume) return 'أكمل البناء في ماينكرافت'
   if (a.again) return 'أبنيه في ماينكرافت'
   const kind = a.kind ? entryNamed(book(), a.kind) : null
@@ -28,9 +28,9 @@ export function buildTitle(a: ToolArgs<'minecraft.build'>): string {
   const looks = [style && `بستايل ${style.ar}`, a.walls && `من ${said(a.walls)}`, a.roof && `بسقف ${said(a.roof)}`].filter(Boolean).join(' و')
   return `أبني ${name}${a.purpose ? '' : size}${looks && !a.purpose ? ` ${looks}` : ''} في ماينكرافت`
 }
-export function changeTitle(a: ToolArgs<'minecraft.change'>): string {
+function changeTitle(a: ToolArgs<'minecraft.change'>): string {
   const what = [
-    a.style && (a.style === 'another' ? 'ستايل آخر' : `ستايل ${styleNamed(book(), a.style)?.ar ?? a.style}`), a.scale !== undefined && (a.scale >= 1 ? 'أكبّره' : 'أصغّره'), a.size && `الحجم ${SIZE[a.size] || 'وسط'}`, a.taller !== undefined && (a.taller >= 1 ? 'أعلّيه' : 'أوطّيه'),
+    a.style && (a.style === 'another' ? 'ستايل آخر' : `ستايل ${styleNamed(book(), a.style)?.ar ?? coasterLike(a.style)?.ar ?? a.style}`), a.scale !== undefined && (a.scale >= 1 ? 'أكبّره' : 'أصغّره'), a.size && `الحجم ${SIZE[a.size] || 'وسط'}`, a.taller !== undefined && (a.taller >= 1 ? 'أعلّيه' : 'أوطّيه'),
     a.floors !== undefined && `${a.floors} طوابق`, a.addFloors !== undefined && (a.addFloors > 0 ? 'أزيد طابق' : 'أنقص طابق'),
     a.walls && `الحيطان ${said(a.walls)}`, a.roof && `السقف ${said(a.roof)}`, a.floor && `الأرضية ${said(a.floor)}`, a.trim && `الأطراف ${said(a.trim)}`, a.base && `القاعدة ${said(a.base)}`, a.accent && `التفاصيل ${said(a.accent)}`,
     a.text && 'الكتابة', a.add?.length && 'أضيف عليه'
@@ -38,7 +38,7 @@ export function changeTitle(a: ToolArgs<'minecraft.change'>): string {
   return `تعديل البناء: ${what || 'بدون تغيير'}`
 }
 
-export function worldTitle(a: ToolArgs<'minecraft.world'>): string {
+function worldTitle(a: ToolArgs<'minecraft.world'>): string {
   if (a.action === 'leave') return 'أخرج من عالم ماينكرافت إلى القائمة'
   if (a.action === 'open') return a.name ? `أفتح عالم ${quote(a.name, 32)} في ماينكرافت` : 'أفتح آخر عالم في ماينكرافت'
   return `أنشئ عالم ماينكرافت جديداً${a.name ? ` ${quote(a.name, 32)}` : ''}${a.mode ? ` بنمط ${MODE_NAMES[a.mode]}` : ''}${a.type === 'flat' ? '، أرضه مسطحة' : ''}`

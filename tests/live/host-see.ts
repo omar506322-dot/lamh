@@ -1,6 +1,6 @@
 /**
  * Runs LAMH's own tools one after the other on the real screen and keeps what it saw in test-results/see.
- *   node tests/live/host-run.mjs host-see '[["app.open",{"name":"ماينكرافت فور ويندوز"}],["wait",9000],["shot","menu"]]'
+ *   node tests/live/run.mjs host-see '[["app.open",{"name":"ماينكرافت فور ويندوز"}],["wait",9000],["shot","menu"]]'
  * Stops the moment the mouse or the keyboard is used by somebody else. IDLE=0 skips the wait for a free PC.
  */
 import { mkdirSync, writeFileSync } from 'node:fs'

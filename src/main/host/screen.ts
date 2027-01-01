@@ -23,14 +23,14 @@ export interface Reading {
   at: number
 }
 
-export interface ReadOptions {
+interface ReadOptions {
   maxNodes?: number
   /** auto: only when the program tells too little about itself. */
   pixels?: 'auto' | 'always' | 'never'
 }
 
 /** The assistant's own browser window, as the browser tools see it. */
-export interface OwnBrowser {
+interface OwnBrowser {
   pid(): number | null
   /** Closes its pages whose title or address fits; returns their titles. */
   closePages(name: string): Promise<string[]>

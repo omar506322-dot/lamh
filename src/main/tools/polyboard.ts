@@ -4,7 +4,8 @@
  */
 import type { HostClient, Rect, ToolContext, ToolResult, ToolSpec, WindowPart } from '@shared/contracts'
 import { implement, type ToolArgs } from '@shared/tool-catalog'
-import { failure, hostFailure } from '../host/errors'
+import { failure } from '../common'
+import { hostFailure } from '../host/errors'
 import { screenOf, type SeenWindow } from '../host/screen'
 import { quote } from '../host/text'
 

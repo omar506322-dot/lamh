@@ -1,6 +1,6 @@
 /**
  * Other sizes than 275 and 90, which the program remembers and shows by itself.
- * "افتح بولي بورد" → "سوي كابينت جديد" → "حط الارتفاع 275 والعرض 90", in the real PolyBoard: node tests/live/host-run.mjs host-polyboard
+ * "افتح بولي بورد" → "سوي كابينت جديد" → "حط الارتفاع 275 والعرض 90", in the real PolyBoard: node tests/live/run.mjs host-polyboard
  * The dialog is cancelled and the program closed; nothing is saved. Does nothing when PolyBoard is already open.
  */
 import { begin } from './host-away'

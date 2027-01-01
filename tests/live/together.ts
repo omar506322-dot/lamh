@@ -1,11 +1,11 @@
 /**
  * Ears and brain on the graphics card at the same time, as in the app: which hearing model is chosen, how fast both answer, what is left.
- *   node tests/live/blender-run.mjs tests/live/together.ts [corpus.json] [brain first]
+ *   node tests/live/run.mjs together [corpus.json] [brain first]
  * About a minute. Nothing is recorded or played. Refuses to start while a game runs or memory is short.
  */
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import { settingsSchema } from '@shared/contracts'
 import { catalog, implement, type ToolName } from '@shared/tool-catalog'
 import { createBrain } from '../../src/main/brain'

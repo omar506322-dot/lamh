@@ -37,7 +37,6 @@ sealed class Gate(Action releaseHeldInput)
         _halted = false;
     }
 
-    public void ReleaseAll() { lock (_input) releaseHeldInput(); }
 
     public Ticket Enter(long epoch, CancellationToken cancel)
     {

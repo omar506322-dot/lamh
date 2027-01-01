@@ -150,11 +150,11 @@ export function createGameLink() {
     close(): void { socket?.destroy(); lost(); server?.close(); server = null }
   }
 }
-export type GameLink = ReturnType<typeof createGameLink>
+type GameLink = ReturnType<typeof createGameLink>
 
 export const CHEATS_BEDROCK = 'خيار الغش معطّل في هذا العالم، ولا تقبل ماينكرافت أوامر البناء من دونه. افتح Game من الإعدادات ثم فعّل Cheats، وبعدها قل: أكمل البناء.'
 
-export function readReply(r: Reply): Answer {
+function readReply(r: Reply): Answer {
   const text = r.statusMessage ?? ''
   if (/cheats/i.test(text)) return { kind: 'unknownCommand', text }
   if (r.statusCode === 0 || r.statusCode === undefined) {

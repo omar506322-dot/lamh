@@ -6,7 +6,7 @@
 import { forVersion, idOf, isPlant, stageOf, toBedrock, turned, atLeast, type State, type Version } from './blocks'
 import { boundsOf, pack, unpack, type Box, type Cells } from './canvas'
 
-export const MAX_FILL = 32768
+const MAX_FILL = 32768
 
 export interface Fill {
   box: Box

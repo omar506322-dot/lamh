@@ -85,7 +85,7 @@
 
 ```
 npx vitest run tests/unit/orchestrator tests/unit/policy
-node tests/live/orchestrator-run.mjs
+node tests/live/run.mjs --electron orchestrator-live
 ```
 
 ## التحديثات

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { ToolRegistry, ToolSpec } from '@shared/contracts'
+import { isObject } from '../common'
 import { findPrograms } from '../knowledge'
 import { matchVerb } from '../nlu/lexicon'
 import { normalize, tokenize } from '../nlu/normalize'
@@ -19,7 +20,6 @@ export function wireName(name: string): string {
 const words = (list: string): RegExp => new RegExp(list.split('|').map((w) => normalize(w)).join('|'))
 
 type Json = Record<string, unknown>
-const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 /** Rewrites what some providers and the local grammar do not understand, without changing the meaning. */
 function simplify(schema: unknown): unknown {

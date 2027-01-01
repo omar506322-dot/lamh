@@ -5,7 +5,7 @@ import type { Store } from './store'
 
 export { createStore, type SettingsPatch, type Store } from './store'
 
-export type MemoryWrite = { ok: true; item: MemoryItem } | { ok: false; reason: 'disabled' | 'secret' | 'empty' | 'missing'; message: string }
+type MemoryWrite = { ok: true; item: MemoryItem } | { ok: false; reason: 'disabled' | 'secret' | 'empty' | 'missing'; message: string }
 
 export interface Memory {
   add(input: { text: string; kind: MemoryKind; scope?: string }): MemoryWrite

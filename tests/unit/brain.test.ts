@@ -114,6 +114,9 @@ describe('free by default', () => {
     const [url, init] = network.mock.calls[0]!
     expect(url).not.toContain('kkkk')
     expect(JSON.parse(init.body as string)).toMatchObject({ uses: 1, bidiGenerateContentSetup: { model: 'models/gemini-4-live' } })
+    // The page sends the handle that resumes a session itself: the token must leave that field to it.
+    expect(JSON.parse(init.body as string).fieldMask.split(',')).toEqual(Object.keys(c.session as object))
+    expect(c.session).not.toHaveProperty('sessionResumption')
     expect(JSON.stringify(c)).not.toContain('kkkk')
   })
 })

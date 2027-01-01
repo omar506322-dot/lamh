@@ -52,7 +52,7 @@ export interface Link {
 /** Resolves when the provider is ready to listen. */
 export type OpenLink = (host: LinkHost, credentials: Credentials, signal: AbortSignal) => Promise<Link>
 
-export interface CloudOptions {
+interface CloudOptions {
   provider: CloudProvider
   api: NexoraApi
   settings: Settings

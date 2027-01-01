@@ -7,7 +7,7 @@ declare global {
 }
 export const api = window.nexora
 
-export interface Message { id: string; who: 'user' | 'assistant'; text: string; at: number; open: boolean }
+interface Message { id: string; who: 'user' | 'assistant'; text: string; at: number; open: boolean }
 export interface UiState {
   ready: boolean
   state: AssistantState

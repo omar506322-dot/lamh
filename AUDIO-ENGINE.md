@@ -107,9 +107,9 @@ OpenAI Realtime ‏(WebRTC) وGemini Live ‏(WebSocket) بمفتاح مؤقت �
 ```
 npx vitest run tests/unit/voice-
 node tests/live/voice-renderer.mjs                 # الميكروفون والمشغّل والعملاء السحابيون داخل Electron
-node tests/live/voice-run.mjs partials             # تأخر النص عن الصوت
-node tests/live/voice-run.mjs accuracy             # نسبة خطأ الكلمات لكل صيغة تلقين
-node tests/live/voice-run.mjs local barge          # المقاطعة
+node tests/live/run.mjs voice-partials             # تأخر النص عن الصوت
+node tests/live/run.mjs voice-accuracy             # نسبة خطأ الكلمات لكل صيغة تلقين
+node tests/live/run.mjs voice-local barge          # المقاطعة
 ```
 
 لا شيء منها يسجل الميكروفون أو يُصدر صوتاً. أغلقوا الألعاب قبلها، لأن الكرت المشغول يغيّر الأرقام.

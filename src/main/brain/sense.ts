@@ -78,7 +78,7 @@ export function concernsWindow(text: string, front: string | null, action: boole
   if (named.length && !named.some((p) => p.id === here?.id)) return false
   if (here && TOOLED.has(here.id)) return false
   if (isMinecraft(front) && !/launcher/i.test(front)) return false
-  const sized = tokens.some((t, i) => DIMENSIONS.match(tokens, i) && tokens.slice(i + 1, i + 5).some((_, k) => parseNumber(tokens, i + 1 + k)))
+  const sized = tokens.some((_, i) => DIMENSIONS.match(tokens, i) && tokens.slice(i + 1, i + 5).some((_, k) => parseNumber(tokens, i + 1 + k)))
   if (ON_SCREEN.test(said) || sized) return true
   // "قديش العرض هلأ؟"
   if (!action && tokens.some((_, i) => DIMENSIONS.match(tokens, i)) && ((here && MODELLERS.has(here.id)) || NOW.test(said))) return true

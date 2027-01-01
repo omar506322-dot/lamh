@@ -25,7 +25,7 @@ export interface SegmenterOptions {
   maxTurnMs: number
 }
 
-export const SEGMENTER_DEFAULTS: SegmenterOptions = {
+const SEGMENTER_DEFAULTS: SegmenterOptions = {
   preRollMs: 480,
   minSpeechMs: 64,
   minSpeechPlayingMs: 160,
@@ -38,7 +38,7 @@ export const SEGMENTER_DEFAULTS: SegmenterOptions = {
 }
 
 /** What other programs play counts as sound in the room from this level on, on the 0..1 scale of the volume mixer. */
-export const PC_AUDIBLE = 0.02
+const PC_AUDIBLE = 0.02
 /** The microphone hears a video later than Windows meters it: echo removal alone holds its signal back by 170 ms. */
 const PC_TAIL_MS = 800
 /** How long the level of what leaks through is learnt when a program starts to play; nobody opens a turn meanwhile. */

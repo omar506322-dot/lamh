@@ -1,5 +1,5 @@
 /**
- * How far the live text runs behind the voice, on this PC: node tests/live/voice-run.mjs partials [from] [to]
+ * How far the live text runs behind the voice, on this PC: node tests/live/run.mjs voice-partials [from] [to]
  * Synthetic speakers are streamed at the speed of a microphone into the real speech process. When each word ended is
  * read from Whisper's own alignment of the whole recording. Nothing is recorded or played.
  */
@@ -10,7 +10,8 @@ import { settingsSchema, type VoiceEvent } from '../../src/shared/contracts'
 import { KNOWN_APPS } from '../../src/main/host/apps'
 import { createLocalVoice } from '../../src/main/voice/local'
 import { encodeWav, findCuda } from '../../src/main/voice/stt'
-import { normalize, wordErrorRate, words } from '../../src/main/voice/text'
+import { normalize, words } from '../../src/main/voice/text'
+import { wordErrorRate } from './word-errors'
 import { loadSherpa, SherpaTts } from '../../src/main/voice/tts'
 import { Resampler } from '../../src/renderer/audio/resample'
 import { SENTENCES } from './voice-sentences'

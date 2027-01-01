@@ -11,7 +11,7 @@ export type { AuditLog, AuditStore } from './audit'
 
 export const APPROVAL_TTL_MS = 60_000
 
-export type Decision =
+type Decision =
   | { type: 'allow'; risk: Risk }
   /** The user is still talking; an effect must wait for the whole sentence. */
   | { type: 'defer'; risk: Risk }

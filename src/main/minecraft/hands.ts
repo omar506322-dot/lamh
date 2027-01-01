@@ -8,7 +8,7 @@ import { followLog, type Answer, type LogFollower, type Sentences } from './log'
 export class Trouble extends Error {
   constructor(message: string, readonly reason: 'menu' | 'silent' | 'cheats' | 'window' | 'other' = 'other') { super(message) }
 }
-export type Expect = 'fill' | 'numbers' | 'any'
+type Expect = 'fill' | 'numbers' | 'any'
 
 export interface Console {
   dialect: Dialect
@@ -80,7 +80,7 @@ const foot = (r: Rect): Rect => ({ x: r.x, y: Math.round(r.y + r.height * 0.86),
 export interface Pace { opening: number; poll: number; answer: number; /** Between commands that need no typing, so that the building can be watched. */ show: number; /** The same for Bedrock, which looks at the keyboard once per frame. */ echoing?: number; /** Before the game is brought back to the front. */ back?: number }
 export const PACE: Pace = { opening: 60, echoing: 110, poll: 10, answer: 2500, show: 45 }
 
-export interface ChatOptions { host: HostClient; pace?: Pace; window: WindowInfo; commandKey: string; chatKey: string; /** The letter of the key that opens the chat lands in the chat: "ف" on an Arabic keyboard. */ echoes?: boolean; menu: string[]; paused: string[] }
+interface ChatOptions { host: HostClient; pace?: Pace; window: WindowInfo; commandKey: string; chatKey: string; /** The letter of the key that opens the chat lands in the chat: "ف" on an Arabic keyboard. */ echoes?: boolean; menu: string[]; paused: string[] }
 
 export function createChat({ host, window, commandKey, chatKey, echoes, menu, paused, pace = PACE }: ChatOptions) {
   const first = (echoes ? pace.echoing : undefined) ?? pace.opening
@@ -142,7 +142,7 @@ export function createChat({ host, window, commandKey, chatKey, echoes, menu, pa
 }
 export type Chat = ReturnType<typeof createChat>
 
-export interface JavaConsoleOptions { chat: Chat; dialect: Dialect; log: string; sentences: Sentences; pace?: Pace }
+interface JavaConsoleOptions { chat: Chat; dialect: Dialect; log: string; sentences: Sentences; pace?: Pace }
 
 export function createJavaConsole({ chat, dialect, log, sentences, pace = PACE }: JavaConsoleOptions): Console {
   const follower: LogFollower = followLog(log)

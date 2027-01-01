@@ -1,6 +1,6 @@
 /**
  * The whole chain in the real Unreal Engine: Arabic sentence → local model → orchestrator and policy → the editor's own server.
- *   node tests/live/blender-run.mjs tests/live/brain-unreal.ts ["sentence" …]
+ *   node tests/live/run.mjs brain-unreal ["sentence" …]
  * Opens its own empty project under test-results, never one of the user's. 
  * HANDS=0: the editor is open already; no window is touched, so the user can go on working.
  */

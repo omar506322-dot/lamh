@@ -7,7 +7,7 @@ import { boundsOf, Canvas, pack, type Box, type Cells } from './canvas'
 import { CHEATS_BEDROCK, connectBedrock, createGameLink, createLinkConsole, createTypedConsole } from './bedrock'
 import { draw, floorsOf, paletteOf, type Design, type Plan } from './designs'
 import { DEFAULT_PALETTE, drawParts, type Palette, type Role } from './parts'
-import { book, drawKind, entryNamed, entryOf, findEntries, floorsIn, named, nextStyle, styleMaterials, styleNamed } from './encyclopedia'
+import { book, coasterLike, drawKind, entryNamed, entryOf, findEntries, floorsIn, named, nextStyle, styleMaterials, styleNamed } from './encyclopedia'
 import { bedrockRoots, createEyes, javaFiles, languageOf, openJava, type Edition, type GamePlaces, type JavaGame } from './game'
 import { ask, createChat, createJavaConsole, PACE, pause, say, Trouble, type Console, type Pace } from './hands'
 import { isLauncher, startGame } from './launcher'
@@ -15,6 +15,7 @@ import { readWorld, type Answer, type WorldState } from './log'
 import { createBedrockMenus, createMenus, labelsOf, MODE_NAMES, screenOf, type Entered, type Screen, type WorldArgs } from './menus'
 import { createSight } from './sight'
 import { bedrockWorlds, javaWorlds, pickWorld } from './worlds'
+import { done, failure } from '../common'
 import { quote } from '../host/text'
 import { dirname } from 'node:path'
 
@@ -71,6 +72,8 @@ const clamp = (v: number): number => Math.min(3, Math.max(0.5, v))
 const styleIn = (said: string, now: string | undefined): string | undefined => (said === 'another' ? nextStyle(now) : styleNamed(book(), said)?.id)
 const storeysOf = (plan: Plan): number => { const e = plan.design ? null : entryOf(plan); return e ? plan.floors ?? floorsIn(e) : floorsOf(plan) }
 export function changed(w: Wish, a: ChangeArgs): Wish {
+  const ride = a.style && w.plan && entryOf(w.plan)?.form === 'coaster' ? coasterLike(a.style, w.plan.kind) : null
+  if (ride) { const { style: _, ...rest } = a; const { style: _old, ...plan } = w.plan!; return changed({ ...w, plan: { ...plan, kind: ride.id, materials: {} }, materials: {} }, rest) }
   const style = a.style && w.plan ? styleIn(a.style, w.plan.style) : undefined
   // A new style brings its own materials; only what is asked for together with it stays.
   const materials = { ...(style ? {} : w.materials), ...materialsIn(a) }
@@ -87,12 +90,12 @@ export function changed(w: Wish, a: ChangeArgs): Wish {
   return { ...w, plan, parts, materials }
 }
 /** A kind or a style that is not in the encyclopedia, with what comes closest to it. */
-function unheardOf(a: { kind?: string | undefined; design?: string | undefined; style?: string | undefined }): { said: string; near: string } | null {
+function unheardOf(a: { kind?: string | undefined; design?: string | undefined; style?: string | undefined }, now?: Plan): { said: string; near: string } | null {
   if (a.kind && !a.design && !entryNamed(book(), a.kind)) {
     const near = findEntries(book(), a.kind, 8)
     return { said: near.length ? `لا أعرف بناءً بهذا الاسم. الأقرب إليه: ${near.slice(0, 3).map((e) => e.ar).join('، ')}.` : 'لا أعرف بناءً بهذا الاسم.', near: near.length ? `no such kind; use one of: ${near.map((e) => e.id).join(', ')}, or write parts` : 'no such kind; write parts' }
   }
-  if (a.style && a.style !== 'another' && !styleNamed(book(), a.style)) return { said: 'لا أعرف ستايلاً بهذا الاسم.', near: `no such style; use one of: ${[...book().styles.keys()].join(', ')}` }
+  if (a.style && a.style !== 'another' && !styleNamed(book(), a.style) && !(now && entryOf(now)?.form === 'coaster' && coasterLike(a.style))) return { said: 'لا أعرف ستايلاً بهذا الاسم.', near: `no such style; use one of: ${[...book().styles.keys()].join(', ')}` }
   return null
 }
 export function drawWish(w: Wish): { cells: Cells; errors: string[]; palette: Palette } {
@@ -124,9 +127,9 @@ export interface Build {
   /** The change that is being made; asked for again after a stop, it is finished instead of made twice. */
   making?: string
 }
-export interface Outcome { commands: number; blocks: number; blocked: number; failed: number; confirmed: boolean }
+interface Outcome { commands: number; blocks: number; blocked: number; failed: number; confirmed: boolean }
 
-export interface BuilderOptions { host: HostClient; bus: Bus; places: GamePlaces; now?: () => number; pace?: Pace; /** Scales the waits in menus; tests do not wait. */ tick?: number; tell(text: string): void }
+interface BuilderOptions { host: HostClient; bus: Bus; places: GamePlaces; now?: () => number; pace?: Pace; /** Scales the waits in menus; tests do not wait. */ tick?: number; tell(text: string): void }
 
 const CHEATS_JAVA = 'لم تقبل ماينكرافت الأمر، أي أن الغش (Cheats) معطّل في هذا العالم. اضغط Esc، ثم Open to LAN، وفعّل Allow Cheats (أو Allow Commands)، واضغط Start LAN World. وبعدها قل: أكمل البناء.'
 const NO_GAME = 'ماينكرافت غير مفتوحة. قل: افتح ماينكرافت، وادخل إلى عالمك، وسأبني لك.'
@@ -138,7 +141,7 @@ const MAX_COMMANDS = 3000
 
 const blocksOf = (n: number): string => (n === 1 ? 'مكعباً واحداً' : n === 2 ? 'مكعبين' : n % 100 >= 3 && n % 100 <= 10 ? `${n} مكعبات` : n % 100 >= 11 ? `${n} مكعباً` : `${n} مكعب`)
 
-export interface GoArgs { to: 'open' | 'build' | 'surface' | 'up' | 'down' | 'forward' | 'back' | 'left' | 'right'; blocks?: number | undefined }
+interface GoArgs { to: 'open' | 'build' | 'surface' | 'up' | 'down' | 'forward' | 'back' | 'left' | 'right'; blocks?: number | undefined }
 interface Session { window: WindowInfo; edition: Edition; console: Console; world: string; java?: JavaGame }
 
 export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, tick = 1, tell }: BuilderOptions) {
@@ -371,7 +374,7 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
     }
     const me = await stand(s, ctx)
     const home = to === 'build' ? builds.findLast((b) => b.site && !b.site.anchor && b.world === s.world && b.placed.size) : undefined
-    if (to === 'build' && !home) return no('لا يوجد لي بناء في هذا العالم لآخذك إليه.', 'no build')
+    if (to === 'build' && !home) return failure('لا يوجد لي بناء في هذا العالم لآخذك إليه.', 'no build')
     let goal = { x: me.x, z: me.z }
     if (home) goal = { x: home.site!.x, z: home.site!.z + 14 }
     else if (to === 'open') {
@@ -564,11 +567,9 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
     }
   }
 
-  const done = (summary: string, verified: boolean, data?: unknown): ToolResult => ({ ok: true, verified, summary, ...(data !== undefined && { data }) })
-  const no = (summary: string, error?: string, data?: unknown): ToolResult => ({ ok: false, verified: false, summary, ...(error && { error }), ...(data !== undefined && { data }) })
   /** Every reason to stop is a sentence for the user; a halt goes on to the orchestrator. */
   const honest = async (work: () => Promise<ToolResult>): Promise<ToolResult> => {
-    try { return await work() } catch (e) { if (e instanceof Trouble) return no(e.message, e.reason); throw e }
+    try { return await work() } catch (e) { if (e instanceof Trouble) return failure(e.message, e.reason); throw e }
   }
   const told = (what: string, o: Outcome): ToolResult => {
     const extra = [
@@ -583,7 +584,7 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
 
   async function work(build: Build, key: string | undefined, what: string, ctx: ToolContext, approved: boolean): Promise<ToolResult> {
     const s = await enter(ctx, approved)
-    if (build.world && build.world !== s.world) return no('هذا البناء في عالم آخر. عد إلى العالم نفسه وسأعدّله لك.', 'other world')
+    if (build.world && build.world !== s.world) return failure('هذا البناء في عالم آخر. عد إلى العالم نفسه وسأعدّله لك.', 'other world')
     build.world = s.world
     if (!build.site) {
       const cells = drawWish(build.wish).cells
@@ -625,7 +626,7 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
     if (already) { await front(already, ctx); notice(already); return done('ماينكرافت مفتوحة أصلاً، وأظهرتها في المقدمة.', true) }
     if (starting) return done('ماينكرافت قيد الفتح، وسأخبرك حين تجهز.', true)
     const launcher = windows.find((w) => w.active && isLauncher(w)) ?? windows.find(isLauncher)
-    if (!launcher) return no('لا أجد مشغّل ماينكرافت مفتوحاً. قل: افتح ماينكرافت، وبعدها سأدخلك إلى اللعبة.', 'no launcher')
+    if (!launcher) return failure('لا أجد مشغّل ماينكرافت مفتوحاً. قل: افتح ماينكرافت، وبعدها سأدخلك إلى اللعبة.', 'no launcher')
     await front(launcher, ctx)
     const { label, running } = await startGame(createSight(host, (await windowNow(launcher.windowId, ctx)) ?? launcher), async () => !!(await gameNow()), ctx, 12_000 * tick)
     void awaitGame().then((w) => { if (!gone) tell(w ? 'فتح ماينكرافت.' : 'ضغطت زر التشغيل، لكن نافذة ماينكرافت لم تظهر حتى الآن. اقرأ ما يعرضه المشغّل.') })
@@ -713,15 +714,15 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
         return work(corrected, entry?.[0], what, ctx, approved)
       }
       if (old && !old.complete && (resume || JSON.stringify(old.wish) === JSON.stringify(wishFrom(args)))) return work(old, entry?.[0], resume ? 'أكملت البناء.' : what, ctx, approved)
-      if (resume) return no('لا يوجد بناء ناقص لأكمله.', 'nothing to resume')
+      if (resume) return failure('لا يوجد بناء ناقص لأكمله.', 'nothing to resume')
       // "ابنيه": what was stopped is finished, what stands is built once more where the player is now.
-      if (again && !old) return no('لم أبنِ شيئاً بعد. قل لي ماذا أبني، مثل: ابنِ لي بيتاً.', 'nothing was built yet: name a kind or a design')
+      if (again && !old) return failure('لم أبنِ شيئاً بعد. قل لي ماذا أبني، مثل: ابنِ لي بيتاً.', 'nothing was built yet: name a kind or a design')
       if (again && !old!.complete) { if (!old!.placed.size) delete old!.site; return work(old!, entry?.[0], what, ctx, approved) }
       const unknown = unheardOf(rest)
-      if (unknown) return no(unknown.said, unknown.near)
+      if (unknown) return failure(unknown.said, unknown.near)
       const wish = again ? structuredClone(old!.wish) : wishFrom(rest)
       const { cells, errors } = drawWish(wish)
-      if (!cells.size || errors.length > wish.parts.length * 0.3) return no(cells.size || errors.length ? 'لم أستطع قراءة أجزاء من التصميم، فلم أبدأ.' : 'لم يصلني ما تريد بناءه.', errors.join('\n') || 'give a design or parts')
+      if (!cells.size || errors.length > wish.parts.length * 0.3) return failure(cells.size || errors.length ? 'لم أستطع قراءة أجزاء من التصميم، فلم أبدأ.' : 'لم يصلني ما تريد بناءه.', errors.join('\n') || 'give a design or parts')
       const build: Build = { wish, past: [], world: '', placed: new Map(), footing: [], blocked: 0, complete: false, prepared: false }
       builds.push(build)
       if (builds.length > 12) builds.shift()
@@ -733,15 +734,15 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
     change: (args: ChangeArgs, what: string, ctx: ToolContext, approved: boolean) => honest(async () => {
       if (wasTaken('minecraft.change', args)) return done(what, last()?.complete === true)
       const build = last()
-      if (!build) return no('لا يوجد بناء لي لأعدّله. قل لي أولاً ماذا أبني.', 'no build')
+      if (!build) return failure('لا يوجد بناء لي لأعدّله. قل لي أولاً ماذا أبني.', 'no build')
       const note = noteOf('minecraft.change', args)
       if (!build.complete && build.making === note) return work(build, undefined, what, ctx, approved)
-      const unknown = unheardOf(args)
-      if (unknown) return no(unknown.said, unknown.near)
-      if (args.style && !build.wish.plan) return no('هذا البناء من أجزاء خاصة وليس له ستايل جاهز. قل لي ما الذي أغيّره فيه.', 'built from parts: change walls, roof, trim, floor, base or accent instead')
+      const unknown = unheardOf(args, build.wish.plan)
+      if (unknown) return failure(unknown.said, unknown.near)
+      if (args.style && !build.wish.plan) return failure('هذا البناء من أجزاء خاصة وليس له ستايل جاهز. قل لي ما الذي أغيّره فيه.', 'built from parts: change walls, roof, trim, floor, base or accent instead')
       const wish = changed(build.wish, args)
       const { errors } = drawWish(wish)
-      if (errors.length) return no('لم أفهم التعديل، فلم أغيّر شيئاً.', errors.join('\n'))
+      if (errors.length) return failure('لم أفهم التعديل، فلم أغيّر شيئاً.', errors.join('\n'))
       if (JSON.stringify(wish) === JSON.stringify(build.wish) && build.complete) return done('هو كذلك أصلاً.', true)
       build.past.push(build.wish)
       build.wish = wish
@@ -751,14 +752,14 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
 
     undo: (whole: boolean, ctx: ToolContext, approved: boolean, kind?: string) => honest(async () => {
       const build = last()
-      if (!build) return no('لا يوجد بناء لي لأتراجع عنه.', 'no build')
+      if (!build) return failure('لا يوجد بناء لي لأتراجع عنه.', 'no build')
       const meant = kind ? entryNamed(book(), kind) : null
-      if (meant && build.wish.plan?.kind !== meant.id) return no(`آخر ما بنيته ليس ${meant.ar}. إن أردت إزالة آخر بناء فقل: احذف البناء.`, 'the last build is something else')
+      if (meant && build.wish.plan?.kind !== meant.id) return failure(`آخر ما بنيته ليس ${meant.ar}. إن أردت إزالة آخر بناء فقل: احذف البناء.`, 'the last build is something else')
       const before = whole ? undefined : build.past.pop()
       if (before) { build.wish = before; return work(build, undefined, 'تراجعت عن آخر تعديل.', ctx, approved) }
       if (!build.site) { builds.splice(builds.indexOf(build), 1); return done('لم يكن قد بُني منه شيء.', true) }
       const s = await enter(ctx, approved)
-      if (build.world !== s.world) return no('هذا البناء في عالم آخر. عد إلى العالم نفسه وسأزيله لك.', 'other world')
+      if (build.world !== s.world) return failure('هذا البناء في عالم آخر. عد إلى العالم نفسه وسأزيله لك.', 'other world')
       build.past = []
       const ground = build.footing.filter((f) => f.laid).map((f) => ({ ...f, over: idOf(f.state), state: 'air' }))
       build.wish = { parts: [], scale: 1, tall: 1, materials: {} }
@@ -774,7 +775,7 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
       if (!s.console.confirms) return done(`${what} كتبت الأمر، لكن لا أستطيع التأكد من نتيجته.`, false)
       const answer = heard(a, s)
       const fine = ['ok', 'filled', 'numbers'].includes(answer.kind)
-      return fine ? done(what, true, { answer: answer.text }) : no('لم تقبل ماينكرافت هذا الأمر.', answer.text)
+      return fine ? done(what, true, { answer: answer.text }) : failure('لم تقبل ماينكرافت هذا الأمر.', answer.text)
     }),
 
     go: (args: GoArgs, ctx: ToolContext, approved: boolean) => honest(() => go(args, ctx, approved)),

@@ -1,5 +1,5 @@
 /** What every shape of the encyclopedia draws with: measures from its line, the look of a style, roofs, windows, signs and furniture. */
-import { isSolid, log, slab, stageOf, stairs, state, MATERIALS as M, type Material, type Side, type State } from '../blocks'
+import { isSolid, log, slab, stairs, state, MATERIALS as M, type Material, type Side, type State } from '../blocks'
 import { Canvas, unpack, unsupported } from '../canvas'
 import type { Palette } from '../parts'
 import { SIGNS } from './signs'
@@ -33,18 +33,19 @@ export const odd = (n: number, least = 3): number => { const r = Math.max(least,
 export const woodOf = (p: Palette): string => p.trim.wood ?? p.accent.wood ?? p.floor.wood ?? 'spruce'
 export const leaf = (kind: string): State => state(`${kind}_leaves`, { persistent: true })
 export const solid = (m: Material): State => (isSolid(m.block) ? m.block : M.stone!.block)
-export const dyeOf = (m: Material): string => /^(white|light_gray|gray|black|brown|red|orange|yellow|lime|green|cyan|light_blue|blue|purple|magenta|pink)_/.exec(m.name)?.[1] ?? 'white'
+const dyeOf = (m: Material): string => /^(white|light_gray|gray|black|brown|red|orange|yellow|lime|green|cyan|light_blue|blue|purple|magenta|pink)_/.exec(m.name)?.[1] ?? 'white'
 
 /** Puts one drawing into another. Nothing of the first is overwritten when `under` is set. */
 export function stamp(c: Canvas, other: Canvas, dx: number, dy: number, dz: number, under = false): void {
   for (const [k, s] of other.cells) { const [x, y, z] = unpack(k); if (under) c.put(x + dx, y + dy, z + dz, s); else c.set(x + dx, y + dy, z + dz, s) }
 }
-/** Two up, one down, alike from both ends. */
+/** Two up, one down, counted from the middle so that both ends look alike. */
 export function battlements(c: Canvas, x1: number, y: number, z1: number, x2: number, z2: number, s: State): void {
   const up = (a: number, from: number, to: number): boolean => Math.round(Math.abs(a - (from + to) / 2)) % 3 !== 2 || a === from || a === to
   for (let x = x1; x <= x2; x++) if (up(x, x1, x2)) { c.put(x, y, z1, s); c.put(x, y, z2, s) }
   for (let z = z1; z <= z2; z++) if (up(z, z1, z2)) { c.put(x1, y, z, s); c.put(x2, y, z, s) }
 }
+/** An arched passage through a wall that faces the player. */
 export function archway(c: Canvas, x: number, y: number, z1: number, z2: number, half: number, h: number, m: Material): void {
   c.box(x - half, y, z1, x + half, y + h - 1, z2, null)
   if (half > 0) for (let z = z1; z <= z2; z++) c.set(x - half, y + h - 1, z, stairs(m, 'west', 'top')).set(x + half, y + h - 1, z, stairs(m, 'east', 'top'))
@@ -184,7 +185,7 @@ const two = (a: State, b: State) => (c: Canvas, x: number, y: number, z: number)
 const one = (...list: State[]) => (c: Canvas, x: number, y: number, z: number, i: number): void => void c.set(x, y, z, list[i % list.length]!)
 type Piece = (c: Canvas, x: number, y: number, z: number, i: number, p: Palette) => void
 /** What stands along the back wall, one block wide each. */
-export const PIECES: Record<string, Piece> = {
+const PIECES: Record<string, Piece> = {
   books: two('bookshelf', 'bookshelf'),
   chests: one('barrel[facing=up]', 'barrel[facing=up]', 'crafting_table'),
   kitchen: one('smoker[facing=south]', 'barrel[facing=up]', 'furnace[facing=south]', 'cauldron'),
@@ -203,7 +204,7 @@ export const PIECES: Record<string, Piece> = {
   stones: one('chiseled_stone_bricks', 'polished_andesite', 'chiseled_deepslate')
 }
 /** What stands in the middle of a room. */
-export const MIDDLES: Record<string, (c: Canvas, y: number, x1: number, z1: number, x2: number, z2: number, p: Palette) => void> = {
+const MIDDLES: Record<string, (c: Canvas, y: number, x1: number, z1: number, x2: number, z2: number, p: Palette) => void> = {
   beds: (c, y, x1, z1, x2, z2, p) => { for (let z = z1 + 2; z <= z2; z += 3) for (const [x, f] of [[x1, 'west'], [x2, 'east']] as const) { const d = f === 'west' ? 1 : -1; c.set(x, y, z, `${dyeOf(p.accent)}_bed[facing=${f},part=head]`).set(x + d, y, z, `${dyeOf(p.accent)}_bed[facing=${f},part=foot]`) } },
   tables: (c, y, x1, z1, x2, z2, p) => { for (let z = z1 + 2; z < z2 - 1; z += 3) for (const x of [x1 + 1, x2 - 1]) if (Math.abs(x) > 1) c.set(x, y, z, `${woodOf(p)}_fence`).set(x, y + 1, z, `${dyeOf(p.accent)}_carpet`).set(x, y, z - 1, stairs(p.floor, 'south')) },
   desks: (c, y, x1, z1, x2, z2, p) => { for (let z = z1 + 2; z < z2; z += 2) for (let x = x1 + 1; x < x2; x += 2) if (Math.abs(x) > 1) c.set(x, y, z, slab(p.trim, 'top')) },
@@ -246,6 +247,5 @@ export function lit(c: Canvas, p: Palette): void {
   for (const k of c.cells.keys()) { const [x, , z] = unpack(k); x1 = Math.min(x1, x); x2 = Math.max(x2, x); z1 = Math.min(z1, z) }
   for (const x of [x1, x2]) c.box(x, 0, z1 - 2, x, 2, z1 - 2, p.trim.wood ? `${p.trim.wood}_fence` : 'stone_brick_wall').set(x, 3, z1 - 2, 'lantern')
 }
-export const isStage0 = (s: State): boolean => stageOf(s) === 0
 export { log, slab, stairs, state, M, Canvas }
 export type { Material, Side, State, Palette }

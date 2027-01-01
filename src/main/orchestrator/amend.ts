@@ -1,9 +1,10 @@
 /** Pure rules that turn "make the legs black" into changed arguments or follow-up tool calls. */
 export interface Call { tool: string; args: Record<string, unknown> }
+import { isObject } from '../common'
+
 type Args = Record<string, unknown>
 
 const LOOK = ['color', 'material', 'roughness'] as const
-const isObject = (v: unknown): v is Args => typeof v === 'object' && v !== null && !Array.isArray(v)
 const lookOf = (patch: Args): Args => Object.fromEntries(LOOK.filter((k) => patch[k] !== undefined).map((k) => [k, patch[k]]))
 const isEmpty = (o: object): boolean => Object.keys(o).length === 0
 

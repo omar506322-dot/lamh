@@ -2,7 +2,7 @@
   color-scheme: dark;
   --ground: #0b1119; --deep: #080c12; --raised: #131c28; --hover: #1b2736; --rule: #202d3d;
   --ink: #eef3fa; --soft: #a9b6c8; --faint: #7b8a9e;
-  --voice-user: #dcebff; --voice-nexora: #4d8dff; --horizon: #35506f;
+  --voice-user: #dcebff;
   --blue: #4d8dff; --good: #58c79a; --stop: #f4503a; --ask: #f2c14e;
   --ease: cubic-bezier(.2, .8, .2, 1);
   font: 15px/1.6 "IBM Plex Sans Arabic", "Inter Variable", "Segoe UI", sans-serif;

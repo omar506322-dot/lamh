@@ -1,6 +1,6 @@
 /**
  * The real app, the real speech engine and the real Blender, driven only by a (synthetic) voice in Chromium's fake microphone.
- * Usage: npm run build; node tests/live/voice-run.mjs scene; node tests/live/app-voice.mjs
+ * Usage: npm run build; node tests/live/run.mjs voice-scene; node tests/live/app-voice.mjs
  * Opens Blender in front, so not while the PC is in use for something else.
  */
 import './idle.mjs'

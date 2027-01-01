@@ -14,7 +14,7 @@ export interface Engine {
 }
 type Status = BusEvents['update']
 
-export interface UpdaterOptions {
+interface UpdaterOptions {
   /** null when the app runs from its source folder: there is nothing to replace. Loaded at the first look, not at the start of the app. */
   load: (() => Promise<Engine>) | null
   bus: Bus

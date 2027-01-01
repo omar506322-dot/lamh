@@ -1,6 +1,6 @@
 /**
  * Builds in the real Blender, brings it into the real Unreal editor that already runs with its server, and takes pictures of both.
- *   node tests/live/blender-run.mjs tests/live/blender-to-unreal.ts ['<blender tool> <json>' …]
+ *   node tests/live/run.mjs blender-to-unreal ['<blender tool> <json>' …]
  * Opens its own Blender without taking the focus; closes only that one.
  */
 import { mkdirSync, writeFileSync } from 'node:fs'

@@ -2,7 +2,7 @@
  * The body of the notch. Its size follows springs, and its lower edge is a string: the user's voice plucks it from the
  * middle and the ripple travels outwards. The loop sleeps as soon as everything has settled, so an idle notch costs nothing.
  */
-export interface Pose { width: number; height: number; radius: number }
+interface Pose { width: number; height: number; radius: number }
 
 const POINTS = 41
 const EAR = 9

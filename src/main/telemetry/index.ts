@@ -2,8 +2,8 @@ import type { Bus, MetricName } from '@shared/contracts'
 
 export { CostRefusedError, createCostTracker, isFree, priceOf, PRICES_AS_OF, type CostTracker } from './cost'
 
-export interface MetricStats { count: number; last: number; p50: number; p95: number }
-export interface Telemetry {
+interface MetricStats { count: number; last: number; p50: number; p95: number }
+interface Telemetry {
   record(name: MetricName, value: number): void
   /** Percentiles cover the most recent measurements of each metric; `count` covers the whole session. */
   snapshot(): Partial<Record<MetricName, MetricStats>>

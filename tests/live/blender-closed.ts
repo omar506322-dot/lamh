@@ -1,6 +1,6 @@
 /**
  * Blender goes away in every way it can, and unsaved work has to come back:
- *   node tests/live/blender-run.mjs tests/live/blender-closed.ts
+ *   node tests/live/run.mjs blender-closed
  * Opens its own Blender behind the other windows, writes only to test-results, ends only what it started.
  */
 import assert from 'node:assert/strict'

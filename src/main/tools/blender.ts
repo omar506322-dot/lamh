@@ -13,6 +13,7 @@ import { constants, homedir, setPriority, tmpdir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, normalize, resolve } from 'node:path'
 import type { Bus, HostClient, ToolContext, ToolResult, ToolSpec } from '@shared/contracts'
 import { type ToolArgs, type ToolName, implement } from '@shared/tool-catalog'
+import { alive } from '../common'
 import { quote } from '../host/text'
 import type { ModelLibrary } from './blender-library'
 
@@ -55,9 +56,9 @@ export function colorName(hex: string): string {
 const sameColor = (a: string, b: string) => rgb(a).every((v, i) => Math.abs(v - rgb(b)[i]!) <= 1)
 
 export interface Look { color?: string; material?: string; roughness?: number }
-export interface SeenMaterial { name: string; kind?: string | null; color?: string; roughness?: number }
-export interface SeenObject { name: string; type: string; part?: string; size?: number[]; location: number[]; materials?: SeenMaterial[]; text?: string }
-export interface SeenGroup { name: string; parts: SeenObject[]; size?: number[]; center?: number[]; bottom?: number }
+interface SeenMaterial { name: string; kind?: string | null; color?: string; roughness?: number }
+interface SeenObject { name: string; type: string; part?: string; size?: number[]; location: number[]; materials?: SeenMaterial[]; text?: string }
+interface SeenGroup { name: string; parts: SeenObject[]; size?: number[]; center?: number[]; bottom?: number }
 
 /** Does what Blender reads back match what was asked for? */
 export function lookMatches(asked: Look | undefined, seen: SeenObject[]): boolean {
@@ -195,7 +196,7 @@ export function childEnv(extra: Record<string, string>, base: NodeJS.ProcessEnv 
 interface BridgeState { dirty: boolean; file: string | null; step: number }
 interface Reply { id: string; ok: boolean; data?: any; error?: string; code?: string; cancelled?: boolean; traceback?: string; state?: BridgeState }
 
-export class BlenderError extends Error {
+class BlenderError extends Error {
   constructor(readonly code: string, message: string, readonly detail?: string) {
     super(message)
   }
@@ -215,22 +216,13 @@ interface Lost {
 const mtime = (path: string): Promise<number> => stat(path).then((s) => (s.size ? s.mtimeMs : 0), () => 0)
 
 /** The newest copy of a session's unsaved work: the bridge's own, Blender's "last session" file, or its autosave. */
-export async function findCopy(at: { keep: string; temp: string; pid: number; clean: boolean; startedAt: number; endedAt: number }): Promise<string | null> {
+async function findCopy(at: { keep: string; temp: string; pid: number; clean: boolean; startedAt: number; endedAt: number }): Promise<string | null> {
   const last = join(at.temp, 'quit.blend')
   // Written on every normal exit, so it is exact; an older one belongs to another session.
   if (at.clean && (await mtime(last)) >= at.endedAt - 5_000) return last
   const autosaves = (await readdir(at.temp).catch(() => [])).filter((n) => n === `${at.pid}_autosave.blend` || n.endsWith(`_${at.pid}_autosave.blend`)).map((n) => join(at.temp, n))
   const found = await Promise.all([at.keep, ...autosaves].map(async (path) => ({ path, at: await mtime(path) })))
   return found.filter((f) => f.at >= at.startedAt).sort((a, b) => b.at - a.at)[0]?.path ?? null
-}
-
-const running = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
 }
 
 type OnPoint = (at: { x: number; y: number }, ctx: { epoch: number; signal: AbortSignal }) => void
@@ -430,7 +422,7 @@ class Session {
 
 // ───────────────────────────── tools ─────────────────────────────
 
-export interface BlenderOptions {
+interface BlenderOptions {
   bus: Bus
   host?: HostClient
   /** Overrides the search, e.g. from settings. */
@@ -555,7 +547,7 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
     let copy: string | null = null
     if (dirty) {
       // The connection ends before the program has finished writing its last session.
-      for (let i = 0; i < 50 && running(s.pid); i++) await new Promise((r) => setTimeout(r, 100))
+      for (let i = 0; i < 50 && alive(s.pid); i++) await new Promise((r) => setTimeout(r, 100))
       const found = await findCopy({ keep, temp: s.temp, pid: s.pid, clean: s.closing, startedAt: s.startedAt, endedAt })
       if (found) {
         // Blender's own files are overwritten by its next session.

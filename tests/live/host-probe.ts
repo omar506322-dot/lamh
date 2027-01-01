@@ -1,4 +1,4 @@
-/** What the picture of PolyBoard's New Cabinet dialog says, kept in test-results: node tests/live/host-run.mjs host-probe */
+/** What the picture of PolyBoard's New Cabinet dialog says, kept in test-results: node tests/live/run.mjs host-probe */
 import { writeFileSync } from 'node:fs'
 import { begin } from './host-away'
 

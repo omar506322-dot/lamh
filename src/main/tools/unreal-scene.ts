@@ -10,6 +10,7 @@ import { DESIGN_NAMES } from '../minecraft/names'
 import { partsOf } from '../unreal/blocks'
 import { extentOf, painted, paintOf, scriptFor, type Finish, type Part, type SceneObject, type Told } from '../unreal/scene'
 import type { McpHub } from './mcp'
+import { failure } from '../common'
 
 type Call = McpHub['call']
 type Ref = object
@@ -18,7 +19,6 @@ type AddArgs = ToolArgs<'unreal.add'>
 
 const PROGRAMMATIC = 'editor_toolset.toolsets.programmatic.ProgrammaticToolset'
 const EDITOR = 'EditorToolset.EditorAppToolset'
-const failed = (summary: string, error: string, data?: unknown): ToolResult => ({ ok: false, verified: false, summary, error, ...(data !== undefined && { data }) })
 const SHAPES: Record<AddArgs['objects'][number]['shape'], string> = { cube: 'مكعب', sphere: 'كرة', cylinder: 'أسطوانة', cone: 'مخروط', light: 'ضوء', camera: 'كاميرا', player_start: 'نقطة بداية اللاعب' }
 const MOODS = {
   morning: { pitch: -18, from: 40, color: [255, 226, 190], intensity: 7, ar: 'صباحية' }, day: { pitch: -55, from: 30, color: [255, 250, 240], intensity: 10, ar: 'نهارية' },
@@ -64,7 +64,7 @@ export function standing(cells: Cells): Cells {
   return low ? new Map([...cells].map(([k, s]) => { const [x, y, z] = unpack(k); return [pack(x, y - low, z), s] })) : cells
 }
 
-export interface UnrealSceneOptions {
+interface UnrealSceneOptions {
   call: Call
   host: Pick<HostClient, 'call'>
   /** Writes what is open in Blender to an .fbx with its textures and says where. */
@@ -83,15 +83,15 @@ export function createUnrealSceneTools({ call, host, fromBlender }: UnrealSceneO
   }
   const guarded = <A>(run: (args: A, ctx: ToolContext) => Promise<ToolResult>) => async (args: A, ctx: ToolContext): Promise<ToolResult> => {
     try { return await run(args, ctx) } catch (e) {
-      if (ctx.signal.aborted) return failed('توقفت.', 'cancelled')
+      if (ctx.signal.aborted) return failure('توقفت.', 'cancelled')
       const why = e instanceof Error ? e.message : String(e)
-      if (why === 'CLOSED') return failed('لا يوجد مشروع Unreal متصل بي. افتح المشروع عن طريقي أولاً: قل «افتح مشروع» مع اسمه.', 'no Unreal project is open with its server; call unreal.open first')
+      if (why === 'CLOSED') return failure('لا يوجد مشروع Unreal متصل بي. افتح المشروع عن طريقي أولاً: قل «افتح مشروع» مع اسمه.', 'no Unreal project is open with its server; call unreal.open first')
       const missing = /^NOT_FOUND (.+)/.exec(why)?.[1]
-      if (missing) return failed(`لا يوجد في المشهد شيء باسم «${missing}».`, 'no such object; unreal.look lists the names')
+      if (missing) return failure(`لا يوجد في المشهد شيء باسم «${missing}».`, 'no such object; unreal.look lists the names')
       const several = /^SEVERAL (.+)/.exec(why)?.[1]
-      if (several) return failed(`يوجد أكثر من واحد: ${several.split('|').join('، ')}. أيها تقصد؟`, 'several objects match')
-      if (/PIE is active/i.test(why)) return failed('اللعب يعمل الآن داخل المحرر. أوقفه أولاً.', 'play mode is on')
-      return failed('رفض محرر Unreal هذا التغيير، ولم يبقَ منه شيء.', why)
+      if (several) return failure(`يوجد أكثر من واحد: ${several.split('|').join('، ')}. أيها تقصد؟`, 'several objects match')
+      if (/PIE is active/i.test(why)) return failure('اللعب يعمل الآن داخل المحرر. أوقفه أولاً.', 'play mode is on')
+      return failure('رفض محرر Unreal هذا التغيير، ولم يبقَ منه شيء.', why)
     }
   }
   interface Made { made: Told[]; refs: Ref[] }
@@ -125,7 +125,7 @@ export function createUnrealSceneTools({ call, host, fromBlender }: UnrealSceneO
     implement('unreal.add', {
       run: guarded<AddArgs>(async (a, ctx) => {
         const objects = objectsFrom(a)
-        if (objects.length > 400) return failed('هذا العدد أكبر مما أضعه دفعة واحدة. اطلب أقل من 400.', 'too many objects')
+        if (objects.length > 400) return failure('هذا العدد أكبر مما أضعه دفعة واحدة. اطلب أقل من 400.', 'too many objects')
         const { made, refs } = await place(objects, places(a), ctx, { land: !a.group && !a.beside })
         last = made.map((m) => m.name)
         remember({ op: 'sweep', refs, what: names(last) })
@@ -151,12 +151,12 @@ export function createUnrealSceneTools({ call, host, fromBlender }: UnrealSceneO
         const { objects } = await inEditor<{ objects: Told[] }>({ op: 'look', name }, ctx)
         let path = file
         if (!path) {
-          if (!fromBlender) return failed('لا أستطيع الوصول إلى Blender.', 'no blender')
+          if (!fromBlender) return failure('لا أستطيع الوصول إلى Blender.', 'no blender')
           const out = await fromBlender(ctx)
           if (!out.ok) return out
           path = String((out.data as { path?: string }).path)
         }
-        if (!/^[a-z]:[\\/].+\.(fbx|obj)$/i.test(path)) return failed('أنقل إلى Unreal ملفات FBX وOBJ.', 'only .fbx and .obj with a full path')
+        if (!/^[a-z]:[\\/].+\.(fbx|obj)$/i.test(path)) return failure('أنقل إلى Unreal ملفات FBX وOBJ.', 'only .fbx and .obj with a full path')
         const taken = new Set(objects.map((o) => o.name))
         let label = name
         for (let n = 2; taken.has(label); n++) label = `${name} ${n}`
@@ -169,7 +169,7 @@ export function createUnrealSceneTools({ call, host, fromBlender }: UnrealSceneO
     }),
     implement('unreal.rebuild', {
       run: guarded<ToolArgs<'unreal.rebuild'>>(async (a, ctx) => {
-        if (!building) return failed('لم أبنِ شيئاً في هذا المشهد بعد.', 'no building yet; use unreal.build')
+        if (!building) return failure('لم أبنِ شيئاً في هذا المشهد بعد.', 'no building yet; use unreal.build')
         const before = building.wish
         const { made, shapes } = await raise(changed(before, a), building.name, {}, ctx, building.name)
         remember({ op: 'rebuild', wish: before, what: `«${building.name}»` })
@@ -179,8 +179,8 @@ export function createUnrealSceneTools({ call, host, fromBlender }: UnrealSceneO
     implement('unreal.change', {
       run: guarded<ToolArgs<'unreal.change'>>(async ({ names: said, color, finish, ...a }, ctx) => {
         const wanted = said?.length ? said : last
-        if (!wanted.length) return failed('أي عنصر تقصد؟ اذكر اسمه.', 'name the object')
-        if (!color && !finish && !Object.keys(a).length) return failed('ما الذي أغيّره؟', 'nothing to change was given')
+        if (!wanted.length) return failure('أي عنصر تقصد؟ اذكر اسمه.', 'name the object')
+        if (!color && !finish && !Object.keys(a).length) return failure('ما الذي أغيّره؟', 'nothing to change was given')
         const { changed: now, before } = await inEditor<{ changed: Told[]; before: object[] }>({ op: 'change', names: wanted, ...a, ...((color || finish) && { material: paintOf(color ?? '#c8c8c8', finish ?? 'matte') }) }, ctx)
         last = now.map((m) => m.name)
         remember({ op: 'restore', before, what: names(last) })
@@ -190,7 +190,7 @@ export function createUnrealSceneTools({ call, host, fromBlender }: UnrealSceneO
     implement('unreal.remove', {
       run: guarded<ToolArgs<'unreal.remove'>>(async ({ names: said }, ctx) => {
         const wanted = said?.length ? said : last
-        if (!wanted.length) return failed('أي عنصر أحذف؟ اذكر اسمه.', 'name the object')
+        if (!wanted.length) return failure('أي عنصر أحذف؟ اذكر اسمه.', 'name the object')
         const { removed } = await inEditor<{ removed: string[] }>({ op: 'remove', names: wanted }, ctx)
         last = []
         remember({ op: 'key', names: removed, what: names(removed) })
@@ -200,7 +200,7 @@ export function createUnrealSceneTools({ call, host, fromBlender }: UnrealSceneO
     implement('unreal.undo', {
       run: guarded<object>(async (_a, ctx) => {
         const step = undo.at(-1)
-        if (!step) return failed('لا يوجد شيء فعلته في Unreal لأتراجع عنه.', 'nothing to undo')
+        if (!step) return failure('لا يوجد شيء فعلته في Unreal لأتراجع عنه.', 'nothing to undo')
         if (step.op === 'rebuild') {
           if (building) await raise(step.wish, building.name, {}, ctx, building.name)
         } else if (step.op === 'key') {
@@ -208,11 +208,11 @@ export function createUnrealSceneTools({ call, host, fromBlender }: UnrealSceneO
           const has = async (): Promise<boolean> => { const there = (await inEditor<{ objects: Told[] }>({ op: 'look', name: step.names[0]! }, ctx)).objects.map((o) => o.name); return there.includes(step.names[0]!) }
           const { windows } = await host.call('windows.list', {}, { signal: ctx.signal })
           const editor = windows.find((w) => /^UnrealEditor/i.test(w.processName))
-          if (!editor) return failed('لا أرى نافذة محرر Unreal.', 'no editor window')
+          if (!editor) return failure('لا أرى نافذة محرر Unreal.', 'no editor window')
           await host.call('windows.focus', { epoch: ctx.epoch, windowId: editor.windowId }, { signal: ctx.signal })
           await host.call('input.hotkey', { epoch: ctx.epoch, keys: ['ctrl', 'z'] }, { signal: ctx.signal })
           await new Promise((r) => setTimeout(r, 400))
-          if (!(await has())) return failed('ضغطت تراجع في المحرر، لكن العنصر المحذوف لم يعد: ربما فعلت شيئاً آخر بعده. اضغط Ctrl+Z حتى يعود.', 'the object did not come back')
+          if (!(await has())) return failure('ضغطت تراجع في المحرر، لكن العنصر المحذوف لم يعد: ربما فعلت شيئاً آخر بعده. اضغط Ctrl+Z حتى يعود.', 'the object did not come back')
         } else await inEditor(step, ctx)
         undo.pop()
         if (step.op === 'sweep') { last = []; if (building && step.refs.some((r) => JSON.stringify(r) === JSON.stringify(building!.refs[0]))) building = null }

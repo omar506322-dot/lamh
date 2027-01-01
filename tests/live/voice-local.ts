@@ -1,5 +1,5 @@
 /**
- * Measures the local voice on this PC with synthetic speakers: node tests/live/voice-run.mjs local [tts|stt|barge|all]
+ * Measures the local voice on this PC with synthetic speakers: node tests/live/run.mjs voice-local [tts|stt|barge|all]
  * Nothing is recorded or played; the "microphone" and the "speaker" are arrays.
  */
 import { execFileSync } from 'node:child_process'
@@ -10,7 +10,8 @@ import { createLocalVoice } from '../../src/main/voice/local'
 import type { PlayChunk } from '../../src/main/voice/pipeline'
 import { toSpeakable } from '../../src/main/voice/speakable'
 import { encodeWav, WhisperServer } from '../../src/main/voice/stt'
-import { judge, wordErrorRate } from '../../src/main/voice/text'
+import { judge } from '../../src/main/voice/text'
+import { wordErrorRate } from './word-errors'
 import { loadSherpa, SherpaTts, type Speech } from '../../src/main/voice/tts'
 import { Resampler } from '../../src/renderer/audio/resample'
 

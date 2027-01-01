@@ -6,7 +6,7 @@ import { normalize } from '../nlu/normalize'
 
 export type State = string
 export type Side = 'north' | 'east' | 'south' | 'west'
-export const SIDES: readonly Side[] = ['north', 'east', 'south', 'west']
+const SIDES: readonly Side[] = ['north', 'east', 'south', 'west']
 export const opposite = (s: Side): Side => SIDES[(SIDES.indexOf(s) + 2) % 4]!
 
 export const idOf = (s: State): string => (s.includes('[') ? s.slice(0, s.indexOf('[')) : s)
@@ -19,12 +19,18 @@ export function state(id: string, props: Record<string, string | number | boolea
   const list = Object.entries(props).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => `${k}=${v}`)
   return list.length ? `${id}[${list.join(',')}]` : id
 }
+/** In the order of Bedrock's numbers. */
+const RAILS = ['north_south', 'east_west', 'ascending_east', 'ascending_west', 'ascending_north', 'ascending_south', 'south_east', 'south_west', 'north_west', 'north_east']
 /** The same block after the whole build was turned clockwise by quarter turns. */
 export function turned(s: State, turns: number): State {
   if (!turns || !s.includes('[')) return s
   const p = propsOf(s)
   if (p.facing && SIDES.includes(p.facing as Side)) p.facing = SIDES[(SIDES.indexOf(p.facing as Side) + turns) % 4]!
   if (turns % 2 && p.axis && p.axis !== 'y') p.axis = p.axis === 'x' ? 'z' : 'x'
+  if (p.shape && /^(powered_)?rail$/.test(idOf(s))) {
+    const sides = p.shape.split('_').map((w) => (SIDES.includes(w as Side) ? SIDES[(SIDES.indexOf(w as Side) + turns) % 4]! : w))
+    p.shape = [...RAILS].find((r) => sides.every((w) => r.split('_').includes(w)))!
+  }
   if (p.rotation) p.rotation = String((Number(p.rotation) + 4 * turns) % 16)
   return state(idOf(s), p)
 }
@@ -115,7 +121,7 @@ const PURE: [string, string][] = [
   ['orange', '#f57c00'], ['yellow', '#f2c811'], ['yellow', '#ffff00'], ['lime', '#7cd12f'], ['lime', '#00ff00'], ['green', '#2e8b3d'], ['green', '#194c22'], ['cyan', '#30b8ae'], ['light_blue', '#7ec8f2'], ['blue', '#1d4ed8'], ['blue', '#14213d'], ['blue', '#0000ff'],
   ['purple', '#6a1b9a'], ['magenta', '#c233c2'], ['pink', '#ec7fa9']
 ]
-export function nearestDye(hex: string): string {
+function nearestDye(hex: string): string {
   let best = 'white'
   let least = Infinity
   for (const [dye, color] of PURE) { const d = distance(hex, color); if (d < least) { least = d; best = dye } }
@@ -154,7 +160,7 @@ export const log = (m: Material, axis: 'x' | 'y' | 'z' = 'y'): State => (m.log ?
 export function stageOf(s: State): 0 | 1 | 2 {
   const id = idOf(s)
   if (/^(water|wheat|carrots|potatoes|sugar_cane|lily_pad)$/.test(id) || PLANTS.has(id)) return 2
-  if (/(_door|lantern|torch|_carpet|ladder|_bed|_button|candle|chain|_trapdoor|campfire|_fence_gate|lightning_rod|end_rod|^bell$|^snow$|_banner)$/.test(id) && id !== 'jack_o_lantern' && id !== 'sea_lantern') return 1
+  if (/(_door|lantern|torch|_carpet|ladder|_bed|_button|candle|chain|_trapdoor|campfire|_fence_gate|lightning_rod|end_rod|^bell$|^snow$|_banner|^rail$|^powered_rail$)$/.test(id) && id !== 'jack_o_lantern' && id !== 'sea_lantern') return 1
   return 0
 }
 const PLANTS = new Set(['poppy', 'dandelion', 'cornflower', 'allium', 'azure_bluet', 'oxeye_daisy', 'red_tulip', 'orange_tulip', 'white_tulip', 'pink_tulip', 'fern', 'short_grass', 'azalea', 'flowering_azalea', 'pink_petals'])
@@ -215,7 +221,7 @@ export function plainer(s: State): State | null {
 
 const BEDROCK_ID: Record<string, string> = {
   bricks: 'brick_block', terracotta: 'hardened_clay', dirt_path: 'grass_path', snow_block: 'snow', snow: 'snow_layer', nether_bricks: 'nether_brick', red_nether_bricks: 'red_nether_brick', end_stone_bricks: 'end_bricks', oak_door: 'wooden_door', oak_trapdoor: 'trapdoor', oak_fence_gate: 'fence_gate', jack_o_lantern: 'lit_pumpkin',
-  lily_pad: 'waterlily', cobweb: 'web', note_block: 'noteblock', sugar_cane: 'reeds', wall_torch: 'torch', light_gray_terracotta: 'light_gray_terracotta', stone_stairs: 'normal_stone_stairs', cobblestone_stairs: 'stone_stairs', waxed_copper_block: 'waxed_copper',
+  powered_rail: 'golden_rail', lily_pad: 'waterlily', cobweb: 'web', note_block: 'noteblock', sugar_cane: 'reeds', wall_torch: 'torch', light_gray_terracotta: 'light_gray_terracotta', stone_stairs: 'normal_stone_stairs', cobblestone_stairs: 'stone_stairs', waxed_copper_block: 'waxed_copper',
   prismarine_brick_stairs: 'prismarine_bricks_stairs', end_stone_brick_stairs: 'end_brick_stairs', magma_block: 'magma', melon: 'melon_block', flowering_azalea_leaves: 'azalea_leaves_flowered'
 }
 const WEIRDO: Record<string, number> = { east: 0, west: 1, south: 2, north: 3 }
@@ -238,6 +244,7 @@ export function toBedrock(s: State): string {
   else if (/^(barrel|end_rod|lightning_rod)$/.test(id)) { if (p.facing) out.push(['facing_direction', FACE[p.facing]!]) }
   else if (id === 'bell' || id === 'grindstone') out.push(['attachment', /ceiling/.test(s) ? 'hanging' : /wall/.test(s) ? 'side' : 'standing'], ['direction', COMPASS[p.facing ?? 'north']!])
   else if (/_leaves$/.test(id)) out.push(['persistent_bit', true])
+  else if (/^(powered_)?rail$/.test(id)) { out.push(['rail_direction', RAILS.indexOf(p.shape!)]); if (p.powered) out.push(['rail_data_bit', true]) }
   else if (id === 'farmland') out.push(['moisturized_amount', 7])
   else if (/^(wheat|carrots|potatoes)$/.test(id)) out.push(['growth', Number(p.age ?? 7)])
   else if (p.axis) out.push(['pillar_axis', p.axis])

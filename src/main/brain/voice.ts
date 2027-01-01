@@ -45,7 +45,7 @@ export async function mintVoice(provider: 'openai-realtime' | 'gemini-live', key
     const session = {
       type: 'realtime', model, instructions,
       audio: {
-        input: { transcription: { model: 'gpt-live-transcribe' }, turn_detection: { type: 'semantic_vad', create_response: true, interrupt_response: true } },
+        input: { transcription: { model: 'gpt-live-transcribe', languages: ['ar', 'en'] }, turn_detection: null } /* The client detects and commits the turns. */,
         output: { ...(voice && { voice }), speed: settings.voice.speed }
       },
       tools: tools.map((t) => ({ type: 'function', ...t })), tool_choice: 'auto'
@@ -59,11 +59,14 @@ export async function mintVoice(provider: 'openai-realtime' | 'gemini-live', key
     generationConfig: { responseModalities: ['AUDIO'], ...(voice && { speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } }) },
     systemInstruction: { parts: [{ text: instructions }] },
     tools: [{ functionDeclarations: tools.map(({ parameters, ...t }) => ({ ...t, parametersJsonSchema: parameters })) }],
-    inputAudioTranscription: {}, outputAudioTranscription: {}, sessionResumption: {}, contextWindowCompression: { slidingWindow: {} }
+    // Without the languages a short Arabic sentence may come back in Persian or Urdu letters.
+    inputAudioTranscription: { languageCodes: ['ar', 'en'] }, outputAudioTranscription: {}, contextWindowCompression: { slidingWindow: {} }
   }
   const expiresAt = Date.now() + 30 * MINUTE
   const made = await mint('gemini', 'https://generativelanguage.googleapis.com/v1beta/auth_tokens', { 'x-goog-api-key': key }, {
-    uses: 1, expireTime: new Date(expiresAt).toISOString(), newSessionExpireTime: new Date(Date.now() + MINUTE).toISOString(), bidiGenerateContentSetup: session
+    uses: 1, expireTime: new Date(expiresAt).toISOString(), newSessionExpireTime: new Date(Date.now() + MINUTE).toISOString(), bidiGenerateContentSetup: session,
+    // Without a mask Google ignores the client's setup message altogether, and with it the handle that resumes a session.
+    fieldMask: Object.keys(session).join(',')
   })
   return { token: made.name, model, expiresAt, session, toolNames }
 }

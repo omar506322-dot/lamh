@@ -89,7 +89,7 @@ export const runsItsFiles = (name: string, exe?: string): boolean => [...words(n
 const MESSENGERS = list('whatsapp whatsapp.root telegram discord slack ms-teams teams msteams messenger signal skype viber olk outlook thunderbird zoom')
 const SECRETS = list('1password bitwarden keepass keepassxc lastpass dashlane enpass nordpass protonpass credentialuibroker consent')
 
-export type WindowKind = 'terminal' | 'admin' | 'messenger' | 'secrets' | 'files' | 'run' | 'other'
+type WindowKind = 'terminal' | 'admin' | 'messenger' | 'secrets' | 'files' | 'run' | 'other'
 
 export function windowKind(w: { processName: string; title: string } | null): WindowKind {
   if (!w) return 'other'
@@ -106,7 +106,7 @@ export function windowKind(w: { processName: string; title: string } | null): Wi
 export const assessWindow = (w: { processName: string; title: string } | null): Assessment | null => (windowKind(w) === 'admin' ? sensitive('تعديل في أدوات النظام', 'admin') : null)
 
 const KEY_ALIASES: Record<string, string> = { control: 'ctrl', option: 'alt', windows: 'win', meta: 'win', super: 'win', cmd: 'win', return: 'enter', del: 'delete', escape: 'esc' }
-export const canonicalKeys = (keys: string[]): string[] => {
+const canonicalKeys = (keys: string[]): string[] => {
   const order = ['ctrl', 'shift', 'alt', 'win']
   const rank = (k: string) => (order.includes(k) ? order.indexOf(k) : 9)
   return [...new Set(keys.map((k) => KEY_ALIASES[k.trim().toLowerCase()] ?? (k.trim().toLowerCase() || 'space')))].sort((a, b) => rank(a) - rank(b))
@@ -177,4 +177,3 @@ export function createRiskLedger(maxAgeMs = 10 * 60_000) {
     }
   }
 }
-export type RiskLedger = ReturnType<typeof createRiskLedger>

@@ -1,6 +1,6 @@
 /**
  * The whole chain with nothing replaced: Arabic sentence → local model → orchestrator and policy → real Blender.
- *   node tests/live/blender-run.mjs tests/live/brain-blender.ts
+ *   node tests/live/run.mjs brain-blender
  * Opens its own Blender window, writes only to test-results, closes only what it started.
  */
 import assert from 'node:assert/strict'

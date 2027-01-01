@@ -1,10 +1,10 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:net'
 import { constants, homedir, setPriority, tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
+import { alive, freePort } from '../common'
 import { freeRamMb, planFor, type Room, type Setup } from './capacity'
 import { BrainError } from './http'
 import type { Endpoint } from './providers/chat'
@@ -22,7 +22,7 @@ const OLLAMA = 'http://127.0.0.1:11434'
 const MISSING = 'لم أجد نموذج ذكاء محلياً على الجهاز. اختر ملف GGUF من الإعدادات، أو أضف مفتاح Gemini المجاني.'
 const NO_ROOM = 'ذاكرة الجهاز ممتلئة الآن، فلم أشغّل النموذج المحلي حتى لا يتجمد الجهاز. الأوامر المباشرة تعمل، وإذا أغلقت برنامجاً ثقيلاً فسأجيبك.'
 
-export interface LocalFiles { exe: string; model: string; mmproj?: string; draft?: string }
+interface LocalFiles { exe: string; model: string; mmproj?: string; draft?: string }
 
 const modelIn = (dir: string): string | undefined => (existsSync(dir) ? readdirSync(dir).filter((f) => /\.gguf$/i.test(f) && !/mmproj/i.test(f)).map((f) => join(dir, f))[0] : undefined)
 
@@ -72,14 +72,6 @@ export const serverArgs = (files: LocalFiles, port: number, setup: Setup): strin
   '--checkpoint-min-step', '256'
 ]
 
-async function freePort(): Promise<number> {
-  const s = createServer()
-  await new Promise<void>((ok, fail) => s.once('error', fail).listen(0, '127.0.0.1', ok))
-  const { port } = s.address() as { port: number }
-  await new Promise((ok) => s.close(ok))
-  return port
-}
-const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true } catch { return false } }
 
 /** A server whose app was killed still holds gigabytes of video memory. It is ended only if its owner is gone and the id is still a llama-server. */
 async function reapOrphan(note: string): Promise<void> {
@@ -101,7 +93,7 @@ const orAbort = <T>(work: Promise<T>, signal: AbortSignal): Promise<T> =>
     work.then(ok, fail).finally(() => signal.removeEventListener('abort', stop))
   })
 
-export interface LocalModel {
+interface LocalModel {
   connect(signal: AbortSignal): Promise<Endpoint>
   /** Loads it before the first question, unless that would crowd the PC. False: it waits for a request that needs it. */
   ahead(signal: AbortSignal): Promise<boolean>
@@ -112,7 +104,7 @@ export interface LocalModel {
   status(): LocalStatus
   dispose(): Promise<void>
 }
-export interface LocalOptions {
+interface LocalOptions {
   getModelPath(): string | undefined
   runtimeDir?: string
   /** What the PC has to spare right now. */

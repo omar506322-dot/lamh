@@ -196,7 +196,6 @@ export class Canvas {
   bush(x: number, y: number, z: number, kind = 'oak'): this { return this.put(x, y, z, state(`${kind}_leaves`, { persistent: true })) }
 
   merge(other: Canvas): this { for (const [k, s] of other.cells) this.cells.set(k, s); return this }
-  clone(): Canvas { const c = new Canvas(); for (const [k, s] of this.cells) c.cells.set(k, s); return c }
 }
 
 /** Things that would fall, pop off or hang in the air: [x, y, z, block]. The designs are checked with it, and parts from a model repaired. */
@@ -214,6 +213,7 @@ export function unsupported(cells: Cells): [number, number, number, State][] {
     if (id === 'lantern' || id === 'soul_lantern') ok = s.includes('hanging=true') ? above !== undefined : stands
     else if (/_door$/.test(id)) ok = s.includes('half=upper') ? !!below?.startsWith(id) : stands && !!above?.startsWith(id)
     else if (/(_carpet|_bed|^snow|campfire|candle)$/.test(id)) ok = stands
+    else if (/^(powered_)?rail$/.test(id)) ok = !!below && isSolid(below)
     else if (id === 'ladder') { const [dx, dz] = STEP[(/facing=(\w+)/.exec(s)?.[1] ?? 'south') as Side]; const back = at(x - dx, y, z - dz); ok = !!back && isSolid(back) }
     else if (/^(iron_)?chain$/.test(id)) ok = above !== undefined || below !== undefined
     else if (stageOf(s) === 2 && id !== 'water') ok = id === 'lily_pad' ? below === 'water' : ground || (!!below && /^(grass_block|dirt|farmland|moss_block|podzol|coarse_dirt|sand)/.test(below))

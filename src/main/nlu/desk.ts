@@ -6,7 +6,7 @@ import { Lexicon, type Lemma } from './lexicon'
 import { parseNumber, type Token } from './normalize'
 
 export type Answer = ToolArgs<'ui.answer'>['answer']
-export interface DeskCommand { tool: 'ui.answer' | 'input.hotkey' | 'polyboard.new' | 'polyboard.add'; args: Record<string, unknown>; lemma: Lemma }
+interface DeskCommand { tool: 'ui.answer' | 'input.hotkey' | 'polyboard.new' | 'polyboard.add'; args: Record<string, unknown>; lemma: Lemma }
 
 const BUTTONS = new Lexicon<Answer>([
   ['ok', 'أوكي|اوكيه|أوك|اوكى|موافق|حسنا|ok|okay'], ['cancel', 'إلغاء|الغاء الأمر|كنسل|كانسل|cancel'], ['yes', 'نعم|يس|yes'], ['no', 'لا|نو|no'],

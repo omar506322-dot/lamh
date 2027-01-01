@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { toPhonemes } from '../../src/main/voice/g2p'
 import { toSpeakable } from '../../src/main/voice/speakable'
 import { audioContextFor, buildPrompt, deviceFromLog, encodeWav } from '../../src/main/voice/stt'
-import { echoSimilarity, isInterruption, judge, looksUnfinished, SentenceStream, wordErrorRate } from '../../src/main/voice/text'
+import { echoSimilarity, isInterruption, judge, looksUnfinished, SentenceStream } from '../../src/main/voice/text'
+import { wordErrorRate } from '../live/word-errors'
 import { trimSilence } from '../../src/main/voice/tts'
 
 const seg = (text: string, noSpeechProb = 0, avgLogprob = -0.1) => [{ text, noSpeechProb, avgLogprob }]

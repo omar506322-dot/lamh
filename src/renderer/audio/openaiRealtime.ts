@@ -18,7 +18,7 @@ const CONNECT_MS = 15_000
 const DISCARD_MS = 20_000
 
 export interface Speaker { mute(on: boolean): void; level(): number; close(): void }
-export interface OpenAIDeps {
+interface OpenAIDeps {
   peer(): RTCPeerConnection
   fetch: typeof fetch
   speaker(stream: MediaStream, deviceId: string): Speaker
@@ -65,7 +65,7 @@ interface ServerEvent {
 const count = (n: number | undefined, key: keyof UsageRecord): Partial<UsageRecord> => (n ? { [key]: n } : {})
 
 /** Everything that happens on the data channel. Knows nothing about WebRTC. */
-export function openaiSession(host: LinkHost, model: string, send: (event: object) => void, voice: { mute(on: boolean): void }) {
+function openaiSession(host: LinkHost, model: string, send: (event: object) => void, voice: { mute(on: boolean): void }) {
   let active = ''
   let audible = false
   let reply = ''

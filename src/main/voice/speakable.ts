@@ -37,7 +37,7 @@ export function integerToArabic(n: number): string {
 
 const digits = (s: string): string => [...s].map((d) => ONES[Number(d)]!).join(' ')
 
-export function numberToArabic(raw: string): string {
+function numberToArabic(raw: string): string {
   const s = raw.replace(/,/g, '')
   const [int = '0', frac] = s.split('.')
   // Phone numbers, codes and anything with a leading zero are read digit by digit.
@@ -55,7 +55,7 @@ function counted(n: number, one: string, two: string, few: string, many: string,
   return `${integerToArabic(n)} ${many}`
 }
 
-export function timeToArabic(h: number, m: number, suffix?: string): string {
+function timeToArabic(h: number, m: number, suffix?: string): string {
   const pm = suffix ? /^(p|م)/i.test(suffix) : h >= 12
   const show = suffix !== undefined || h > 12 || h === 0
   const hour = (x: number): string => HOURS[((x + 11) % 12) + 1]!

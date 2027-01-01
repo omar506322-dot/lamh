@@ -1,6 +1,6 @@
 /**
  * reference.find against the real Wikipedia and Wikidata. Light: no model, no window, a few small requests.
- *   node tests/live/blender-run.mjs tests/live/brain-reference.ts [subject…]
+ *   node tests/live/run.mjs brain-reference [subject…]
  * RECORD=1 also writes what came over the wire, for the unit test.
  */
 import { mkdirSync, writeFileSync } from 'node:fs'

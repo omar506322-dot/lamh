@@ -1,13 +1,14 @@
 /**
  * Compares the recognisers on real recordings: word error rate after Arabic normalisation, time, and memory.
- * node tests/live/voice-run.mjs compare <whisper|whisper-plain|cohere|cohere-cpu> <refs.json> [runtimeDir] [count]
+ * node tests/live/run.mjs voice-compare <whisper|whisper-plain|cohere|cohere-cpu> <refs.json> [runtimeDir] [count]
  * refs.json: [{ "file": "<16 kHz mono wav, relative to it>", "text": "…" }]. The recordings are not part of the repository.
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { CohereStt } from '../../src/main/voice/cohere'
 import { buildPrompt, freeVideoMemory, type Stt, WhisperServer } from '../../src/main/voice/stt'
-import { judge, wordErrorRate, words } from '../../src/main/voice/text'
+import { judge, words } from '../../src/main/voice/text'
+import { wordErrorRate } from './word-errors'
 
 const [engine = 'cohere', refs = '', runtimeDir = 'runtime', count = '9999', ...extra] = process.argv.slice(2)
 const list = (JSON.parse(readFileSync(refs, 'utf8')) as { file: string; text: string }[]).slice(0, Number(count))

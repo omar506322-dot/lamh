@@ -2,7 +2,7 @@
  * The part language: one short line for each part of a build, "roof gable -4 5 0 9 7 red". It is what the model writes for
  * anything that has no ready design, so it is small, forgiving about order, and every mistake is explained in one line.
  */
-import { findMaterial, log, opposite, slab, stageOf, stairs, state, isSolid, MATERIALS, type Material, type Side, type State } from './blocks'
+import { findMaterial, opposite, slab, stageOf, stairs, isSolid, MATERIALS, type Material, type Side, type State } from './blocks'
 import { Canvas, STEP } from './canvas'
 import { glyph } from './letters'
 
@@ -78,7 +78,7 @@ export function readPart(line: string, palette: Palette): Part | string {
   return { kind, n, material, words, side, ...(text && { text }) }
 }
 
-export function drawPart(c: Canvas, part: Part, palette: Palette): void {
+function drawPart(c: Canvas, part: Part, palette: Palette): void {
   const { n, words, side } = part
   const m = part.material
   const [x, y, z] = part.kind === 'path' ? [0, 0, 0] : ([n[0]!, n[1]!, n[2]!] as const)
@@ -231,7 +231,7 @@ export function drawParts(c: Canvas, lines: readonly string[], palette: Palette,
 }
 
 /** A lantern in the air gets its post, a door its threshold; nothing a model wrote may fall off or float by a block. */
-export function repair(c: Canvas): void {
+function repair(c: Canvas): void {
   for (const [k, s] of [...c.cells]) {
     if (stageOf(s) !== 1) continue
     const x = (k % 1024) - 512

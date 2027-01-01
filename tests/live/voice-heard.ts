@@ -1,4 +1,4 @@
-/** Which sentences of a recording the speech detector and the segmenter open a turn for: node tests/live/voice-run.mjs heard <wav> ... (a .json with the marks beside each) */
+/** Which sentences of a recording the speech detector and the segmenter open a turn for: node tests/live/run.mjs voice-heard <wav> ... (a .json with the marks beside each) */
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { Resampler } from '../../src/renderer/audio/resample'

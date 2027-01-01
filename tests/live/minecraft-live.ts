@@ -3,9 +3,9 @@
  * only in there: any other world open means it stops. It starts nothing and signs in to nothing; open the game first.
  * The window comes to the front, the mouse moves and the chat is typed in, so ask before running. Touching the mouse
  * or the keyboard stops it.
- *   node tests/live/host-run.mjs minecraft-live --go            new world, then every step
- *   node tests/live/host-run.mjs minecraft-live --go --here     the world "LAMH Test" is already open
- *   node tests/live/host-run.mjs minecraft-live                 only looks: which game, which screen
+ *   node tests/live/run.mjs minecraft-live --go            new world, then every step
+ *   node tests/live/run.mjs minecraft-live --go --here     the world "LAMH Test" is already open
+ *   node tests/live/run.mjs minecraft-live                 only looks: which game, which screen
  * The test world stays; delete it in the game if it is not wanted.
  */
 import { resolve } from 'node:path'

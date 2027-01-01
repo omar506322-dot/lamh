@@ -20,6 +20,7 @@ import { unheard, wrongField } from './field'
 import { asksToRemember, FIND_TOOLS, findTools, REMEMBER, selectTools, toSmallWire, toWire, type WireTool, wireName } from './tools'
 import type { Brain, BrainDeps, BrainTurn } from './types'
 import { mintVoice } from './voice'
+import { failure } from '../common'
 
 export type { Brain, BrainCost, BrainDeps, BrainMemory, BrainTurn, LocalStatus, VoiceCredentials } from './types'
 export { BrainError } from './http'
@@ -49,6 +50,7 @@ const BY_HAND = /^(?:ui|input|window)\./
 const CHECKS: ReadonlySet<string> = new Set(['blender.inspect', 'window.list'])
 
 interface Call { id: string; name: string; args: unknown }
+const asBrainError = (e: unknown): BrainError => (e instanceof BrainError ? e : new BrainError('model', 'حدث خلل أثناء التفكير في الطلب.', e instanceof Error ? e.stack ?? e.message : String(e)))
 interface Live { steered: string[]; interrupt: AbortController | null; note(text: string): void; /** The game was in front when the turn began. */ inGame?: boolean }
 
 const pause = (ms: number, signal: AbortSignal): Promise<void> =>
@@ -56,7 +58,6 @@ const pause = (ms: number, signal: AbortSignal): Promise<void> =>
     const timer = setTimeout(ok, ms)
     signal.addEventListener('abort', () => { clearTimeout(timer); ok() }, { once: true })
   })
-const failed = (summary: string, error: string): ToolResult => ({ ok: false, verified: false, summary, error })
 const userText = (text: string): ChatMessage => ({ role: 'user', content: [{ type: 'text', text }] })
 
 export function createBrain({ getKey, getSettings, registry, memory, cost, bus, runtimeDir, host, providers: injected }: BrainDeps): Brain {
@@ -135,7 +136,7 @@ export function createBrain({ getKey, getSettings, registry, memory, cost, bus, 
     } catch (e) {
       // Closing the app ends the model on purpose; that is no fault to report.
       if (request.signal.aborted || closed) return
-      const error = e instanceof BrainError ? e : new BrainError('model', 'حدث خلل أثناء التفكير في الطلب.', e instanceof Error ? e.stack ?? e.message : String(e))
+      const error = asBrainError(e)
       health(false, error.detail ? `${error.message} (${error.detail})` : error.message)
       throw error
     } finally {
@@ -294,7 +295,7 @@ export function createBrain({ getKey, getSettings, registry, memory, cost, bus, 
 
     async function execute(call: Call): Promise<ToolResult> {
       const args = call.args
-      if (typeof args !== 'object' || args === null || Array.isArray(args)) return failed('The arguments were not a JSON object. Nothing was run.', `received: ${String(args).slice(0, 300)}`)
+      if (typeof args !== 'object' || args === null || Array.isArray(args)) return failure('The arguments were not a JSON object. Nothing was run.', `received: ${String(args).slice(0, 300)}`)
       if (call.name === FIND_TOOLS.name) {
         const found = findTools(registry, String((args as { query?: unknown }).query ?? ''), shown)
         show(found)
@@ -303,30 +304,30 @@ export function createBrain({ getKey, getSettings, registry, memory, cost, bus, 
       if (call.name === REMEMBER.name && wire.includes(REMEMBER)) {
         const { text: fact, kind } = args as { text?: unknown; kind?: unknown }
         const saved = memory.add({ text: String(fact ?? ''), kind: kind === 'fact' ? 'fact' : 'preference' })
-        return saved.ok ? { ok: true, verified: true, summary: 'حفظتها، وسأتذكرها.' } : failed(saved.message, 'not saved')
+        return saved.ok ? { ok: true, verified: true, summary: 'حفظتها، وسأتذكرها.' } : failure(saved.message, 'not saved')
       }
       const name = resolve(call.name)?.name
-      if (!name) return failed('There is no tool with this name. Nothing was run.', `available: ${wire.map((t) => t.name).join(', ')}`)
+      if (!name) return failure('There is no tool with this name. Nothing was run.', `available: ${wire.map((t) => t.name).join(', ')}`)
       const objection = wrongProgram(name, args as Record<string, unknown>, request, context)
-      if (objection) return failed(objection, 'wrong program')
+      if (objection) return failure(objection, 'wrong program')
       const byHands = byHandInGame(name, request, context)
-      if (byHands) return failed(byHands, 'not by hand')
+      if (byHands) return failure(byHands, 'not by hand')
       const madeUp = invented(name, args as Record<string, unknown>, `${request}\n${context}\n${messages.map((m) => (m.role === 'assistant' ? '' : m.role === 'tool' ? m.result : JSON.stringify(m.content))).join('\n')}`)
-      if (madeUp) return failed(madeUp, 'invented address')
+      if (madeUp) return failure(madeUp, 'invented address')
       // Said once; a program without readable fields leaves typing as the only way.
       const astray = corrected ? null : wrongField(name, args as Record<string, unknown>, request)
-      if (astray) { corrected = name === 'input.type'; return failed(astray, 'wrong field') }
+      if (astray) { corrected = name === 'input.type'; return failure(astray, 'wrong field') }
       const unclear = unheard(name, args as Record<string, unknown>, [request, ...added].join(' ، '))
-      if (unclear) { guessed = true; return failed(unclear, 'not heard') }
-      if (guessed && name === 'ui.act' && /^\W*(?:ok|okay|apply|save|create|موافق|تطبيق|حفظ|إنشاء|حسنا)\W*$/iu.test(String((args as { label?: unknown }).label ?? ''))) return failed('A size was not heard clearly. Nothing was pressed. Ask for the missing size first.', 'not heard')
-      if (DESKTOP_IS_NO_PLACE.test(name) && !(args as { window?: unknown }).window && !meansDesktop(request) && (await windowsNow(host)).front?.title === 'Program Manager') return failed('Only the empty desktop is in front, and the user did not mean it. Nothing was read or pressed. If the program of the request is among the open windows, bring it forward with window_focus; if it is not open, open it with app_open, or say so in one sentence.', 'desktop')
+      if (unclear) { guessed = true; return failure(unclear, 'not heard') }
+      if (guessed && name === 'ui.act' && /^\W*(?:ok|okay|apply|save|create|موافق|تطبيق|حفظ|إنشاء|حسنا)\W*$/iu.test(String((args as { label?: unknown }).label ?? ''))) return failure('A size was not heard clearly. Nothing was pressed. Ask for the missing size first.', 'not heard')
+      if (DESKTOP_IS_NO_PLACE.test(name) && !(args as { window?: unknown }).window && !meansDesktop(request) && (await windowsNow(host)).front?.title === 'Program Manager') return failure('Only the empty desktop is in front, and the user did not mean it. Nothing was read or pressed. If the program of the request is among the open windows, bring it forward with window_focus; if it is not open, open it with app_open, or say so in one sentence.', 'desktop')
       const extra = unasked(name, args as Record<string, unknown>, [request, ...added].join(' ، '))
-      if (extra) return failed(extra, 'not asked')
-      if (name === 'input.type' && fields > 1 && !fieldChosen) return failed('Nothing was typed, because no field is chosen and the text would land in the wrong one. Use ui_act with action setValue on the id of each field.', 'no field chosen')
+      if (extra) return failure(extra, 'not asked')
+      if (name === 'input.type' && fields > 1 && !fieldChosen) return failure('Nothing was typed, because no field is chosen and the text would land in the wrong one. Use ui_act with action setValue on the id of each field.', 'no field chosen')
       const id = JSON.stringify([name, args])
       const times = (repeats.get(id) ?? 0) + 1
       repeats.set(id, times)
-      if (times > MAX_REPEATS) return failed('This exact call already ran several times. It was not run again. Finish with what you have.', 'repeated call')
+      if (times > MAX_REPEATS) return failure('This exact call already ran several times. It was not run again. Finish with what you have.', 'repeated call')
       const result = await runTool(name, args)
       if (result.ok && /^(?:ui\.read|screen\.look)$/.test(name)) sawWindow = true
       if (result.ok && times === 1) progress = true
@@ -412,7 +413,7 @@ export function createBrain({ getKey, getSettings, registry, memory, cost, bus, 
           round--
           continue
         }
-        const error = e instanceof BrainError ? e : new BrainError('model', 'حدث خلل أثناء التفكير في الطلب.', e instanceof Error ? e.stack ?? e.message : String(e))
+        const error = asBrainError(e)
         const heard = answer && !hold && !opening
         const passing = error.code === 'overloaded' || error.code === 'network'
         if (!heard && passing && !retried) {
@@ -498,8 +499,8 @@ export function createBrain({ getKey, getSettings, registry, memory, cost, bus, 
         const spec = resolve(call.name)
         const name = spec?.name ?? call.name
         // Later calls of the same round were planned on the assumption that this one works.
-        const result: ToolResult = live.steered.length ? failed('Not run: the user just changed the request.', 'skipped')
-          : broken ? failed('Not run, because the call before it failed.', 'skipped')
+        const result: ToolResult = live.steered.length ? failure('Not run: the user just changed the request.', 'skipped')
+          : broken ? failure('Not run, because the call before it failed.', 'skipped')
             : await execute(call)
         if (signal.aborted) return
         // Matched by tool, not by arguments: a corrected repeat must not be asked for again.

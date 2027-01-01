@@ -6,11 +6,12 @@ import { basename, dirname, extname, join } from 'node:path'
 import type { HostClient, ToolContext, ToolResult, ToolSpec, WindowInfo } from '@shared/contracts'
 import { implement } from '@shared/tool-catalog'
 import { type Assessment, createRiskLedger } from '../host/danger'
-import { failure, hostFailure } from '../host/errors'
+import { done, failure } from '../common'
+import { hostFailure } from '../host/errors'
 import { assessOpening, createPathGuard, type FileRoots, isExecutable, isObeyed } from '../host/paths'
 import { fold, quote, untrusted, words } from '../host/text'
 
-export interface FileToolOptions {
+interface FileToolOptions {
   host: HostClient
   /** Moves to the Recycle Bin (Electron's shell.trashItem). */
   trash: (path: string) => Promise<void>
@@ -24,11 +25,10 @@ const MAX_FILE_BYTES = 50_000_000
 const SEARCH_MS = 6_000
 const SKIP_FOLDERS = /^(node_modules|appdata|\$recycle\.bin|system volume information|__pycache__|venv|dist|obj|intermediate|deriveddatacache)$/i
 
-const done = (summary: string, verified: boolean, data?: unknown): ToolResult => ({ ok: true, verified, summary, ...(data !== undefined && { data }) })
 const sha = (data: Buffer | string) => createHash('sha256').update(data).digest('hex')
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
-export type TextEncoding = 'utf8' | 'utf16le' | 'windows-1256'
+type TextEncoding = 'utf8' | 'utf16le' | 'windows-1256'
 /** null for binary content. Files from older Arabic programs are often in the Windows Arabic code page. */
 export function decodeText(bytes: Buffer): { text: string; encoding: TextEncoding } | null {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return { text: bytes.subarray(2).toString('utf16le'), encoding: 'utf16le' }

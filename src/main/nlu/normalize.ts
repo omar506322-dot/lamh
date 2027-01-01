@@ -10,7 +10,7 @@ const CHAR: Record<string, string> = {
 const DROP = /[\u064b-\u065f\u0670\u0610-\u061a\u06d6-\u06ed\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/
 
 /** `map[i]` is the index in the original string of character i of the normalised text. */
-export function normalizeWithMap(input: string): { text: string; map: number[] } {
+function normalizeWithMap(input: string): { text: string; map: number[] } {
   let text = ''
   const map: number[] = []
   for (let i = 0; i < input.length; i++) {
@@ -75,7 +75,7 @@ export function tokenize(input: string): Token[] {
   return tokens
 }
 
-export interface Forms { stem: string; conj: boolean; prep: string; def: boolean }
+interface Forms { stem: string; conj: boolean; prep: string; def: boolean }
 
 /** Every way of reading a word as clitics + stem, least stripped first: و/ف (and), ب/ل/ع/ك (prepositions), ال, هال, عال. */
 export function nounForms(n: string): Forms[] {

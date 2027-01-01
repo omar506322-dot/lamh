@@ -184,6 +184,7 @@ describe('building is always done by commands', () => {
     ['غير هذاك الستايل ابنيه قدامي', [{ tool: 'minecraft.change', style: 'another' }]],
     ['أعطيني إيش ممكن تبني عليها', [{ tool: 'minecraft.catalog' }]],
     ['صمم', [{ tool: 'minecraft.catalog' }]],
+    ['اكتب في الشات مرحبا', [{ tool: 'input.type', text: 'مرحبا' }]],
     ['سوي back to game', [{ tool: 'input.hotkey', keys: ['escape'] }]]
   ])('%s', (text, want) => expect(hear(text)).toEqual(want))
   it.each(['لا تبني بيت', 'كيف أبني بيت', 'قال لي ابني بيت', 'ابني سقف للبيت', 'حط باب للبيت', 'ابني لي حارس للقلعة', 'شو رأيك نعمل قلعة ولا برج؟'])('builds nothing by guessing: %s', (text) =>

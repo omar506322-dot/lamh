@@ -88,13 +88,13 @@
 npm run host:build                              نشر الخدمة إلى runtime/host
 npx vitest run tests/unit/host-                 فحوص المنطق
 cd native/NexoraHost.Tests ; dotnet run         فحوص الخدمة (dotnet test لا يشغّلها)
-node tests/live/host-run.mjs host-control       الخدمة على نافذة حقيقية
-node tests/live/host-run.mjs host-tools         أدوات ويندوز والملفات
-node tests/live/host-run.mjs host-apps          أسماء البرامج على هذا الجهاز
-node tests/live/host-run.mjs host-polyboard     كابينت جديد بارتفاع 275 وعرض 90، ثم إلغاء
-node tests/live/host-run.mjs host-games         نافذة مرسومة، صور قوائم ألعاب، الحاسبة، TLauncher
-node tests/live/host-run.mjs host-hotkey        مفتاح الطوارئ أثناء الكتابة
-node tests/live/host-run.mjs host-browser       المتصفح (أضف ‎--headed --web لنافذة ظاهرة وبحث حقيقي)
+node tests/live/run.mjs host-control       الخدمة على نافذة حقيقية
+node tests/live/run.mjs host-tools         أدوات ويندوز والملفات
+node tests/live/run.mjs host-apps          أسماء البرامج على هذا الجهاز
+node tests/live/run.mjs host-polyboard     كابينت جديد بارتفاع 275 وعرض 90، ثم إلغاء
+node tests/live/run.mjs host-games         نافذة مرسومة، صور قوائم ألعاب، الحاسبة، TLauncher
+node tests/live/run.mjs host-hotkey        مفتاح الطوارئ أثناء الكتابة
+node tests/live/run.mjs host-browser       المتصفح (أضف ‎--headed --web لنافذة ظاهرة وبحث حقيقي)
 ```
 
 الفحوص الحية تنتظر حتى تترك الماوس والكيبورد 4 إلى 6 ثوانٍ، ولا تلمس إلا نوافذها وملفاتها. أما `host-polyboard` و`host-games` فلا تبدأ إلا بعد 90 ثانية بلا استخدام وبلا لعبة مفتوحة، وتتوقف لحظة رجوعك، ولا تلمس برنامجاً كان مفتوحاً.

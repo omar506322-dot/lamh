@@ -1,5 +1,5 @@
 /**
- * End-to-end check against the real Blender through the tool layer:  node tests/live/blender-run.mjs tests/live/blender-live.ts
+ * End-to-end check against the real Blender through the tool layer:  node tests/live/run.mjs blender-live
  * Opens its own Blender window, works only inside test-results/blender, and closes only the process it started.
  */
 import assert from 'node:assert/strict'

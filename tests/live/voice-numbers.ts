@@ -1,4 +1,4 @@
-/** Are sizes heard right? Synthetic speakers, sizes in words: node tests/live/voice-run.mjs numbers [runtimeDir] */
+/** Are sizes heard right? Synthetic speakers, sizes in words: node tests/live/run.mjs voice-numbers [runtimeDir] */
 import { resolve } from 'node:path'
 import { sizesIn } from '../../src/main/brain/field'
 import { CohereStt } from '../../src/main/voice/cohere'

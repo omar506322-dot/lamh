@@ -10,7 +10,7 @@ const MODES: Mode[] = ['survival', 'creative', 'adventure', 'spectator']
 
 type Tag = string | number | bigint | Tag[] | { [key: string]: Tag } | null
 /** Minecraft's own file format; long number lists are skipped. */
-export function readNbt(data: Buffer): Tag {
+function readNbt(data: Buffer): Tag {
   let at = 0
   const size = (n: number): number => { const from = at; at += n; if (at > data.length || n < 0) throw new Error('the file ends too early'); return from }
   const text = (): string => { const n = data.readUInt16BE(size(2)); const from = size(n); return data.toString('utf8', from, from + n) }

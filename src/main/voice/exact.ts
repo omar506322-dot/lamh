@@ -13,7 +13,7 @@ const LIMIT_MS = 1200
 const REST_MS = [30_000, 5 * 60_000, 30 * 60_000]
 const WRONG_KEY_MS = 60 * 60_000
 
-export interface ExactOptions {
+interface ExactOptions {
   getKey(): string | undefined
   /** Throws when the settings do not allow this model, for example because it would cost money. */
   assertFree?(provider: string, model: string): void
@@ -24,7 +24,7 @@ export interface ExactOptions {
   limitMs?: number
 }
 
-export interface Exact {
+interface Exact {
   /** Worth asking now: a key is there and the service is not resting. */
   ready(): boolean
   transcribe(pcm: Float32Array, o: { language: string; vocabulary: string[] }): Promise<string | null>

@@ -3,7 +3,7 @@
  * of their fields (PolyBoard and other Delphi programs), and games and Java programs tell nothing at all. Pure, no I/O.
  */
 import type { Rect, UiNode } from '@shared/contracts'
-import { fold } from './text'
+import { distance, fold } from './text'
 
 export interface SeenLine { text: string; bounds: Rect }
 /** An upright rectangle that looks like a field, a button or a tick box. */
@@ -32,7 +32,7 @@ const FIELDS = new Set(['edit', 'combobox', 'spinner'])
 /** Roles whose words are drawn inside them. */
 const WORDED = new Set(['button', 'splitbutton', 'tabitem', 'listitem', 'menuitem', 'treeitem', 'dataitem', 'link', 'headeritem'])
 const TICKS = new Set(['checkbox', 'radio'])
-export const isField = (n: UiNode) => FIELDS.has(n.role) || n.actions.includes('setValue')
+const isField = (n: UiNode) => FIELDS.has(n.role) || n.actions.includes('setValue')
 
 /** A list that says nothing about what is in it: property lists such as PolyBoard's sizes draw their rows themselves. All they ever show is the one field that is being typed into. */
 const isSilentList = (n: SeenNode) => /^(?:list|tree|table|datagrid)$/.test(n.role) && n.enabled && !n.children?.some((c) => !isField(c) && !/^(?:scrollbar|button|header)$/.test(c.role)) && n.bounds.width >= 120 && n.bounds.height >= 60
@@ -137,7 +137,7 @@ function rowsOf(lines: SeenLine[]): { rows: Row[]; column: number | null } {
   return { rows, column }
 }
 
-export type IdOf = (role: string, name: string, bounds: Rect) => string
+type IdOf = (role: string, name: string, bounds: Rect) => string
 
 const joined = (lines: SeenLine[]) => [...lines].sort((a, b) => (Math.abs(a.bounds.y - b.bounds.y) > a.bounds.height / 2 ? a.bounds.y - b.bounds.y : a.bounds.x - b.bounds.x)).map((l) => l.text).join(' ')
 
@@ -279,14 +279,7 @@ export function combine(root: SeenNode, lines: SeenLine[], boxes: SeenBox[], idO
 /** One wrong letter in seven, which is what a text recogniser still gets wrong. */
 function almost(a: string, b: string): boolean {
   const most = Math.floor(Math.max(a.length, b.length) / 7)
-  if (most === 0 || Math.abs(a.length - b.length) > most) return false
-  let row = Array.from({ length: b.length + 1 }, (_, i) => i)
-  for (let i = 1; i <= a.length; i++) {
-    const next = [i]
-    for (let j = 1; j <= b.length; j++) next.push(Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1)))
-    row = next
-  }
-  return row[b.length]! <= most
+  return most > 0 && distance(a, b, most) <= most
 }
 
 /** What the same field or button is called in programs of another language. */

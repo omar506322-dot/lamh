@@ -40,7 +40,7 @@ export function createEyes(places: GamePlaces) {
 }
 export type Eyes = ReturnType<typeof createEyes>
 
-export interface JavaFiles { dir: string; log: string; assets: string[]; version?: string }
+interface JavaFiles { dir: string; log: string; assets: string[]; version?: string }
 export interface JavaGame extends JavaFiles { sentences: Sentences; language: Record<string, string> | null; commandKey: string; chatKey: string; world: WorldState; number: Version }
 
 export interface GamePlaces {
@@ -92,7 +92,7 @@ export async function javaFiles(pid: number, places: GamePlaces): Promise<JavaFi
 }
 
 /** "key.keyboard.slash" → the name NexoraHost knows; null when the key was taken away or is a mouse button. */
-export function hostKey(option: string | undefined, fallback: string): string | null {
+function hostKey(option: string | undefined, fallback: string): string | null {
   if (option === undefined) return fallback
   const name = /^key\.keyboard\.(.+)$/.exec(option)?.[1]
   if (!name || name === 'unknown') return null

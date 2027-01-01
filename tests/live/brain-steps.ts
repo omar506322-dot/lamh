@@ -1,7 +1,7 @@
 /**
  * Requests that need more than one step, with the real local model in a small world that answers like the PC: windows, a
  * PolyBoard that opens a "New Cabinet" dialog, fields that keep what is typed. What counts is the world at the end.
- *   node tests/live/blender-run.mjs tests/live/brain-steps.ts [only]     LEVEL=medium|strong|pro   MODEL=path.gguf
+ *   node tests/live/run.mjs brain-steps [only]     LEVEL=medium|strong|pro   MODEL=path.gguf
  */
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { settingsSchema, type BrainLevel, type HostClient, type ToolResult, type WindowInfo } from '@shared/contracts'
@@ -136,7 +136,7 @@ const cases: Case[] = [
   { ask: 'شو اسم البرنامج اللي قدامي؟', front: 'poly', want: (_, s) => /poly\s?board|بولي/i.test(s) },
   { ask: 'العرض مش مضبوط، خليه 95', front: 'dialog', before: opened, want: (w) => w.field('Width') === '95' && w.field('Height') === '720' },
   { ask: 'زيد الارتفاع 10', front: 'dialog', before: opened, want: (w) => w.field('Height') === '730' },
-  { ask: 'كم خانة في بهالنافذة؟ وشو هي؟', front: 'dialog', want: (w, s) => /(Width|عرض)/i.test(s) && /(Depth|عمق)/i.test(s) },
+  { ask: 'كم خانة في بهالنافذة؟ وشو هي؟', front: 'dialog', want: (_w, s) => /(Width|عرض)/i.test(s) && /(Depth|عمق)/i.test(s) },
   { ask: 'اطبع المشروع', front: 'poly', want: (w) => w.done.some((d) => /Print|ctrl\+p/.test(d)) },
   { ask: 'افتح المفكرة واكتب فيها قائمة مشتريات: خشب وبراغي', front: 'desktop', want: (w) => w.calls.some((c) => (c.tool === 'input.type' && /براغي/.test(c.args.text)) || (c.tool === 'ui.act' && /براغي/.test(c.args.value ?? ''))) }
 ]

@@ -2,11 +2,11 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:net'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { Worker } from 'node:worker_threads'
+import { alive, freePort } from '../common'
 import { RATE } from './segmenter'
 import type { SttSegment } from './text'
 import { normalize } from './text'
@@ -79,14 +79,6 @@ export function lastWordProb(pieces: readonly Piece[]): number {
   return least
 }
 
-async function freePort(): Promise<number> {
-  const s = createServer()
-  await new Promise<void>((ok, fail) => s.once('error', fail).listen(0, '127.0.0.1', ok))
-  const { port } = s.address() as { port: number }
-  await new Promise((ok) => s.close(ok))
-  return port
-}
-
 /** Which device the server really runs on. The CUDA build starts without complaint on the CPU when a DLL is missing. */
 export function deviceFromLog(log: string): SttBackend | null {
   if (/no GPU found/i.test(log)) return 'cpu'
@@ -124,15 +116,6 @@ export function findCuda(runtimeDir: string, appData = join(process.env['LOCALAP
     if (to?.size !== from.size || to.mtimeMs < from.mtimeMs) copyFileSync(join(own, f), join(dir, f))
   }
   return { exe: join(dir, 'whisper-server.exe'), libraries }
-}
-
-const alive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
 }
 
 /**
@@ -202,7 +185,7 @@ const VIDEO_MEMORY_MB = 1000
 /** How long to wait before trying the graphics card again; the last value repeats. */
 const RETRY_MS = [15_000, 30_000, 60_000, 120_000]
 
-export interface WhisperEvents {
+interface WhisperEvents {
   /** `reason` says why the graphics card is not used. */
   backend(b: SttBackend, reason?: string): void
   /** Every process that is running now, so that they can be stopped if this one dies. */

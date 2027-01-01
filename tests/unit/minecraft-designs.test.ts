@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { findMaterial, forVersion, idOf, MATERIALS, readVersion, toBedrock, turned, type Version } from '../../src/main/minecraft/blocks'
-import { boundsOf, pack, STEP, unpack, unsupported, type Cells } from '../../src/main/minecraft/canvas'
+import { boundsOf, pack, unpack, unsupported, type Cells } from '../../src/main/minecraft/canvas'
 import { compile, compileChange, write, type Dialect, type Fill } from '../../src/main/minecraft/compile'
 import { DESIGNS, draw, paletteOf, type Plan } from '../../src/main/minecraft/designs'
 import { drawParts, DEFAULT_PALETTE, readPart, ROLES } from '../../src/main/minecraft/parts'

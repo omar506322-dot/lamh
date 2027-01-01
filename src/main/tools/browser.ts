@@ -8,15 +8,15 @@ import type { BrowserContext, Locator, Page } from 'playwright-core'
 import type { Bus, HostClient, ToolContext, ToolResult, ToolSpec } from '@shared/contracts'
 import { implement } from '@shared/tool-catalog'
 import { type Assessment, assessLabel, createRiskLedger, stricter } from '../host/danger'
-import { failure } from '../host/errors'
+import { done, failure } from '../common'
 import { isBrowser } from '../host/apps'
 import { screenOf, type SeenWindow } from '../host/screen'
-import { fold, quote, untrusted, words } from '../host/text'
+import { quote, untrusted, words } from '../host/text'
 import { soundsLike } from '../nlu/sounds'
 import { renderTree } from './windows'
 import { type AriaNode, ariaNodes, assessElement, assessUrl, type FieldFacts, INPUT_ROLES, isHumanCheck, isProtectedField, renderPage, searchUrl, toPageKey, toWebUrl } from '../host/web'
 
-export interface BrowserToolOptions {
+interface BrowserToolOptions {
   userDataDir: string
   bus: Bus
   /** Brings the browser window to the front when it is hidden behind others. */
@@ -29,7 +29,7 @@ export interface BrowserToolOptions {
   headless?: boolean
 }
 
-export interface BrowserTools {
+interface BrowserTools {
   tools: ToolSpec[]
   /** Closes the assistant's browser window. */
   dispose(): Promise<void>
@@ -43,7 +43,6 @@ const OPEN_MS = 4_000
 /** What a new tab is called before its page has answered. */
 const EMPTY_TAB = /^(?:new tab|untitled|about:blank|علامة تبويب جديدة|بدون عنوان)(?:$| [-–—])/i
 const decodedPath = (url: URL): string => { try { return decodeURIComponent(url.pathname).slice(0, 60) } catch { return '' } }
-const done = (summary: string, verified: boolean, data?: unknown): ToolResult => ({ ok: true, verified, summary, ...(data !== undefined && { data }) })
 const STOPPED = 'توقفت عن التنفيذ.'
 const PROTECTED = 'هذا حقل كلمة مرور أو بطاقة أو رمز تحقق. اكتبه أنت، أنا لا ألمسه.'
 const NO_PAGE = 'لا توجد صفحة مفتوحة في المتصفح.'

@@ -1162,7 +1162,3 @@ def camera_sees(scene, camera):
 
 def look_rotation(angle="three_quarter"):
     return (-view_direction(angle)).to_track_quat("-Z", "Y")
-
-
-def scale_matrix(value):
-    return Matrix.Diagonal((*value, 1))

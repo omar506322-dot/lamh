@@ -3,8 +3,9 @@
  * proportion. What makes them look built by a person: walls that step back behind their posts, roofs that overhang, a base
  * and a cornice, two or three materials that belong together, light inside, and something green around them.
  */
-import { log, MATERIALS as M, slab, stairs, state, type Material, type Side, type State } from './blocks'
+import { log, MATERIALS as M, slab, stairs, state, type Material, type Side } from './blocks'
 import { Canvas } from './canvas'
+import { archway, battlements, leaf, odd, woodOf } from './encyclopedia/kit'
 import { DEFAULT_PALETTE, writeText, type Palette, type Role } from './parts'
 
 export const DESIGNS = ['house', 'cottage', 'castle', 'tower', 'bridge', 'pyramid', 'pagoda', 'mosque', 'lighthouse', 'ship', 'statue', 'pixel_art', 'garden', 'pool', 'farm', 'fountain', 'wall'] as const
@@ -56,11 +57,8 @@ export const paletteOf = (plan: Plan, find: (said: string) => Material | null): 
   return p
 }
 
-const odd = (n: number, least = 3): number => { const r = Math.max(least, Math.round(n)); return r % 2 ? r : r + 1 }
 const flower = ['poppy', 'dandelion', 'cornflower', 'oxeye_daisy', 'allium', 'azure_bluet']
 const GLASS = 'glass_pane'
-const woodOf = (p: P): string => p.trim.wood ?? p.accent.wood ?? p.floor.wood ?? 'spruce'
-const leaf = (kind: string): State => state(`${kind}_leaves`, { persistent: true })
 
 /** Slabs that lead from the player to the door. */
 function path(c: Canvas, x1: number, x2: number, z1: number, z2: number, m: Material): void {
@@ -242,17 +240,6 @@ function roundTower(c: Canvas, p: P, x: number, z: number, r: number, h: number,
     c.box(x, h + 1 + spire, z, x, h + 2 + spire, z, `${p.floor.wood ?? 'spruce'}_fence`)
     c.box(x + 1, h + 2 + spire, z, x + 2, h + 2 + spire, z, p.accent.block)
   }
-}
-function battlements(c: Canvas, x1: number, y: number, z1: number, x2: number, z2: number, s: State): void {
-  // Two up, one down, counted from the middle so that both ends look alike.
-  const up = (a: number, from: number, to: number): boolean => Math.round(Math.abs(a - (from + to) / 2)) % 3 !== 2 || a === from || a === to
-  for (let x = x1; x <= x2; x++) if (up(x, x1, x2)) { c.put(x, y, z1, s); c.put(x, y, z2, s) }
-  for (let z = z1; z <= z2; z++) if (up(z, z1, z2)) { c.put(x1, y, z, s); c.put(x2, y, z, s) }
-}
-/** An arched passage through a wall that faces the player. */
-function archway(c: Canvas, x: number, y: number, z1: number, z2: number, half: number, h: number, m: Material): void {
-  c.box(x - half, y, z1, x + half, y + h - 1, z2, null)
-  for (let z = z1; z <= z2; z++) c.set(x - half, y + h - 1, z, stairs(m, 'west', 'top')).set(x + half, y + h - 1, z, stairs(m, 'east', 'top'))
 }
 
 function castle({ c, p, s, tall, floors }: Ctx): void {

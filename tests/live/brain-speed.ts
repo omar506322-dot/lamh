@@ -1,6 +1,6 @@
 /**
  * How fast the local model is on this PC: loading, first token cold and warm, tokens a second, prompt cache, memory taken.
- *   node tests/live/blender-run.mjs tests/live/brain-speed.ts
+ *   node tests/live/run.mjs brain-speed
  * Takes about a minute. Refuses to start while a game runs or memory is short.
  */
 import { execFileSync } from 'node:child_process'

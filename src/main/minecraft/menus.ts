@@ -8,7 +8,7 @@ import { openedAt, pickWorld, type Mode, type SavedWorld } from './worlds'
 
 export type WorldArgs = ToolArgs<'minecraft.world'>
 export type Screen = 'title' | 'worlds' | 'create' | 'paused' | 'dead' | 'welcome' | 'question' | 'loading' | 'menu' | 'none'
-export type Language = Record<string, string> | null
+type Language = Record<string, string> | null
 
 const ENGLISH: Record<string, string[]> = {
   'menu.singleplayer': ['Singleplayer'], 'menu.multiplayer': ['Multiplayer'], 'menu.quit': ['Quit Game'],
@@ -60,7 +60,7 @@ export function valueOf<V extends string>(lines: Line[], name: string[], values:
   return { button, value: null }
 }
 
-export interface MenuOptions {
+interface MenuOptions {
   sight: Sight
   label: Labels
   worlds(): SavedWorld[]

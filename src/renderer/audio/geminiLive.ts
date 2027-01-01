@@ -34,7 +34,7 @@ interface ServerMessage {
   usageMetadata?: { promptTokenCount?: number; responseTokenCount?: number; thoughtsTokenCount?: number; promptTokensDetails?: Modality[]; responseTokensDetails?: Modality[] }
 }
 
-export interface GeminiDeps {
+interface GeminiDeps {
   socket(url: string): WebSocket
   player(o: PlayerOptions): Player
 }
@@ -58,7 +58,7 @@ let resume: { model: string; handle: string; at: number } | null = null
 export const forgetSession = (): void => { resume = null }
 
 /** Everything that happens on the socket after it opened. */
-export function geminiSession(host: LinkHost, model: string, send: (message: object) => void, player: Player) {
+function geminiSession(host: LinkHost, model: string, send: (message: object) => void, player: Player) {
   let confirmed = ''
   let reply = ''
   let replyId = ''

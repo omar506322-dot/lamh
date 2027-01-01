@@ -1,5 +1,5 @@
 /**
- * Programs that tell accessibility nothing: node tests/live/host-run.mjs host-games [folder with pictures of menus and a truth.json]
+ * Programs that tell accessibility nothing: node tests/live/run.mjs host-games [folder with pictures of menus and a truth.json]
  * A window that draws its own form, pictures of game menus, then Notepad, the Calculator, Settings and TLauncher.
  * TLauncher is only read, its play button is never pressed. Programs that are already open are skipped.
  */

@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { settingsSchema, type ActionLogEntry, type MemoryItem, type MemoryKind, type Settings, type Task, type UsageRecord } from '@shared/contracts'
 import type { AuditStore } from '../policy/audit'
 import { redact, redactText } from '../policy/secrets'
+import { isObject } from '../common'
 
 /** Each entry upgrades the database by one version. Never edit one that has shipped; append. */
 const MIGRATIONS = [
@@ -19,7 +20,7 @@ const MIGRATIONS = [
 type DeepPartial<T> = T extends unknown[] ? T : T extends object ? { [K in keyof T]?: DeepPartial<T[K]> } : T
 export type SettingsPatch = DeepPartial<Settings>
 
-export interface UsageSum { provider: string; model: string; calls: number; usd: number; unpriced: number }
+interface UsageSum { provider: string; model: string; calls: number; usd: number; unpriced: number }
 export interface Store {
   settings: { get(): Settings; update(patch: SettingsPatch): Settings }
   tasks: { save(task: Task): void; unfinished(): Task[]; recent(limit?: number): Task[] }
@@ -35,7 +36,6 @@ export interface Store {
   close(): void
 }
 
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 function merge(base: unknown, patch: unknown): unknown {
   if (!isObject(base) || !isObject(patch)) return patch
   const out = { ...base }

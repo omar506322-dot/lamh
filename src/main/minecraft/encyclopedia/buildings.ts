@@ -1,5 +1,5 @@
 /** Shapes one can walk into or through: houses and shops, towers, castles, temples, bridges, grounds for sport. */
-import { archway, battlements, furnish, leaf, M, odd, onion, roofOn, sign, slab, solid, stairs, stamp, state, woodOf, log, ROOFS, WINDOWS, type Kit, type Material, type Roof, type State, type Window } from './kit'
+import { archway, battlements, furnish, leaf, M, odd, onion, roofOn, sign, slab, solid, stairs, stamp, woodOf, log, ROOFS, WINDOWS, type Kit, type Material, type Roof, type State, type Window } from './kit'
 
 const listOf = (k: Kit, key: string): string[] => k.word(key, '').split(',').filter(Boolean)
 const fenceOf = (k: Kit): State => `${woodOf(k.p)}_fence`

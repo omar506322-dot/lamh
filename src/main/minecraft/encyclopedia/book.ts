@@ -5,17 +5,19 @@ import { Canvas, unpack } from '../canvas'
 import { DEFAULT_PALETTE, drawParts, readPart, ROLES, type Palette, type Role } from '../parts'
 import * as B from './buildings'
 import * as T from './things'
+import { coaster } from './coasters'
 import { lit, ROOFS, tidy, WINDOWS, type Kit, type Look, type Roof, type Window } from './kit'
 
-export const FORMAT = 1
-export const FORMS = {
+const FORMAT = 1
+const FORMS = {
   building: B.building, tower: B.tower, skyscraper: B.skyscraper, temple: B.temple, church: B.church, fort: B.fort, dome: B.dome, hut: B.hut, pyramid: B.pyramid, gate: B.gate, bridge: B.bridge, stadium: B.stadium, wall: B.wall, mast: B.mast,
   ship: T.ship, craft: T.craft, vehicle: T.vehicle, plant: T.plant, animal: T.animal, creature: T.creature, figure: T.figure, picture: T.picture, letters: T.letters, garden: T.garden, ride: T.ride, tanks: T.tanks, group: T.group, island: T.island, ruin: T.ruin,
+  coaster,
   free: (): void => undefined
 } as const satisfies Record<string, (k: Kit) => void>
-export type Form = keyof typeof FORMS
+type Form = keyof typeof FORMS
 
-export interface Group { id: string; ar: string; en: string }
+interface Group { id: string; ar: string; en: string }
 export interface Entry {
   id: string
   ar: string
@@ -111,7 +113,7 @@ const wordsOf = (e: Entry, ask: Ask): number => Math.max(1, Math.min(e.form === 
 export const floorsIn = (e: Entry): number => Number(e.args.f ?? 1)
 
 /** A style keeps what makes a thing itself: the accent of a shop sign or a flag stays when the style says nothing about it. */
-export function paletteFor(e: Pick<Entry, 'materials'>, ask: Pick<Ask, 'materials' | 'style'>): Palette {
+function paletteFor(e: Pick<Entry, 'materials'>, ask: Pick<Ask, 'materials' | 'style'>): Palette {
   const named = (o: Partial<Record<Role, string>>): Partial<Palette> => Object.fromEntries(Object.entries(o).map(([r, m]) => [r, MATERIALS[m]!]))
   return { ...DEFAULT_PALETTE, ...named(e.materials), ...named(ask.style?.materials ?? {}), ...ask.materials }
 }

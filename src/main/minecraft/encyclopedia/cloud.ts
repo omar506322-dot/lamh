@@ -11,11 +11,11 @@ export const SOURCE = 'https://raw.githubusercontent.com/omar506322-dot/lamh/mai
 const MOST_BYTES = 2_000_000
 const PATIENCE_MS = 20_000
 export const FIRST_LOOK = 25_000
-export const AGAIN = 24 * 3600_000
+const AGAIN = 24 * 3600_000
 /** Without a connection it is tried again sooner. */
 export const RETRY = 30 * 60_000
 
-export interface CloudBookOptions {
+interface CloudBookOptions {
   /** Where the newest copy is kept. */
   file: string
   /** The user allows the app to look for updates by itself. */

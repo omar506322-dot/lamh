@@ -47,7 +47,7 @@ export type Item =
   | (Span & { type: 'negated'; lemma: Lemma | null })
   | (Span & { type: 'unknown' })
 
-export interface Parsed { tokens: Token[]; items: Item[] }
+interface Parsed { tokens: Token[]; items: Item[] }
 
 type Look = { color?: string; material?: L.Material; roughness?: number }
 const isEmpty = (o: object): boolean => Object.keys(o).length === 0
@@ -594,6 +594,9 @@ function type(c: Cur): Out {
   if (c.tok && /^(كلمه|جمله|النص|نص)$/.test(c.tok.n)) c.i++
   // "اكتب لي قصيدة" asks for authorship, not for typing.
   else if (c.tok && /^(لي|لنا)$/.test(c.tok.n)) return null
+  // "اكتب في الشات مرحبا": the place is not part of the words.
+  const place = /^(?:في|ب|على|علي)$/.test(c.tok?.n ?? '') ? 1 : 0
+  if (/^(?:ب)?(?:ال)?(?:شات|دردشه|محادثه|chat)$/.test(c.t[c.i + place]?.n ?? '') && c.i + place + 1 < c.end) c.i += place + 1
   if (c.peek(L.GENRE)) return null
   if (c.done) c.i = save
   const text = c.rest()

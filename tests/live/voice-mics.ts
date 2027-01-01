@@ -1,9 +1,10 @@
-/** What the recogniser of the app makes of the same sentences out of several recordings: node tests/live/voice-run.mjs mics <16 or 48 kHz wav> ... (a .json with the marks beside each) */
+/** What the recogniser of the app makes of the same sentences out of several recordings: node tests/live/run.mjs voice-mics <16 or 48 kHz wav> ... (a .json with the marks beside each) */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { Resampler } from '../../src/renderer/audio/resample'
 import { CohereStt } from '../../src/main/voice/cohere'
-import { judge, wordErrorRate } from '../../src/main/voice/text'
+import { judge } from '../../src/main/voice/text'
+import { wordErrorRate } from './word-errors'
 
 const stt = new CohereStt(resolve('runtime'), { onReady: () => undefined, graphics: true, reserved: () => 0 })
 await stt.ready()

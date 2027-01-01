@@ -1,6 +1,6 @@
 /**
  * LAMH's Unreal tools against a real editor that already runs with its server, without a model and without touching a window.
- *   node tests/live/blender-run.mjs tests/live/unreal-scene.ts '<tool> <json>' …      a picture after each: test-results/unreal/s1.png …
+ *   node tests/live/run.mjs unreal-scene '<tool> <json>' …      a picture after each: test-results/unreal/s1.png …
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { createBus } from '../../src/main/bus'

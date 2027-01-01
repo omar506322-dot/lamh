@@ -1,7 +1,7 @@
 /**
  * Arabic tool calling with the real local model: real llama-server, real catalogue, real agent loop. The tools only
  * record the call and answer as the real ones do, so nothing on the PC is touched.
- *   node tests/live/blender-run.mjs tests/live/brain-local.ts [only]
+ *   node tests/live/run.mjs brain-local [only]
  */
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'

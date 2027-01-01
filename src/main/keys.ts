@@ -44,4 +44,3 @@ export function createKeyVault(file: string) {
     }
   }
 }
-export type KeyVault = ReturnType<typeof createKeyVault>

@@ -1,4 +1,4 @@
-/** Writes the spoken test scenario as one 48 kHz recording for Chromium's fake microphone: node tests/live/voice-run.mjs scene */
+/** Writes the spoken test scenario as one 48 kHz recording for Chromium's fake microphone: node tests/live/run.mjs voice-scene */
 import { writeFileSync, mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { encodeWav } from '../../src/main/voice/stt'

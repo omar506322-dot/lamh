@@ -2,7 +2,7 @@
  * The free requests of minecraft-wishes.ts through the local model and the real Minecraft tools, against the stand-in
  * game: no window, no typing. Every building is checked block by block. Takes the GPU lock and refuses to start while a
  * game runs or with less than 5 GB of memory free.
- *   node tests/live/blender-run.mjs tests/live/minecraft-train.ts [only]
+ *   node tests/live/run.mjs minecraft-train [only]
  */
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'

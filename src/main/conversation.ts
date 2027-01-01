@@ -34,7 +34,7 @@ export interface Conversation {
   reset(): void
   dispose(): void
 }
-export interface ConversationOptions {
+interface ConversationOptions {
   bus: Bus
   engine: LiveIntentEngine
   orchestrator: Orchestrator
@@ -103,7 +103,7 @@ export function readSaving(tokens: ReturnType<typeof tokenize>): 'save' | 'dont_
 }
 
 /** What a model gets to see of a result: bounded, without pictures. */
-export function resultForModel(r: ToolResult): string {
+function resultForModel(r: ToolResult): string {
   const { image: _image, ...rest } = r
   const json = JSON.stringify(rest)
   return json.length <= 12_000 ? json : JSON.stringify({ ok: r.ok, verified: r.verified, summary: r.summary, error: r.error, note: 'data omitted: too long' })

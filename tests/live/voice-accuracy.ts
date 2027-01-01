@@ -1,13 +1,14 @@
 /**
  * Compares what Whisper is told before a request, on the recordings made by voice-partials.ts:
- * node tests/live/voice-run.mjs accuracy [variant]...
+ * node tests/live/run.mjs voice-accuracy [variant]...
  * Whole commands give the word error rate; their first 0.6 s shows whether a prompt puts words in the speaker's mouth.
  */
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { KNOWN_APPS } from '../../src/main/host/apps'
 import { buildPrompt, WhisperServer } from '../../src/main/voice/stt'
-import { judge, wordErrorRate, words } from '../../src/main/voice/text'
+import { judge, words } from '../../src/main/voice/text'
+import { wordErrorRate } from './word-errors'
 import { SENTENCES } from './voice-sentences'
 
 const names = ['لمح', ...KNOWN_APPS.map((a) => a.name)]

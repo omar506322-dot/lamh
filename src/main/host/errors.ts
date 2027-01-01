@@ -1,8 +1,7 @@
 import type { ToolResult } from '@shared/contracts'
 import { HOST_ERRORS } from '@shared/contracts'
+import { failure } from '../common'
 import { HOST_EXTRA_ERRORS, HostError } from './client'
-
-export const failure = (summary: string, error?: string, data?: unknown): ToolResult => ({ ok: false, verified: false, summary, ...(error && { error }), ...(data !== undefined && { data }) })
 
 const SENTENCES: Record<number, string> = {
   [HOST_ERRORS.staleEpoch]: 'توقفت عن التنفيذ.',

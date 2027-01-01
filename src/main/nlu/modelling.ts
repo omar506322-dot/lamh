@@ -6,7 +6,7 @@ import type { Lemma } from './lexicon'
 import { parseNumber, type Token } from './normalize'
 
 type Human = ToolArgs<'blender.create_human'>
-export interface ModelCommand { tool: 'blender.create_human' | 'blender.find_model'; args: Record<string, unknown>; lemma: Lemma; openEnded: true }
+interface ModelCommand { tool: 'blender.create_human' | 'blender.find_model'; args: Record<string, unknown>; lemma: Lemma; openEnded: true }
 
 const PERSON = new Lexicon<Human>([
   [{}, 'إنسان|انسان|شخص|شخصية|كاركتر|كركتر|بشري|آدمي|human|person|character'], [{ gender: 'male' }, 'رجل|رجال|زلمة|راجل|شاب|man|guy'],

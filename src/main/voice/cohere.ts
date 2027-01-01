@@ -8,9 +8,9 @@ import { join } from 'node:path'
 import { RATE, rmsOf } from './segmenter'
 import { type Stt, type SttBackend, type SttResult, vcRuntime } from './stt'
 
-export const COHERE_MODEL = 'models/cohere-transcribe-2.0-nano-Q8_0.gguf'
+const COHERE_MODEL = 'models/cohere-transcribe-2.0-nano-Q8_0.gguf'
 /** Its big sister hears a sixth of the remaining mistakes less, but only a graphics card runs it fast enough. */
-export const COHERE_LARGE = 'models/cohere-transcribe-2.0-Q5_K_M.gguf'
+const COHERE_LARGE = 'models/cohere-transcribe-2.0-Q5_K_M.gguf'
 
 /** The part of the transcribe-cpp package that is used here. */
 interface Session { run(pcm: Float32Array, o: object): Promise<{ text: string }>; dispose(): void }
@@ -51,7 +51,7 @@ const CHECK_MS = 60_000
 /** Quieter than any microphone: the model writes a sentence for perfect silence. */
 const NOTHING = 0.0002
 
-export interface CohereOptions {
+interface CohereOptions {
   /** false: the processor only, for example after a crash of the graphics driver. */
   graphics?: boolean
   threads?: number

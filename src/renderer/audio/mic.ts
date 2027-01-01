@@ -39,7 +39,7 @@ export const deviceKey = (devices: readonly Device[], id: string): string =>
 /** A video pauses between its sentences. */
 const PC_TAIL_MS = 3000
 
-export function micError(e: unknown): string {
+function micError(e: unknown): string {
   const name = e instanceof DOMException ? e.name : ''
   if (name === 'NotAllowedError') return 'لا أملك إذن استخدام الميكروفون. فعّله من إعدادات Windows ثم الخصوصية ثم الميكروفون.'
   if (name === 'NotFoundError') return 'لم أجد ميكروفوناً موصولاً بالجهاز.'

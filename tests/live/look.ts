@@ -1,4 +1,4 @@
-/** Only looks: saves a picture of a window by title and prints its text. node tests/live/host-run.mjs look <title part> <file> */
+/** Only looks: saves a picture of a window by title and prints its text. node tests/live/run.mjs look <title part> <file> */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createHostClient } from '../../src/main/host/client'

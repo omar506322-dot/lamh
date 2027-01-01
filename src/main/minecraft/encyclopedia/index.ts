@@ -33,11 +33,13 @@ export const offered = (b = book()): Entry[] => [...b.entries.values()].filter(O
 const STYLED: Partial<Record<Design, string>> = { house: 'villa', cottage: 'family_house', castle: 'square_castle', tower: 'round_tower', bridge: 'stone_bridge', wall: 'great_wall' }
 export const entryOf = (plan: Pick<Plan, 'kind' | 'design' | 'style'>): Entry | null =>
   book().entries.get(plan.kind ?? (plan.style && plan.design ? STYLED[plan.design] ?? '' : '')) ?? null
-export const styleOf = (plan: Pick<Plan, 'style'>): Style | undefined => (plan.style ? book().styles.get(plan.style) : undefined)
+const styleOf = (plan: Pick<Plan, 'style'>): Style | undefined => (plan.style ? book().styles.get(plan.style) : undefined)
 
 /** Nothing may reach the sky or take the game minutes to place; what would is drawn smaller. */
 const MOST = { height: 150, cells: 90_000 }
 export function drawKind(plan: Plan, e: Entry, materials: Partial<Palette>): { canvas: Canvas; palette: Palette } {
+  // "أفعوانية حمراء": what is seen of it is the track.
+  if (e.form === 'coaster' && materials.wall) materials = { accent: materials.wall, ...materials }
   for (let s = plan.scale; ; s *= 0.85) {
     const out = drawEntry(book(), e, { s, tall: plan.tall, materials, style: styleOf(plan), ...(plan.floors && { floors: plan.floors }) })
     const b = boundsOf(out.canvas.cells.keys())
@@ -47,6 +49,20 @@ export function drawKind(plan: Plan, e: Entry, materials: Partial<Palette>): { c
 export const styleMaterials = (plan: Pick<Plan, 'style'>): Partial<Record<Role, string>> => styleOf(plan)?.materials ?? {}
 export const named = (materials: Partial<Record<Role, string>>, find: (said: string) => Material | null): Partial<Palette> =>
   Object.fromEntries(Object.entries(materials).flatMap(([role, said]) => { const m = find(said); return m ? [[role, m]] : [] }))
+
+/** Roller coasters differ in their tracks, not only in their colours: a style that is asked for one of them is another of them. */
+const COASTER = 'أفعوانية '
+const coasters = (): Entry[] => offered().filter((e) => e.form === 'coaster')
+/** What follows "أفعوانية" in the names of each. */
+export const coasterThemes = (b = book()): [id: string, themes: string[]][] =>
+  offered(b).filter((e) => e.form === 'coaster').map((e) => [e.id, e.names.filter((n) => n.startsWith(COASTER)).map((n) => n.slice(COASTER.length)).filter((n) => !/^(ستايل|ملاهي|الملاهي)/.test(n))])
+export function coasterLike(said: string, now?: string): Entry | null {
+  const all = coasters()
+  if (said === 'another') return all[(all.findIndex((e) => e.id === now) + 1) % all.length]!
+  const own = all.find((e) => e.id === said)
+  const words = own ? [] : styleNamed(book(), said)?.names ?? [said]
+  return own ?? words.map((w) => entryNamed(book(), COASTER + w)).find((e) => e?.form === 'coaster') ?? null
+}
 
 /** "غيّر الستايل" without a name: these in turn, so that each looks clearly different from the one before. */
 const TOUR = ['japanese', 'modern', 'medieval', 'moroccan', 'futuristic', 'victorian', 'farmhouse', 'gothic', 'greek', 'cyberpunk', 'swiss', 'royal', 'levantine', 'fantasy', 'chinese', 'najdi']
@@ -58,7 +74,7 @@ export function nextStyle(now: string | undefined): string {
 // ───────────────────────────── "What can you build?" ─────────────────────────────
 
 const counted = (n: number, [one, two, few, many]: readonly [string, string, string, string]): string =>
-  n === 1 ? one : n === 2 ? two : n % 100 >= 3 && n % 100 <= 10 ? `${n} ${few}` : `${n} ${many}`
+  n === 1 ? one : n === 2 ? two : n % 100 >= 3 && n % 100 <= 10 ? `${n} ${few}` : n % 100 ? `${n} ${many}` : `${n} ${many.replace(/اً$/, '')}`
 const KINDS = ['نوعاً واحداً', 'نوعين', 'أنواع', 'نوعاً'] as const
 /** In one breath: everything in general, one group, or the styles. */
 export function catalogAnswer(about: { group?: string | undefined; styles?: boolean | undefined } = {}): string {
@@ -68,6 +84,7 @@ export function catalogAnswer(about: { group?: string | undefined; styles?: bool
   const group = about.group ? b.groups.find((g) => g.id === about.group) : undefined
   if (group) {
     const mine = all.filter((e) => e.group === group.id)
+    if (group.id === 'coasters') return `أعرف ${mine.length - 1} ستايلاً للأفعوانية: ${mine.slice(1).map((e) => e.ar.slice(COASTER.length)).join('، ')}. قل مثلاً: ابنِ لي أفعوانية خشبية، أو: غيّر ستايل الأفعوانية إلى التنين.`
     return `${group.ar}: أعرف منها ${counted(mine.length, KINDS)}، مثل ${mine.slice(0, 10).map((e) => e.ar).join('، ')}${mine.length > 10 ? ' وغيرها' : ''}. قل «ابنِ لي» مع الاسم الذي تريده.`
   }
   return `أستطيع بناء ${counted(all.length, KINDS)} في ماينكرافت، بـ ${b.styles.size} ستايلاً: ${b.groups.map((g) => g.ar).join('، ')}. اسألني عن أي قسم، أو قل مثلاً: ابنِ لي قلعة يابانية.`

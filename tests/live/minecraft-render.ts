@@ -16,6 +16,7 @@ function shapeOf(s: string): Cube[] {
     return p.half === 'top' ? [back[p.facing!]!, base] : [base, back[p.facing!]!]
   }
   if (/(_fence|_wall|_pane|iron_bars|chain|_rod|ladder)$/.test(id)) return [/chain|rod/.test(id) ? [0.4, 0, 0.4, 0.6, 1, 0.6] : [0.3, 0, 0.3, 0.7, 1, 0.7]]
+  if (/^(powered_)?rail$/.test(id)) return [[0.1, 0, 0.1, 0.9, 0.08, 0.9]]
   if (/_carpet$/.test(id)) return [[0, 0, 0, 1, 0.08, 1]]
   if (/_trapdoor$/.test(id)) return [p.open === 'true' ? (p.facing === 'south' || p.facing === 'north' ? [0, 0, p.facing === 'south' ? 0.8 : 0, 1, 1, p.facing === 'south' ? 1 : 0.2] : [p.facing === 'west' ? 0.8 : 0, 0, 0, p.facing === 'west' ? 1 : 0.2, 1, 1]) : [0, p.half === 'top' ? 0.8 : 0, 0, 1, p.half === 'top' ? 1 : 0.2, 1]]
   if (/_door$/.test(id)) return [p.facing === 'north' || p.facing === 'south' ? [0, 0, 0, 1, 1, 0.2] : [0, 0, 0, 0.2, 1, 1]]

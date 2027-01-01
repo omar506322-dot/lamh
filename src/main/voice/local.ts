@@ -7,7 +7,7 @@ import type { EngineConfig, FromEngine, ToEngine } from './protocol'
 import { DEFAULT_VOICE, VOICES } from './tts'
 import { expectedWords } from './vocabulary'
 
-export interface LocalVoiceOptions {
+interface LocalVoiceOptions {
   runtimeDir: string
   getSettings(): Settings
   /** Names worth recognising: installed apps, project names, contacts… Most important first. */
@@ -27,7 +27,7 @@ export interface LocalVoiceOptions {
   enginePath?: string
 }
 
-export interface LocalVoice {
+interface LocalVoice {
   /** Resolves when the models are loaded and speech is understood. Rejects with an Arabic message. */
   start(): Promise<void>
   stop(): Promise<void>
@@ -66,7 +66,7 @@ async function launch(path: string, onMessage: (m: FromEngine) => void, onExit: 
   return { send: (m) => void (p.connected && p.send(m)), kill: () => void p.kill(), get pid() { return p.pid } }
 }
 
-export function engineConfig(s: Settings, vocabulary: string[], exact = false): EngineConfig {
+function engineConfig(s: Settings, vocabulary: string[], exact = false): EngineConfig {
   const voice = s.voice.voiceId['local'] ?? DEFAULT_VOICE
   return {
     language: s.uiLanguage,
