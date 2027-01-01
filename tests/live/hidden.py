@@ -1,6 +1,6 @@
 """Runs a live check on a desktop that is never shown: the user's screen, mouse and open programs are not touched.
 python tests/live/hidden.py polyboard-carpenter | notch-approval --app"""
-import ctypes, subprocess, sys
+import ctypes, os, subprocess, sys
 from ctypes import wintypes as W
 u = ctypes.WinDLL('user32', use_last_error=True); u.CreateDesktopW.restype = W.HANDLE
 u.CreateDesktopW.argtypes = [W.LPCWSTR, W.LPCWSTR, ctypes.c_void_p, W.DWORD, W.DWORD, ctypes.c_void_p]
@@ -22,4 +22,4 @@ if not k.CreateProcessW(None, line, None, None, False, 0x08000000, None, None, c
 k.WaitForSingleObject.argtypes = [W.HANDLE, W.DWORD]
 if k.WaitForSingleObject(p.p, 100_000) != 0: subprocess.run(['taskkill', '/pid', str(p.pid), '/t', '/f'], capture_output=True)
 sys.stdout.reconfigure(encoding='utf-8')
-print(open(f'test-results/{name}.txt', encoding='utf-8').read())
+print(open(next(p for p in (f'test-results/{name}.txt', f'test-results/{name}.log') if os.path.exists(p)), encoding='utf-8', errors='replace').read())

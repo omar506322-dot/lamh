@@ -33,6 +33,17 @@ public class EyesTests
         Assert.Equal(new Rect(1050, 550, 150, 24), Assert.Single(found).Bounds);
     }
 
+    /// <summary>The opening of a cabinet fills a whole pane: no field is that high, so it is found only when a drawing is read.</summary>
+    [Fact]
+    public void A_drawing_has_larger_areas_than_a_form()
+    {
+        var picture = Paint(400, 300, 240, (20, 20, 360, 260, 60), (24, 24, 170, 252, 180), (198, 24, 178, 120, 180));
+        Assert.DoesNotContain(Boxes.Find(picture), b => b.Bounds.Height > 90);
+        var openings = Boxes.Find(picture, int.MaxValue);
+        Assert.Contains(openings, b => b.Bounds == new Rect(1024, 524, 170, 252) && b.Color.Equals("#b4b4b4", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(openings, b => b.Bounds == new Rect(1198, 524, 178, 120));
+    }
+
     [Theory]
     [InlineData(100, 116, 1)] // two words of one line
     [InlineData(100, 150, 2)] // two buttons side by side

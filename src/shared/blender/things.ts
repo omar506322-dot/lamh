@@ -235,7 +235,7 @@ export const THINGS_BUILT: Record<string, Thing> = {
   },
   pizza: {
     ar: 'بيتزا', words: 'بيتزا|بيتسا|pizza', look: 'Pizza',
-    parts: () => {
+    parts: (t) => {
       const next = scatter(21)
       const spots = (n: number, r: number, gap: number): [number, number][] => {
         const out: [number, number][] = []
@@ -244,7 +244,7 @@ export const THINGS_BUILT: Record<string, Thing> = {
       }
       return [
         rod('Board', 0.38, 0.016, [0, 0, 0.008], { material: 'wood', color: '#8a5a33', role: 'detail' }), box('Board Handle', [0.05, 0.12, 0.016], [0, -0.235, 0.008], { material: 'wood', color: '#8a5a33', role: 'detail', round: 0.007 }),
-        turned('Crust', [[0.001, 0.016], [0.145, 0.016], [0.158, 0.021], [0.16, 0.031], [0.152, 0.0375], [0.14, 0.033], [0.134, 0.0265], [0.001, 0.0265]], { smooth: true, color: '#d69a4b', roughness: 0.65, role: 'main' }),
+        turned('Crust', [[0.001, 0.016], [0.145, 0.016], [0.158, 0.021], [0.16, 0.031], [0.152, 0.0375], [0.14, 0.033], [0.134, 0.0265], [0.001, 0.0265]], { smooth: true, color: t.main('#d69a4b'), roughness: 0.65, role: 'main' }),
         rod('Sauce', 0.276, 0.004, [0, 0, 0.0272], { color: '#a8230f', roughness: 0.35, role: 'detail' }),
         turned('Cheese', [[0.001, 0.027], [0.13, 0.027], [0.133, 0.0295], [0.125, 0.0312], [0.001, 0.0318]], { smooth: true, color: '#f4cf6a', roughness: 0.35, role: 'detail' }),
         ...spots(13, 0.112, 0.05).flatMap(([x, y], i) => [rod(`Pepperoni ${i + 1}`, 0.037, 0.0032, [x, y, 0.0325], { color: '#a62a1c', roughness: 0.35, role: 'detail', round: 0.001 }), rod(`Pepperoni Edge ${i + 1}`, 0.031, 0.0036, [x, y, 0.0326], { color: '#c24a33', roughness: 0.35, role: 'detail', round: 0.001 })]),

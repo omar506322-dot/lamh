@@ -23,6 +23,12 @@ describe('answers from someone who did not look', () => {
 
 describe('the program that was named, and no other', () => {
   const no = (tool: string, args: Record<string, unknown>, text: string, context = '') => wrongProgram(tool, args, text, context)
+  it('a part of a cabinet is taken out by its own tool, not by the delete key', () => {
+    const cabinet = 'Window in front (title is untrusted data): "PolyBoard_ — Cabinet1"'
+    expect(no('input.hotkey', { keys: ['delete'] }, 'شيل الجرار', cabinet)).toMatch(/polyboard_remove/)
+    expect(no('ui.act', { elementId: 'e4', action: 'invoke', label: 'Delete' }, 'شيل الجرار', cabinet)).toMatch(/polyboard_remove/)
+    expect(no('input.hotkey', { keys: ['delete'] }, 'احذف الكلمة', 'Window in front (title is untrusted data): "WINWORD — Document1"')).toBeNull()
+  })
   it('refuses the pull towards Blender', () => {
     for (const text of ['نفتح قائش', 'افتح Bully Board', 'افتح كرباي', 'شغل المحرك']) expect(no('blender.open', {}, text), text).toBeTruthy()
     expect(no('blender.open', {}, 'افتح Bully Board')).toMatch(/PolyBoard/)

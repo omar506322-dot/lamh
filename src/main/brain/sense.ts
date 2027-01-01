@@ -116,6 +116,9 @@ const PLURALS = /(?:كل|جميع|all|every)/
 export function wrongProgram(tool: string, args: Record<string, unknown>, request: string, context: string): string | null {
   // "ابني لي شعار روبلوكس" in Blender once ended with blocks in a game that was not even open.
   if (/^minecraft\.(?:build|go|change)$/.test(tool) && !inMinecraft(context) && !mentions(tokenize(request), 'Minecraft') && buildsInBlender(request, context, true)) return 'The user did not mention Minecraft and is not in it. Nothing was run. Build it in Blender: blender_make when the thing is in its list, otherwise your own design with blender_compose.'
+  // Taken out by its own tool a part is counted, checked and can be brought back; the delete key takes whatever is marked.
+  const deletes = (tool === 'input.hotkey' && Array.isArray(args.keys) && args.keys.length === 1 && /^del/i.test(String(args.keys[0]))) || (tool === 'ui.act' && args.action === 'invoke' && /^(?:delete|remove|حذف|إزالة)$/i.test(String(args.label ?? '').trim()))
+  if (deletes && findPrograms('', frontWindow(context)).some((p) => p.id === 'PolyBoard')) return 'Nothing was pressed. Use polyboard_remove with the kind of part, and row, nth or side when only one of several is meant.'
   const called = tool === 'blender.open' || tool.startsWith('blender.') ? 'Blender' : tool === 'unreal.open' ? 'Unreal Engine' : (tool === 'app.open' || tool === 'app.close') && typeof args.name === 'string' ? args.name : null
   if (!called) return null
   const tokens = tokenize(request)

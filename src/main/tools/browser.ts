@@ -237,7 +237,7 @@ export function createBrowserTools({ userDataDir, bus, host, openExternal, chann
   const browserWindows = async (ctx: ToolContext) => (await host!.call('windows.list', {}, { signal: ctx.signal })).windows.filter((w) => isBrowser(w.processName) && w.title && w.kind !== 'popup')
 
   /** As quick as clicking a link: the running browser opens a tab, and its window tells by its title that it did. */
-  async function openTheirs(url: string, summary: string, ctx: ToolContext): Promise<ToolResult> {
+  async function openTheirs(url: string, summary: string, ctx: ToolContext, check?: string): Promise<ToolResult> {
     const before = new Map(host?.connected ? (await browserWindows(ctx)).map((w) => [w.windowId, w.title]) : [])
     ctx.signal.throwIfAborted()
     await openExternal!(url)
@@ -246,6 +246,11 @@ export function createBrowserTools({ userDataDir, bus, host, openExternal, chann
       await new Promise((r) => setTimeout(r, 60))
       const window = (await browserWindows(ctx)).find((w) => before.get(w.windowId) !== w.title && !EMPTY_TAB.test(w.title))
       if (!window) continue
+      // While it loads, and for good on Google's "are you a robot" page, the title is the address itself.
+      if (check && /google\.[a-z.]+\/(?:search|sorry)/i.test(window.title)) {
+        if (Date.now() + 100 < until) continue
+        return failure(check, 'human check')
+      }
       if (!window.active) await host.call('windows.focus', { epoch: ctx.epoch, windowId: window.windowId }, { signal: ctx.signal }).catch((e) => ctx.log('the browser could not be brought to the front', String(e)))
       return done(summary, true, { ...data, title: untrusted('page title', window.title.slice(0, 300)) })
     }
@@ -274,7 +279,7 @@ export function createBrowserTools({ userDataDir, bus, host, openExternal, chann
       if (!query.trim()) return failure('عن ماذا أبحث؟', 'empty query')
       const url = searchUrl(query, site)
       const where = site === 'youtube' ? 'يوتيوب' : site === 'images' ? 'صور غوغل' : 'غوغل'
-      if (theirs) return openTheirs(url, `هذه نتائج ${quote(query)} في ${where}.`, ctx)
+      if (theirs) return openTheirs(url, `هذه نتائج ${quote(query)} في ${where}.`, ctx, `يطلب ${where} التأكد أنك لست روبوتاً. أكمل التحقق في متصفحك، ثم تظهر النتائج.`)
       const { target, status } = await visit(url, ctx)
       const at = await describe(target)
       if (isHumanCheck(at.url, status)) {
