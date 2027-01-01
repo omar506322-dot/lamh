@@ -27,9 +27,9 @@ export function createMemory({ store, now }: { store: Store; now: () => number }
   const enabled = (): boolean => store.settings.get().memory.enabled
   const check = (text: string): MemoryWrite | null => {
     if (!enabled()) return refuse('disabled', 'الذاكرة مطفأة.')
-    if (!text) return refuse('empty', 'ما في شي أحفظه.')
+    if (!text) return refuse('empty', 'لا يوجد ما أحفظه.')
     const secret = detectSecret(text)
-    return secret ? refuse('secret', `ما بحفظ هذا لأنه يبدو ${SECRET_NAMES[secret]}.`) : null
+    return secret ? refuse('secret', `لن أحفظ هذا لأنه يبدو ${SECRET_NAMES[secret]}.`) : null
   }
   return {
     add({ text: raw, kind, scope }) {

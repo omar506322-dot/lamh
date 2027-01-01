@@ -26,10 +26,17 @@ export interface Orchestrator {
    */
   handleIntent(intent: LiveIntent): boolean
   run(request: RunRequest): Promise<ToolResult>
-  /** Opens a task for a brain turn before its first tool call; close it with endTask. Returns the task id. */
-  beginTask(task: { title: string; origin: Task['origin'] }): string
+  /**
+   * Opens a task for a brain turn before its first tool call; close it with endTask. Returns the task id.
+   * `onContinue` runs when the user resumes the turn after a pause: the task is open again and the same id goes on. Its
+   * steps are never repeated here, because only the thought behind them knows what is still wanted.
+   */
+  beginTask(task: { title: string; origin: Task['origin']; onContinue?: () => void }): string
   endTask(id: string): void
+  /** `resume` here means a button: it also reaches work left over from before a restart. */
   interrupt(kind: InterruptKind): void
+  /** The button of one paused task. false: it is not paused any more. */
+  resumeTask(id: string): boolean
   resolveApproval(id: string, approved: boolean, by: 'voice' | 'click'): ResolveOutcome
   tasks(): Task[]
   /** Loads unfinished tasks of the previous run as paused. Nothing runs until the user says so. */
@@ -52,8 +59,12 @@ export interface OrchestratorOptions {
 /** How long a cancelled tool may keep its resource while it winds down. The epoch already keeps its commands out. */
 const WIND_DOWN_MS = 3000
 /** Repeating these after an interrupted attempt leaves the same result as running them once. */
-const REPEATABLE: ReadonlySet<string> = new Set(['app.open', 'window.focus', 'window.state', 'file.open', 'browser.open', 'browser.search', 'blender.open', 'blender.set_look', 'blender.lighting', 'blender.camera', 'unreal.open'])
+const REPEATABLE: ReadonlySet<string> = new Set(['app.open', 'window.focus', 'window.state', 'file.open', 'browser.open', 'browser.search', 'blender.open', 'blender.set_look', 'blender.lighting', 'blender.camera', 'unreal.open', 'minecraft.build', 'minecraft.change'])
 const INTERRUPTED = 'interrupted'
+/** "كمّل" means what was just paused; for anything older the user presses the button of the task they see. */
+const RESUME_MS = 10 * 60_000
+/** Bringing a window forward or scrolling is no new job, so what is paused stays available. */
+const ASIDE = /^(?:window\.|input\.scroll$)/
 /** Unfinished tasks older than this are not offered again after a start. */
 const STALE_MS = 12 * 3_600_000
 
@@ -79,12 +90,21 @@ interface Step {
   meant?: Args
   onLate?: (result: ToolResult) => void
 }
-interface TaskRecord { data: Task; steps: Step[]; held: boolean; pauseGroup: number }
+interface TaskRecord {
+  data: Task
+  steps: Step[]
+  held: boolean
+  pauseGroup: number
+  pausedAt?: number
+  /** Comes from the previous run of the program: only its button may start it again. */
+  restored?: boolean
+  onContinue?: () => void
+}
 
 const refusal = (summary: string, error: string): ToolResult => ({ ok: false, verified: false, summary, error })
 const settled = (s: Step): boolean => !['pending', 'awaiting_approval', 'running'].includes(s.data.status)
 const DONE_WORDS: Record<InterruptKind, string> = {
-  stop: 'وقفت. التحكم معك.', pause: 'توقفت مؤقتاً.', cancel: 'ألغيت المهمة.', undo: 'أرجع خطوة.', takeover: 'التحكم معك.', replan: 'أوقفت الخطة الحالية لنغيّرها.', resume: 'أكمل من حيث توقفت.'
+  stop: 'توقفت. التحكم معك.', pause: 'توقفت مؤقتاً.', cancel: 'ألغيت المهمة.', undo: 'أتراجع خطوة.', takeover: 'التحكم معك.', replan: 'أوقفت الخطة الحالية لنغيّرها.', resume: 'أكمل من حيث توقفت.'
 }
 
 export function createOrchestrator({ registry, policy, host, bus, store, now, onEpoch }: OrchestratorOptions): Orchestrator {
@@ -108,6 +128,8 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
   const deadUtterances = new Set<string>()
   /** Heard rather than typed: only speech has a beginning before its final text. */
   const spokenUtterances = new Set<string>()
+  /** "وقف" heard in a sentence that goes on: it may still turn out to be "وقف الموسيقى". Stopped for good once it ends. */
+  const provisionalStops = new Set<string>()
 
   // ── Reporting. A full disk or a broken listener must not stop an interrupt. ──
   const guarded = (what: string, fn: () => void): void => {
@@ -198,7 +220,7 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
     const spec = registry.get(tool)
     if (!spec) return { error: refusal('هذه الأداة غير متوفرة الآن.', `unknown tool "${tool}"`) }
     const parsed = spec.input.safeParse(args ?? {})
-    if (!parsed.success) return { error: refusal('ما قدرت أنفذها لأن المعلومات ناقصة أو غير صحيحة.', `invalid arguments: ${parsed.error.issues.map((i) => `${i.path.join('.') || 'args'}: ${i.message}`).join('; ')}`) }
+    if (!parsed.success) return { error: refusal('لم أستطع تنفيذها لأن المعلومات ناقصة أو غير صحيحة.', `invalid arguments: ${parsed.error.issues.map((i) => `${i.path.join('.') || 'args'}: ${i.message}`).join('; ')}`) }
     return { call: { tool, args: parsed.data as Args } }
   }
 
@@ -213,7 +235,7 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
       if (step.data.status !== 'pending' || step.task.data.status !== 'active') continue
       const needs = step.data.dependsOn.map((id) => steps.get(id))
       if (needs.some((d) => d && settled(d) && d.data.status !== 'done')) {
-        settle(step, 'skipped', refusal('ما نفذتها لأن خطوة قبلها لم تنجح.', 'dependency failed'))
+        settle(step, 'skipped', refusal('لم أنفذها لأن خطوة قبلها لم تنجح.', 'dependency failed'))
         log({ kind: 'action', taskId: step.task.data.id, stepId: step.data.id, tool: step.data.tool, message: `${step.data.title}: لم تُنفذ لأن خطوة قبلها لم تنجح`, ok: false })
         // Steps depending on this one come later in the same order, but not across priorities.
         queueMicrotask(pump)
@@ -295,7 +317,7 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
     } catch (error) {
       outcome = Promise.reject(error)
     }
-    outcome.catch((error: unknown): ToolResult => refusal('صار خطأ أثناء التنفيذ.', error instanceof Error ? error.message : String(error))).then((result) => finish(run, result, risk))
+    outcome.catch((error: unknown): ToolResult => refusal('حدث خطأ أثناء التنفيذ.', error instanceof Error ? error.message : String(error))).then((result) => finish(run, result, risk))
   }
 
   function finish(run: Run, result: ToolResult, risk: Risk): void {
@@ -332,7 +354,7 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
 
   // ── Interrupts ──
   function interrupt(kind: InterruptKind, from: { utteranceId?: string; userInput?: boolean } = {}): void {
-    if (kind === 'resume') return resume()
+    if (kind === 'resume') return resume(from.utteranceId)
     epoch++
     for (const run of running) run.controller.abort(new Error(INTERRUPTED))
     hostHalted = true
@@ -354,14 +376,18 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
     // Taken back on purpose, so resuming must not bring it back.
     if (kind === 'undo' && lastWasRunning) last!.undone = true
 
-    const dropping = kind === 'cancel' || kind === 'replan'
+    const provisional = kind === 'stop' && from.utteranceId !== undefined && openUtterances.has(from.utteranceId)
+    if (provisional) provisionalStops.add(from.utteranceId!)
+    // Stopped is over: "كمّل" an hour later must not bring back what the user got rid of. Only a pause can be resumed.
+    const dropping = kind === 'cancel' || kind === 'replan' || (kind === 'stop' && !provisional)
     const live = [...tasks.values()].filter((t) => t.data.status === 'active')
-    const affected = dropping && !live.length ? [...tasks.values()].filter((t) => t.data.status === 'paused') : live
+    const affected = dropping && !live.length ? [...tasks.values()].filter((t) => t.data.status === 'paused' && (kind !== 'stop' || !t.restored)) : live
     const group = ++pauseGroup
     for (const task of affected) {
       // Set first, so that settling a step cannot close or continue the task.
       task.data.status = dropping ? 'cancelled' : 'paused'
       task.pauseGroup = group
+      task.pausedAt = now()
       for (const step of [...task.steps]) {
         if (step.data.status === 'running') cancelStep(step, INTERRUPTED)
         else if (!settled(step) && (dropping || step.caller)) cancelStep(step, 'cancelled', 'ألغيت قبل أن تبدأ.')
@@ -371,7 +397,7 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
         } else step.approvalId = undefined
       }
       if (dropping) task.held = false
-      else if (!task.held && !task.steps.some((s) => s.data.status === 'pending' || canRepeat(s))) task.data.status = task.steps.some((s) => s.data.status === 'done') ? 'done' : 'cancelled'
+      else if (!task.held && !canContinue(task)) task.data.status = task.steps.some((s) => s.data.status === 'done') ? 'done' : 'cancelled'
       publish(task)
     }
     // Also answers already given but not used yet.
@@ -381,13 +407,13 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
   }
 
   function undo(step: Step | undefined, wasRunning: boolean): void {
-    if (!step) return log({ kind: 'action', message: 'ما في خطوة أرجع عنها.', ok: false })
+    if (!step) return log({ kind: 'action', message: 'لا توجد خطوة لأتراجع عنها.', ok: false })
     const call = undoCall(step.data.tool)
-    if (!call || !registry.get(call.tool)) return log({ kind: 'action', tool: step.data.tool, message: `ما في طريقة أرجع عن «${step.data.title}».`, ok: false })
+    if (!call || !registry.get(call.tool)) return log({ kind: 'action', tool: step.data.tool, message: `لا توجد طريقة للتراجع عن «${step.data.title}».`, ok: false })
     const compensate = (): void => {
       // The undo tool takes back the newest change, which must still be this one.
       if ([...steps.values()].some((s) => s !== step && !s.undone && undoCall(s.data.tool) && s.data.startedAt !== undefined && s.data.startedAt >= step.data.startedAt! && s.seq > step.seq && (s.data.status === 'running' || s.data.status === 'done'))) {
-        return log({ kind: 'action', tool: step.data.tool, message: `ما رجعت عن «${step.data.title}» لأن تغييرات أحدث صارت بعدها.`, ok: false })
+        return log({ kind: 'action', tool: step.data.tool, message: `لم أتراجع عن «${step.data.title}» لأن تغييرات أحدث جاءت بعدها.`, ok: false })
       }
       step.undone = true
       addStep(createTask(`تراجع عن: ${step.data.title}`, step.task.data.origin), call, { priority: 0, fromIntent: false })
@@ -395,35 +421,78 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
     }
     if (!wasRunning) return compensate()
     // Aborted a moment ago: only take it back if it turns out to have gone through anyway.
-    step.onLate = (result) => { if (result.ok) compensate() }
+    // A building that was stopped halfway has already placed blocks.
+    step.onLate = (result) => { if (result.ok || step.data.tool.startsWith('minecraft.')) compensate() }
   }
 
-  const canRepeat = (s: Step): boolean => !s.undone && !s.superseded && s.data.status === 'cancelled' && s.data.result?.error === INTERRUPTED && (REPEATABLE.has(s.data.tool) || registry.get(s.data.tool)?.risk === 'read')
+  /** The Minecraft builder finishes a building it still remembers; after a restart it would begin a second one. */
+  const forgotten = (s: Step): boolean => !!s.task.restored && s.data.tool.startsWith('minecraft.')
+  const canRepeat = (s: Step): boolean => !forgotten(s) && !s.task.onContinue && !s.undone && !s.superseded && s.data.status === 'cancelled' && s.data.result?.error === INTERRUPTED && (REPEATABLE.has(s.data.tool) || registry.get(s.data.tool)?.risk === 'read')
 
-  function resume(): void {
+  const canContinue = (task: TaskRecord): boolean => !!task.onContinue || task.steps.some((s) => s.data.status === 'pending' || canRepeat(s))
+
+  /** The sentence that said "وقف" is complete and meant it. */
+  function settleStop(utteranceId: string): void {
+    if (!provisionalStops.delete(utteranceId)) return
+    for (const task of tasks.values()) if (task.data.status === 'paused' && !task.restored) drop(task)
+  }
+
+  function drop(task: TaskRecord): void {
+    task.data.status = 'cancelled'
+    task.held = false
+    for (const step of [...task.steps]) cancelStep(step, 'cancelled', 'ألغيت قبل أن تبدأ.')
+    publish(task)
+  }
+
+  function resume(utteranceId?: string): void {
+    // "وقف الموسيقى" had stopped the work with its first word.
+    if (utteranceId !== undefined) provisionalStops.delete(utteranceId)
     const paused = [...tasks.values()].filter((t) => t.data.status === 'paused')
-    const group = Math.max(...paused.map((t) => t.pauseGroup))
-    log({ kind: 'interrupt', tool: 'interrupt.resume', message: paused.length ? DONE_WORDS.resume : 'ما في شي متوقف أكمله.' })
-    for (const task of paused.filter((t) => t.pauseGroup === group)) {
-      task.data.status = 'active'
-      for (const old of [...task.steps]) {
-        if (!canRepeat(old)) continue
-        old.data.result = refusal('أعيدت بعد الاستئناف.', 'repeated')
-        old.superseded = true
-        const again = addStep(task, { tool: old.data.tool, args: old.data.args }, { priority: old.priority, title: old.data.title, fromIntent: false })
-        // It takes the place of the interrupted attempt, in front of whatever waited for that.
-        again.seq = old.seq
-        again.after = old.after
-        again.data.dependsOn = [...old.data.dependsOn]
-        for (const s of steps.values()) {
-          if (s !== again && !settled(s)) s.data.dependsOn = s.data.dependsOn.map((id) => (id === old.data.id ? again.data.id : id))
-        }
-        for (const [key, s] of byKey) if (s === old) byKey.set(key, again)
-      }
-      close(task)
-      publish(task)
-    }
+    const spoken = utteranceId !== undefined
+    const session = paused.filter((t) => !t.restored)
+    // A button is pressed by someone who sees what waits; a word may come from a video or be misheard.
+    const fresh = spoken ? session.filter((t) => now() - (t.pausedAt ?? 0) <= RESUME_MS) : session.length ? session : paused
+    const group = Math.max(...fresh.map((t) => t.pauseGroup))
+    const chosen = fresh.filter((t) => t.pauseGroup === group)
+    // Everything left over from before a restart shares one group, but one press starts one thing.
+    const list = chosen.some((t) => t.restored) ? [chosen.reduce((a, b) => (b.data.updatedAt > a.data.updatedAt ? b : a))] : chosen
+    log({ kind: 'interrupt', tool: 'interrupt.resume', message: list.length ? DONE_WORDS.resume : paused.length ? `توجد مهمة متوقفة من قبل: «${paused.at(-1)!.data.title}». اضغط زر «أكمل» إن أردتها.` : 'لا يوجد شيء متوقف لأكمله.', ok: list.length > 0 })
+    for (const task of list) carryOn(task)
     pump()
+  }
+
+  function carryOn(task: TaskRecord): void {
+    task.data.status = 'active'
+    if (task.onContinue) {
+      task.restored = false
+      task.held = true
+      publish(task)
+      task.onContinue()
+      return
+    }
+    for (const old of [...task.steps]) {
+      if (!canRepeat(old)) continue
+      old.data.result = refusal('أعيدت بعد الاستئناف.', 'repeated')
+      old.superseded = true
+      const again = addStep(task, { tool: old.data.tool, args: old.data.args }, { priority: old.priority, title: old.data.title, fromIntent: false })
+      // It takes the place of the interrupted attempt, in front of whatever waited for that.
+      again.seq = old.seq
+      again.after = old.after
+      again.data.dependsOn = [...old.data.dependsOn]
+      for (const s of steps.values()) {
+        if (s !== again && !settled(s)) s.data.dependsOn = s.data.dependsOn.map((id) => (id === old.data.id ? again.data.id : id))
+      }
+      for (const [key, s] of byKey) if (s === old) byKey.set(key, again)
+    }
+    task.restored = false
+    close(task)
+    publish(task)
+  }
+
+  /** The user moved on to something else, so a later "كمّل" must not surprise them with what they left. */
+  function replacePaused(call: Call, by: TaskRecord): void {
+    if (registry.get(call.tool)?.risk === 'read' || ASIDE.test(call.tool)) return
+    for (const task of tasks.values()) if (task !== by && task.data.status === 'paused') drop(task)
   }
 
   // ── Intents ──
@@ -449,7 +518,9 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
 
   function onAction(intent: ActionIntent): void {
     const step = schedule({ tool: intent.tool, args: intent.args }, intent)
-    if (step) byKey.set(intent.key, step)
+    if (!step) return
+    byKey.set(intent.key, step)
+    replacePaused(step.data, step.task)
   }
 
   function changeArgs(step: Step, args: Args): boolean {
@@ -503,7 +574,7 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
     const wasRunning = step.data.status === 'running'
     const wasDone = step.data.status === 'done'
     step.superseded = true
-    cancelStep(step, 'retracted', 'فهمت الجملة غلط في البداية، فألغيتها.')
+    cancelStep(step, 'retracted', 'أخطأت فهم الجملة في البداية، فألغيتها.')
     if (wasRunning || wasDone) {
       if (undoCall(step.data.tool)) undo(step, wasRunning)
       else log({ kind: 'action', tool: step.data.tool, taskId: step.task.data.id, stepId: step.data.id, message: `بدأت «${step.data.title}» قبل أن تكتمل الجملة، ثم تبيّن أنها غير مطلوبة.`, ok: false })
@@ -568,6 +639,8 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
       } else if (e.type === 'final') {
         remember(e.utteranceId, e.at)
         if (openUtterances.delete(e.utteranceId)) pump()
+        // Its last words may take the stop back, and they are read by listeners after this one.
+        if (provisionalStops.has(e.utteranceId)) queueMicrotask(() => settleStop(e.utteranceId))
       } else if (e.type === 'disconnected' || (e.type === 'error' && e.fatal)) {
         // The rest of these sentences will never arrive, so what waited for it must not run.
         for (const id of openUtterances) {
@@ -575,6 +648,7 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
           for (const s of active()) if (s.utteranceId === id && s.data.status === 'pending' && isBarrier(registry.get(s.data.tool))) cancelStep(s, 'cancelled', 'انقطع الصوت قبل أن تكتمل الجملة.')
         }
         openUtterances.clear()
+        for (const id of [...provisionalStops]) settleStop(id)
       }
     }),
     bus.on('health', (h) => { if (h.component === 'blender' && !h.ok) blenderReady = false }),
@@ -588,6 +662,14 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
   return {
     get epoch() { return epoch },
     interrupt: (kind) => interrupt(kind),
+    resumeTask(id) {
+      const task = tasks.get(id)
+      if (task?.data.status !== 'paused') return false
+      log({ kind: 'interrupt', tool: 'interrupt.resume', taskId: id, message: DONE_WORDS.resume, ok: true })
+      carryOn(task)
+      pump()
+      return true
+    },
     resolveApproval,
     handleIntent(intent) {
       if (intent.kind === 'delegate') {
@@ -617,12 +699,14 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
       const task = known ?? createTask(title ?? stepTitle(registry.get(tool)!, checked.call.args), origin, taskId)
       return new Promise((resolve) => {
         addStep(task, checked.call, { priority: 2, fromIntent: false, caller: resolve, ...(title && { title }) })
+        replacePaused(checked.call, task)
         publish(task)
         pump()
       })
     },
-    beginTask({ title, origin }) {
+    beginTask({ title, origin, onContinue }) {
       const task = createTask(title, origin, undefined, true)
+      task.onContinue = onContinue
       publish(task)
       return task.data.id
     },
@@ -630,7 +714,7 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
       const task = tasks.get(id)
       if (!task?.held) return
       task.held = false
-      if (task.data.status === 'paused' && !task.steps.some((s) => s.data.status === 'pending' || canRepeat(s))) task.data.status = 'cancelled'
+      if (task.data.status === 'paused' && !canContinue(task)) task.data.status = 'cancelled'
       close(task)
       publish(task)
     },
@@ -644,7 +728,7 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
           store.tasks.save({ ...data, status: 'cancelled' })
           continue
         }
-        const record: TaskRecord = { data, steps: [], held: false, pauseGroup: 0 }
+        const record: TaskRecord = { data, steps: [], held: false, pauseGroup: 0, restored: true }
         for (const step of data.steps) {
           if (step.status === 'running') {
             // Nobody saw how it ended.

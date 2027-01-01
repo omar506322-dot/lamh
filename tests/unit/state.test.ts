@@ -71,7 +71,7 @@ describe('assistant state', () => {
     const machine = createStateMachine({ bus: h.bus, now: Date.now })
     h.act('app.open', { name: 'Word' })
     expect(machine.state).toBe('executing')
-    h.orchestrator.interrupt('stop')
+    h.orchestrator.interrupt('pause')
     expect(machine.state).toBe('stopped')
     h.calls[0]!.finish()
     h.orchestrator.interrupt('resume')

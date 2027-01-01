@@ -457,22 +457,22 @@ const LIGHTING: Record<string, string> = { sunset: 'غروب', day: 'نهار', 
 const TARGETS: Record<string, string> = { all: 'الكل', top: 'السطح', legs: 'الأرجل', accent: 'الجزء الثانوي', selected: 'المحدد', last: 'آخر مجسم' }
 
 const FAILURES: Record<string, string> = {
-  cancelled: 'وقفت، وما كمّلت هالخطوة.',
-  closed: 'Blender تسكّر قبل ما تكمل الخطوة.',
-  restore_failed: 'Blender تسكّر وفيه شغل ما انحفظ، وما قدرت أفتح نسخته. تركت النسخة مكانها.',
-  timeout: 'Blender ما رد في الوقت المتوقع.',
-  start_timeout: 'Blender طوّل وما فتح.',
-  start_failed: 'ما قدرت أشغل Blender.',
-  not_installed: 'ما لقيت Blender على جهازك.',
-  too_old: 'نسخة Blender عندك قديمة، بدي 5.0 أو أحدث.',
-  not_found: 'ما لقيت هالجزء بالمشهد.',
-  nothing_to_undo: 'ما في شي أتراجع عنه.',
-  undo_exhausted: 'سجل التراجع في Blender ما بوصل لهالخطوة.',
-  unsaved: 'في شغل ما انحفظ. بدي موافقتك قبل ما أتركه.',
-  overwrite: 'في ملف بنفس الاسم. بدي موافقتك قبل ما أستبدله.',
-  empty: 'المشهد فاضي، ما في شي أطلّعه.',
-  script_failed: 'طلع بالكود خطأ، ورجّعت المشهد مثل ما كان.',
-  missing_file: 'ما لقيت الملف.'
+  cancelled: 'توقفت ولم أكمل هذه الخطوة.',
+  closed: 'أُغلق Blender قبل أن تكتمل الخطوة.',
+  restore_failed: 'أُغلق Blender وفيه عمل غير محفوظ، ولم أستطع فتح نسخته. تركت النسخة في مكانها.',
+  timeout: 'لم يرد Blender في الوقت المتوقع.',
+  start_timeout: 'تأخر Blender ولم يُفتح.',
+  start_failed: 'لم أستطع تشغيل Blender.',
+  not_installed: 'لم أجد Blender على جهازك.',
+  too_old: 'نسخة Blender لديك قديمة، وأحتاج إلى 5.0 أو أحدث.',
+  not_found: 'لم أجد هذا الجزء في المشهد.',
+  nothing_to_undo: 'لا يوجد ما أتراجع عنه.',
+  undo_exhausted: 'سجل التراجع في Blender لا يصل إلى هذه الخطوة.',
+  unsaved: 'يوجد عمل غير محفوظ. أحتاج إلى موافقتك قبل تركه.',
+  overwrite: 'يوجد ملف بالاسم نفسه. أحتاج إلى موافقتك قبل استبداله.',
+  empty: 'المشهد فارغ، ولا يوجد ما أُصدّره.',
+  script_failed: 'حدث خطأ في الكود، فأعدت المشهد كما كان.',
+  missing_file: 'لم أجد الملف.'
 }
 
 const lookWords = (look?: Look) => [look?.material && MATERIALS[look.material], look?.color && colorName(look.color)].filter(Boolean).join(' ')
@@ -541,8 +541,8 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
         await copyFile(found, copy).then(() => rm(keep, { force: true })).catch(() => (copy = found))
       }
     }
-    const how = s.closing ? 'تسكّر' : 'وقف فجأة'
-    const message = !dirty ? 'Blender مسكّر' : copy ? `Blender ${how} وفيه شغل ما انحفظ. خبّيت نسخة منه، وبرجّعها أول ما نفتحه.` : `Blender ${how} وفيه شغل ما انحفظ، وما لقيت نسخة منه.`
+    const how = s.closing ? 'أُغلق' : 'توقف فجأة'
+    const message = !dirty ? 'Blender مسكّر' : copy ? `Blender ${how} وفيه عمل غير محفوظ. حفظت نسخة منه، وسأعيدها حين نفتحه.` : `Blender ${how} وفيه عمل غير محفوظ، ولم أجد نسخة منه.`
     health(false, message)
     if (dirty) bus.emit('voice', { type: 'assistant_text', text: message, done: true, at: Date.now() })
     return { file, unsaved: dirty, copy, crashed: !s.closing }
@@ -550,7 +550,7 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
 
   /** The file to open instead of an empty scene, and what the user is told about it. */
   async function restore(before: Lost, instead: boolean): Promise<{ file?: string; news: string }> {
-    const how = before.crashed ? 'كان واقف فجأة' : 'كان مسكّر'
+    const how = before.crashed ? 'توقف فجأة' : 'كان مسكّر'
     const saved = before.file && existsSync(before.file) ? before.file : undefined
     if (before.unsaved && before.copy) {
       // Its own new file in the user's folder: the project on disk stays as they last saved it.
@@ -562,17 +562,17 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
         throw new BlenderError('restore_failed', before.copy, String(e))
       }
       ownFiles.add(key(path))
-      if (instead) return { news: `والشغل اللي ما انحفظ قبل، حطيت نسخته بمجلد ${basename(outputDir)} باسم ${basename(path)}.` }
-      return { file: path, news: `Blender ${how}، ففتحته ورجّعت الشغل اللي ما انحفظ بملف ${basename(path)}.` }
+      if (instead) return { news: `ووضعت نسخة العمل السابق غير المحفوظ في مجلد ${basename(outputDir)} باسم ${basename(path)}.` }
+      return { file: path, news: `Blender ${how}، ففتحته وأعدت العمل غير المحفوظ في ملف ${basename(path)}.` }
     }
     if (instead) return { news: '' }
-    const missing = before.unsaved ? ' التعديلات اللي ما انحفظت راحت.' : ''
-    return saved ? { file: saved, news: `Blender ${how}، ففتحت ${basename(saved)} من جديد.${missing}` } : { news: `Blender ${how}، ففتحت مشهد جديد فاضي.${missing}` }
+    const missing = before.unsaved ? ' ضاعت التعديلات غير المحفوظة.' : ''
+    return saved ? { file: saved, news: `Blender ${how}، ففتحت ${basename(saved)} من جديد.${missing}` } : { news: `Blender ${how}، ففتحت مشهداً جديداً فارغاً.${missing}` }
   }
 
   function launch(file?: string, fresh = false): Promise<Session> {
     if (starting) return starting
-    health(true, 'Blender عم يفتح')
+    health(true, 'Blender قيد الفتح')
     starting = (async () => {
       const exe = await executable()
       const [foreign, before] = await Promise.all([foreignBlender(), lost, mkdir(recoveryDir, { recursive: true })])
@@ -735,7 +735,7 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
     if (!session?.state.dirty) return null
     announced.add('discard')
     const file = session.state.file
-    return { risk: 'sensitive' as const, reason: file ? `تضيع التعديلات غير المحفوظة في ${basename(file)}` : 'يضيع المشهد الحالي لأنه ما انحفظ' }
+    return { risk: 'sensitive' as const, reason: file ? `تضيع التعديلات غير المحفوظة في ${basename(file)}` : 'يضيع المشهد الحالي لأنه غير محفوظ' }
   }
 
   const stem = () => (session?.state.file ? basename(session.state.file, extname(session.state.file)) : 'LAMH')
@@ -747,7 +747,7 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
     return {
       ok: false,
       verified: false,
-      summary: FAILURES[error.code] ?? 'ما زبطت الخطوة في Blender.',
+      summary: FAILURES[error.code] ?? 'لم تنجح الخطوة في Blender.',
       error: [error.code, error.message !== error.code && error.message, error.detail].filter(Boolean).join(': ')
     }
   }
@@ -768,7 +768,7 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
   const done = (verified: boolean, summary: string, data?: unknown, image?: string): ToolResult => ({
     ok: true,
     verified,
-    summary: verified ? summary : 'نفّذتها في Blender، بس النتيجة اللي شايفها ما طابقت المطلوب بالكامل.',
+    summary: verified ? summary : 'نفّذتها في Blender، لكن النتيجة التي أراها لا تطابق المطلوب تماماً.',
     data,
     ...(image ? { image } : {})
   })
@@ -778,7 +778,7 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
     const role = (r: string) => group.parts.filter((p) => p.part === r && p.materials?.length)
     const right = group.parts.length > 0 && !!group.size?.every((v) => v >= 0) && lookMatches(main, role('main')) && (!accent || lookMatches(accent, role('accent')))
     const words = [lookWords(main), accent && lookWords(accent) && `والأرجل ${lookWords(accent)}`].filter(Boolean).join('، ')
-    return done(right, `${title} جاهزة قدامك${words ? `، ${words}` : ''}.`, data)
+    return done(right, `${title} جاهزة أمامك${words ? `، ${words}` : ''}.`, data)
   }
 
   const tools: ToolSpec[] = [
@@ -795,15 +795,15 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
       const s = await connected(ctx)
       await focus(s, ctx).catch(() => false)
       const data = { version: s.version, pid: s.pid, file: s.state.file, secondInstance: besideForeign }
-      if (path && key(s.state.file ?? '') !== key(path)) return { ok: false, verified: false, summary: 'فتحت Blender بس الملف ما فتح.', data }
-      return done(true, besideForeign ? 'عندك Blender مفتوح وما بقدر أتحكم فيه، ففتحت نسخة تانية وتركت نسختك مثل ما هي.' : path ? `فتحت ${basename(path)} في Blender.` : 'فتحت Blender.', data)
+      if (path && key(s.state.file ?? '') !== key(path)) return { ok: false, verified: false, summary: 'فتحت Blender لكن الملف لم يُفتح.', data }
+      return done(true, besideForeign ? 'لديك Blender مفتوح ولا أستطيع التحكم فيه، ففتحت نسخة أخرى وتركت نسختك كما هي.' : path ? `فتحت ${basename(path)} في Blender.` : 'فتحت Blender.', data)
     }, (args) => (args.file && session && key(resolveDestination(args.file, '.blend', outputDir)) !== key(session.state.file ?? '') ? assessDiscard() : null)),
 
     define('blender.new', async (_args, ctx) => {
       // Asked for an empty scene: what was open before is not brought back, its copy stays in the recovery folder.
       await connected(ctx, true)
       const data = await call('new', { discard: announced.delete('discard') }, ctx, 60_000)
-      return done(data.objects === 0 && !data.dirty, 'مشهد جديد فاضي.', data)
+      return done(data.objects === 0 && !data.dirty, 'مشهد جديد فارغ.', data)
     }, assessDiscard),
 
     define('blender.create_table', async (args, ctx) => created(await call('create_table', args, ctx), SHAPES[args.shape ?? 'rectangular']!, args.top, args.legs)),
@@ -849,13 +849,13 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
     define('blender.inspect', async (_args, ctx) => {
       const { image, ...data } = await call('inspect', { image: true }, ctx)
       const n = data.objectCount as number
-      return done(true, n ? `بالمشهد ${n === 1 ? 'مجسم واحد' : n === 2 ? 'مجسمين' : `${n} مجسمات`}${data.unsaved ? '، وفي تعديلات ما انحفظت' : ''}.` : 'المشهد فاضي.', data, image && `data:image/png;base64,${image}`)
+      return done(true, n ? `في المشهد ${n === 1 ? 'مجسم واحد' : n === 2 ? 'مجسمان' : `${n} مجسمات`}${data.unsaved ? '، وفيه تعديلات غير محفوظة' : ''}.` : 'المشهد فارغ.', data, image && `data:image/png;base64,${image}`)
     }),
 
     define('blender.undo', async (args, ctx) => {
       const data = await call('undo', args, ctx)
       const n = data.undone.length as number
-      const also = data.userChangesUndone ? ' ورجع معها تعديل عملته إنت بعدها، بتقدر ترجّعه بـ Ctrl+Shift+Z.' : '.'
+      const also = data.userChangesUndone ? ' وأُلغي معها تعديل أجريته أنت بعدها، ويمكنك إعادته بـ Ctrl+Shift+Z.' : '.'
       return done(n === (args.steps ?? 1), `تراجعت عن ${n === 1 ? 'آخر خطوة' : n === 2 ? 'آخر خطوتين' : `آخر ${n} خطوات`}${also}`, data)
     }),
 
@@ -898,7 +898,7 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
     define('blender.python', async (args, ctx) => {
       ctx.log('blender.python', { sha256: createHash('sha256').update(args.code).digest('hex'), purpose: args.purpose })
       const data = await call('python', { code: args.code }, ctx, 10 * 60_000)
-      return done(true, 'الكود اشتغل بدون أخطاء.', data)
+      return done(true, 'عمل الكود من دون أخطاء.', data)
     })
   ]
 

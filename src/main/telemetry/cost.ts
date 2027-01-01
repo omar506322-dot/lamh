@@ -105,10 +105,10 @@ export function createCostTracker({ store, settings, now, bus }: { store: Store;
       const { freeOnly, budgetMonthlyUsd: budget } = settings()
       if (freeOnly) {
         if (isFree(provider, model)) return
-        throw new CostRefusedError('free_only', `«${model}» نموذج مدفوع، ووضع «مجاني فقط» شغّال، فما أرسلت شي. بكمل بالمحركات المجانية، أو أطفئ الوضع من الإعدادات.`)
+        throw new CostRefusedError('free_only', `«${model}» نموذج مدفوع، ووضع «مجاني فقط» مفعّل، فلم أرسل شيئاً. سأكمل بالمحركات المجانية، أو عطّل الوضع من الإعدادات.`)
       }
       if (budget !== null && total(sum(startOfMonth())) >= budget) {
-        throw new CostRefusedError('budget', `وصلت ميزانية هذا الشهر (${budget}$)، فما أرسلت شي. بكمل بالنماذج المحلية، أو ارفع الميزانية من الإعدادات.`)
+        throw new CostRefusedError('budget', `وصلت ميزانية هذا الشهر (${budget}$)، فلم أرسل شيئاً. سأكمل بالنماذج المحلية، أو ارفع الميزانية من الإعدادات.`)
       }
     }
   }

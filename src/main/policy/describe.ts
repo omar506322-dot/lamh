@@ -17,16 +17,16 @@ export function approvalSummary(spec: ToolSpec, args: Record<string, unknown>, r
   const a = redact(args) as Record<string, unknown>
   const why = reason ? ` (${reason})` : ''
   switch (spec.name) {
-    case 'file.trash': return `سأنقل «${text(a.path)}» إلى سلة المحذوفات${why}. أوافق؟`
-    case 'file.write': return `سأكتب ${text(args.content).length} حرفاً في «${text(a.path)}»${why}. أوافق؟`
-    case 'file.move': return `سأنقل «${text(a.from)}» إلى «${text(a.to)}»${why}. أوافق؟`
-    case 'blender.python': return `سأشغّل كود Python من ${text(args.code).split('\n').length} سطراً داخل Blender، والغرض المكتوب: «${text(a.purpose)}»${why}. الكود كامل في التفاصيل. أوافق؟`
-    case 'blender.new': return `سأبدأ مشهداً جديداً في Blender${why}. أوافق؟`
-    case 'blender.save': return `سأحفظ مشروع Blender${a.path ? ` في «${text(a.path)}»` : ''}${why}. أوافق؟`
-    case 'ui.act': case 'browser.act': case 'input.click': return `سأستخدم «${text(a.label)}»${a.value ? ` بالقيمة «${cut(text(a.value), 200)}»` : ''}${why}. أوافق؟`
-    case 'input.type': return `سأكتب: «${cut(text(a.text), 300)}»${why}. أوافق؟`
-    case 'input.hotkey': return `سأضغط ${(args.keys as string[]).join(' + ')}${why}. أوافق؟`
+    case 'file.trash': return `سأنقل «${text(a.path)}» إلى سلة المحذوفات${why}. هل توافق؟`
+    case 'file.write': return `سأكتب ${text(args.content).length} حرفاً في «${text(a.path)}»${why}. هل توافق؟`
+    case 'file.move': return `سأنقل «${text(a.from)}» إلى «${text(a.to)}»${why}. هل توافق؟`
+    case 'blender.python': return `سأشغّل كود Python من ${text(args.code).split('\n').length} سطراً داخل Blender، والغرض المكتوب: «${text(a.purpose)}»${why}. الكود كامل في التفاصيل. هل توافق؟`
+    case 'blender.new': return `سأبدأ مشهداً جديداً في Blender${why}. هل توافق؟`
+    case 'blender.save': return `سأحفظ مشروع Blender${a.path ? ` في «${text(a.path)}»` : ''}${why}. هل توافق؟`
+    case 'ui.act': case 'browser.act': case 'input.click': return `سأستخدم «${text(a.label)}»${a.value ? ` بالقيمة «${cut(text(a.value), 200)}»` : ''}${why}. هل توافق؟`
+    case 'input.type': return `سأكتب: «${cut(text(a.text), 300)}»${why}. هل توافق؟`
+    case 'input.hotkey': return `سأضغط ${(args.keys as string[]).join(' + ')}${why}. هل توافق؟`
   }
   const list = Object.entries(a).map(([k, v]) => `${k}: ${cut(text(v), 200)}`).join('، ')
-  return `${spec.describe ? stepTitle(spec, args) : spec.title.ar}${list ? ` — ${list}` : ''}${why}. أوافق؟`
+  return `${spec.describe ? stepTitle(spec, args) : spec.title.ar}${list ? ` — ${list}` : ''}${why}. هل توافق؟`
 }

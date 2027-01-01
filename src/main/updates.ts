@@ -43,7 +43,7 @@ export function createUpdater({ load, bus, current, auto, busy, quit, log }: Upd
 
   function failed(e: Error): void {
     log('update failed', e)
-    set(asked ? { phase: 'failed', error: 'ما قدرت أجيب التحديث. تأكد من الإنترنت وجرّب كمان مرة.' } : { phase: 'idle' })
+    set(asked ? { phase: 'failed', error: 'لم أستطع جلب التحديث. تأكد من اتصال الإنترنت وحاول مرة أخرى.' } : { phase: 'idle' })
     asked = false
   }
 

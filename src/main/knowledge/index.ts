@@ -1,4 +1,5 @@
 import { normalize } from '../nlu/normalize'
+import { bestName } from '../nlu/sounds'
 import { FIELDS, PROGRAMS, type Field, type Program } from './library'
 
 const plain = (s: string): string => ` ${normalize(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `
@@ -7,6 +8,18 @@ const SPOKEN = PROGRAMS.map((program) => ({
   // Arabic prefixes stick to the name: "بالفوتوشوب", "للاكسل".
   said: new RegExp(` (?:و)?(?:بال|لل|ال|ب|ل|ع)?(?:${program.names.split('|').map((n) => plain(n).trim()).join('|')}) `)
 }))
+const BY_SOUND = PROGRAMS.map((p) => ({ name: p.id, aliases: p.names.split('|') }))
+/** "Bully Board", "بليبارد": a name the recogniser wrote its own way. */
+function soundedProgram(said: string): Program | undefined {
+  const words = said.trim().split(' ')
+  for (let i = 0; i < words.length; i++) for (const n of [2, 1, 3]) {
+    const heard = words.slice(i, i + n).join(' ')
+    if (i + n > words.length || heard.length < 5) continue
+    const match = bestName(heard, BY_SOUND)
+    if (match?.sure && match.margin > 0.2) return PROGRAMS.find((p) => p.id === match.name)
+  }
+  return undefined
+}
 /** Words that name the field without naming a program. */
 const TOPICS: [Field, RegExp][] = [
   ['accounting', /محاسب|فاتور|فواتير|قيود|قيد يومي|ميزاني|ميزان مراجع|ضريب|رواتب|كشف حساب|accounting|invoice|ledger|payroll/],
@@ -18,6 +31,10 @@ const TOPICS: [Field, RegExp][] = [
 export function findPrograms(text: string, activeApp: string | null): Program[] {
   const said = plain(text)
   const named = SPOKEN.filter((s) => s.said.test(said)).map((s) => s.program)
+  if (!named.length) {
+    const sounded = soundedProgram(said)
+    if (sounded) named.push(sounded)
+  }
   const [process = '', title = ''] = activeApp?.split(' — ') ?? []
   const front = PROGRAMS.filter((p) => p.process?.test(process) || p.title?.test(title))
   return [...new Set([...named, ...front])].slice(0, 2)

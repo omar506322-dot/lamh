@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSy
 import { dirname, join } from 'node:path'
 import { app, ipcMain, Menu, nativeImage, safeStorage, screen, shell, Tray, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
-import type { BusEvents, NexoraApi, Settings, SystemSample, VoiceEvent } from '@shared/contracts'
+import type { BrainProviderId, BusEvents, NexoraApi, Settings, SystemSample, VoiceEvent } from '@shared/contracts'
 import { createBrain } from './brain'
 import { findLocal } from './brain/llama-server'
 import { createBus } from './bus'
@@ -22,6 +22,7 @@ import { createBlenderTools } from './tools/blender'
 import { createBrowserTools } from './tools/browser'
 import { createFileTools } from './tools/files'
 import { createMcpHub } from './tools/mcp'
+import { createMinecraftTools } from './tools/minecraft'
 import { createRegistry } from './tools/registry'
 import { createReferenceTools } from './tools/reference'
 import { createUnrealTools } from './tools/unreal'
@@ -77,19 +78,20 @@ async function start(): Promise<void> {
   bus.on('system', (s) => (system = s))
 
   // ── Hands ──
-  const host = createHostClient({ exePath: resource('host/NexoraHost.exe', 'runtime/host/NexoraHost.exe'), log: (m, d) => trace('host', m, d) })
+  const host = createHostClient({ exePath: resource('host/NexoraHost.exe', 'runtime/host/NexoraHost.exe'), args: ['--ocr', join(runtimeDir, 'models/ocr')], log: (m, d) => trace('host', m, d) })
   host.onStatus((s) => bus.emit('health', { component: 'host', ok: s.connected, message: s.connected ? 'خدمة التحكم متصلة' : s.message ?? 'خدمة التحكم متوقفة' }))
   const registry = createRegistry()
   const folder = (name: 'home' | 'desktop' | 'documents' | 'downloads' | 'pictures' | 'music' | 'videos'): string => app.getPath(name)
   const roots = { home: folder('home'), desktop: folder('desktop'), documents: folder('documents'), downloads: folder('downloads'), pictures: folder('pictures'), music: folder('music'), videos: folder('videos'), data, protect: [app.isPackaged ? dirname(process.execPath) : root] }
   const mcp = createMcpHub({ getSettings: settings, registry, bus })
   const blender = createBlenderTools({ bus, host, bridgePath: resource('blender/nexora_bridge.py', 'integrations/blender/nexora_bridge.py'), outputDir: join(roots.pictures, 'LAMH') })
+  const minecraft = createMinecraftTools({ host, bus })
   const browser = createBrowserTools({ userDataDir: join(data, 'browser'), bus, host, openExternal: (url) => shell.openExternal(url) })
   for (const tool of [
     ...createWindowsTools({ host, bus, roots }),
     ...createFileTools({ host, trash: (p) => shell.trashItem(p), openPath: (p) => shell.openPath(p), roots }),
     ...createUnrealTools({ host, onOpened: () => mcp.poke('unreal') }),
-    ...blender.tools, ...browser.tools, ...createReferenceTools()
+    ...blender.tools, ...minecraft.tools, ...browser.tools, ...createReferenceTools()
   ]) registry.register(tool)
 
   // ── Judgement ──
@@ -108,9 +110,16 @@ async function start(): Promise<void> {
   /** The voice the running session was started with; the setting may already say something else. */
   let sessionLocal = true
   let projects: string[] = []
+  /** What can be opened here: Start menu, desktop and taskbar. Names are compared with what was heard, by their sound. */
+  let installed: string[] = []
+  const readPrograms = (): void => void host.call('apps.search', { query: '', limit: 3000 }).then(({ apps }) => { installed = [...new Set(apps.map((a) => a.name))] }, (e: Error) => trace('host', 'programs', e.message))
+  host.onStatus((s) => { if (s.connected) readPrograms() })
+  setInterval(() => { if (host.connected) readPrograms() }, 10 * 60_000).unref()
+
   const voice = createLocalVoice({
     runtimeDir, getSettings: settings,
     getVocabulary: () => ['لمح', ...KNOWN_APPS.map((a) => a.name), ...projects],
+    getGeminiKey: () => vault.get('gemini') ?? undefined, assertFree: (provider, model) => cost.assertAllowed(provider as BrainProviderId, model), note: (m) => trace('voice', m),
     emit: (e) => bus.emit('voice', e),
     play: (chunk) => windows.toVoice('nexora:play', chunk),
     flush: () => windows.toVoice('nexora:flush', null)
@@ -135,6 +144,23 @@ async function start(): Promise<void> {
     if (e.type === 'usage') cost.record(e.record)
     if (e.type === 'error') trace('voice', e.message)
     if (e.type === 'error' && e.fatal && session.active) void stopSession()
+  })
+
+  // ── What the PC itself plays: only its loudness, so that a video is not taken for the user ──
+  let pcLevel = 0
+  const listenToPc = (): void => {
+    const enabled = session.active && settings().voice.ignorePcSound
+    if (!enabled && pcLevel) { pcLevel = 0; voice.pcSound(0) }
+    if (host.connected) host.call('audio.watch', { enabled }).catch((e: Error) => trace('host', 'audio.watch', e.message))
+  }
+  host.onStatus((s) => { if (s.connected) listenToPc() })
+  bus.on('session', listenToPc)
+  bus.on('settings', listenToPc)
+  host.onNotification((n) => {
+    if (n.method !== 'event.pcSound') return
+    pcLevel = n.params.level
+    voice.pcSound(pcLevel)
+    windows.toVoice('bus:pcSound', { level: pcLevel })
   })
 
   /** What the user asked for last. Fetching and loading take time, and the answer may have changed when they end. */
@@ -202,8 +228,10 @@ async function start(): Promise<void> {
   const brain = createBrain({ getKey: (p) => vault.get(p), getSettings: settings, registry, memory, cost, bus, host, runtimeDir })
   const conversation = createConversation({
     bus, registry, orchestrator, speaker, brain, now, getSettings: settings,
-    engine: createLiveIntentEngine({ now, hasTool: (name) => registry.get(name) !== undefined }),
-    toolResult: (r) => command({ type: 'tool_result', ...r })
+    engine: createLiveIntentEngine({ now, hasTool: (name) => registry.get(name) !== undefined, programs: () => installed }),
+    toolResult: (r) => command({ type: 'tool_result', ...r }),
+    tellVoice: (text) => { if (session.active && !sessionLocal) command({ type: 'context', text }) },
+    pcSound: () => settings().voice.ignorePcSound ? (sessionLocal ? voice.background() : pcLevel) : 0
   })
 
   // ── Notch ──
@@ -212,10 +240,10 @@ async function start(): Promise<void> {
   let again = false
   const menu = (): Menu => Menu.buildFromTemplate([
     session.active || session.starting ? { label: 'وقّف السماع', click: () => void stopSession() } : { label: 'اسمعني', click: () => void wake() },
-    { label: 'وقّف كل شي هلأ', click: () => orchestrator.interrupt('stop') },
+    { label: 'أوقف كل شيء الآن', click: () => orchestrator.interrupt('stop') },
     { label: 'الإعدادات والسجل', click: () => windows.showSettings() },
     { type: 'separator' },
-    { label: 'سكّر لَمْح', click: quit }
+    { label: 'أغلق لَمْح', click: quit }
   ])
   windows.notch.webContents.on('context-menu', () => menu().popup({ window: windows.notch }))
   const tray = new Tray(nativeImage.createFromPath(resource('icon.png', 'build/icon.png')).resize({ width: 16, height: 16 }))
@@ -310,7 +338,7 @@ async function start(): Promise<void> {
       } catch (error) {
         if (!(error instanceof z.ZodError)) throw error
         trace('bridge', name, error)
-        throw new Error('القيمة غير صحيحة، فما تغيّر شي.')
+        throw new Error('القيمة غير صحيحة، فلم يتغير شيء.')
       }
     })
   const listen = (name: string, fn: (payload: never, e: IpcMainEvent) => void): void => void ipcMain.on(`nexora:${name}`, (e, payload) => { if (own(e)) fn(payload as never, e) })
@@ -372,7 +400,7 @@ async function start(): Promise<void> {
     quitting = true
     const bye = Promise.allSettled([voice.stop(), blender.dispose(), browser.dispose(), mcp.dispose(), host.dispose(), brain.dispose()])
     void Promise.race([bye, new Promise((r) => setTimeout(r, 4000))]).finally(() => {
-      conversation.dispose(); orchestrator.dispose(); store.close()
+      conversation.dispose(); orchestrator.dispose(); minecraft.dispose(); store.close()
       if (!updates.finish(again) && again) app.relaunch()
       app.exit(0)
     })

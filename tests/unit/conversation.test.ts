@@ -15,17 +15,19 @@ afterEach(() => { vi.useRealTimers() })
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
 
 /** Everything real except Windows, Blender, the model and the voice. */
-function setup(options: { brain?: BrainPort['run']; provider?: 'local' | 'gemini-live' } = {}) {
+function setup(options: { brain?: BrainPort['run']; provider?: 'local' | 'gemini-live'; pcSound?: () => number } = {}) {
   const now = () => Date.now()
   const bus = createBus((_, e) => { throw e })
   const store = createStore({ path: ':memory:' })
   const registry = createRegistry()
   const calls: { tool: string; args: unknown; signal: AbortSignal }[] = []
   const slow = new Map<string, number>()
+  const answers = new Map<string, (args: any) => ToolResult | null>()
+  const told: string[] = []
   const add = (name: ToolName, summary: string) => registry.register(implement(name, {
     run: (args: unknown, ctx: ToolContext) => {
       calls.push({ tool: name, args, signal: ctx.signal })
-      const result: ToolResult = { ok: true, verified: true, summary }
+      const result: ToolResult = answers.get(name)?.(args) ?? { ok: true, verified: true, summary }
       return new Promise((r) => { const t = setTimeout(() => r(result), slow.get(name) ?? 5); ctx.signal.addEventListener('abort', () => (clearTimeout(t), r({ ...result, ok: false }))) })
     }
   } as never))
@@ -48,7 +50,7 @@ function setup(options: { brain?: BrainPort['run']; provider?: 'local' | 'gemini
   const run = vi.fn<BrainPort['run']>(options.brain ?? (async ({ onText }) => onText('تمام.')))
   const toolResult = vi.fn()
   conversation = createConversation({
-    bus, registry, orchestrator, speaker, toolResult, now,
+    bus, registry, orchestrator, speaker, toolResult, now, tellVoice: (text) => told.push(text), ...(options.pcSound && { pcSound: options.pcSound }),
     engine: createLiveIntentEngine({ now, hasTool: (n) => !!registry.get(n) }),
     brain: { run, steer },
     getSettings: () => settingsSchema.parse({ voice: { provider: options.provider ?? 'local' } })
@@ -64,7 +66,8 @@ function setup(options: { brain?: BrainPort['run']; provider?: 'local' | 'gemini
     if (opts.finish !== false) { voice({ type: 'speech_end', utteranceId }); voice({ type: 'final', utteranceId, text: sentence }); await tick(1) }
     return utteranceId
   }
-  return { bus, calls, slow, said, speaker, run, steer, orchestrator, conversation, machine, speak, voice, notify, toolResult, names: () => calls.map((c) => c.tool) }
+  const answer = (tool: ToolName, fn: (args: any) => ToolResult | null) => { answers.set(tool, fn) }
+  return { told, answer, bus, calls, slow, said, speaker, run, steer, orchestrator, conversation, machine, speak, voice, notify, toolResult, names: () => calls.map((c) => c.tool) }
 }
 
 describe('conversation', () => {
@@ -145,7 +148,7 @@ describe('conversation', () => {
     const t = setup()
     const result = t.orchestrator.run({ tool: 'file.trash', args: { path: 'C:\\x.txt' }, origin: 'voice' })
     await tick(1)
-    expect(t.said[0]).toMatch(/^بدي موافقتك/)
+    expect(t.said[0]).toMatch(/^أحتاج إلى موافقتك/)
     await t.speak('نعم')
     expect(t.calls).toEqual([])
     expect(t.said.at(-1)).toContain('بالزر')
@@ -185,6 +188,83 @@ describe('conversation', () => {
     call('new')
     await tick(50)
     expect(t.calls).toHaveLength(1)
+  })
+  it('leaves a video, a song and other people alone, also in what the brain is told', async () => {
+    const t = setup()
+    for (const line of ['اللي بتكون', 'كل اللي برواجها سكرا', 'مين نحط إيش؟ الزكاء', 'اشتركوا بالقناة وفعلوا الجرس', 'وقال لي إنه رح يجي بكرا']) await t.speak(line)
+    expect(t.run).not.toHaveBeenCalled()
+    await t.speak('كم الساعة هلأ؟')
+    expect(t.run).toHaveBeenCalledTimes(1)
+    expect(t.run.mock.calls[0]![0].context).not.toMatch(/الجرس|بكرا/)
+  })
+  it('while the PC plays, a question needs the name', async () => {
+    const t = setup({ pcSound: () => 0.4 })
+    await t.speak('ما هو اسم الميمز اللي بيكون فعل؟')
+    expect(t.run).not.toHaveBeenCalled()
+    await t.speak('لمح كم الساعة')
+    expect(t.run).toHaveBeenCalledTimes(1)
+  })
+  it('asks which program was meant and takes a plain yes', async () => {
+    const t = setup()
+    t.answer('app.open', (args) => (args.name === 'Orbit' ? null : { ok: false, verified: true, summary: 'قصدك «Orbit»؟', error: 'did you mean', data: { meant: 'Orbit' } }))
+    await t.speak('افتح Zorbit')
+    await tick(50)
+    expect(t.said.at(-1)).toBe('قصدك «Orbit»؟')
+    await t.speak('نعم')
+    await tick(50)
+    expect(t.calls.at(-1)).toMatchObject({ tool: 'app.open', args: { name: 'Orbit' } })
+    expect(t.run).not.toHaveBeenCalled()
+    const before = t.calls.length
+    await t.speak('نعم')
+    await tick(50)
+    expect(t.calls).toHaveLength(before)
+  })
+  it('a paused thought goes on with what is still missing', async () => {
+    const seen: string[] = []
+    const t = setup({ brain: async ({ text, runTool, signal }) => {
+      seen.push(text)
+      await runTool('app.open', { name: 'X' })
+      if (seen.length === 1) await new Promise((r) => signal.addEventListener('abort', r))
+    } })
+    await t.speak('جهزلي عرض من خمس شرائح')
+    await tick(50)
+    await t.speak('استنى')
+    await tick(50)
+    await t.speak('كمل')
+    await tick(50)
+    expect(seen).toEqual(['جهزلي عرض من خمس شرائح', expect.stringMatching(/^\(بدأ تنفيذه: .+\) جهزلي عرض من خمس شرائح$/)])
+    await t.speak('وقف')
+    await tick(50)
+    await t.speak('كمل')
+    await tick(50)
+    expect(seen).toHaveLength(2)
+    expect(t.said.at(-1)).toMatch(/لا يوجد شيء متوقف/)
+  })
+  it('tells the brain what the last steps did', async () => {
+    const t = setup()
+    await t.speak('افتح بلندر')
+    await tick(100)
+    await t.speak('بدي أعمل خزانة عرضها متر')
+    expect(t.run.mock.calls[0]![0].context).toMatch(/blender\.open done: "فتحت بلندر\."/)
+  })
+  it('one sentence to a cloud model is one task; nothing it makes of a video is run', async () => {
+    const t = setup({ provider: 'gemini-live', pcSound: () => 0.3 })
+    t.conversation.setActiveApp('PolyBoard — New Cabinet')
+    await tick(700)
+    expect(t.told.at(-1)).toMatch(/New Cabinet/)
+    await t.speak('افتح بلندر واعمل طاولة')
+    t.voice({ type: 'tool_call', callId: '1', name: 'blender.open', args: {} })
+    await tick(50)
+    t.voice({ type: 'tool_call', callId: '2', name: 'use_tool', args: { name: 'blender_create_table', arguments: '{}' } })
+    await tick(50)
+    expect(t.orchestrator.tasks()).toMatchObject([{ title: 'افتح بلندر واعمل طاولة', steps: [{ status: 'done' }, { status: 'done' }] }])
+    await tick(7000)
+    expect(t.orchestrator.tasks()[0]!.status).toBe('done')
+    await t.speak('غير حياتك اليوم')
+    t.voice({ type: 'tool_call', callId: '3', name: 'file.trash', args: { path: 'D:/x' } })
+    await tick(50)
+    expect(t.names()).not.toContain('file.trash')
+    expect(JSON.parse(t.toolResult.mock.calls.at(-1)![0].result).error).toMatch(/not addressed/)
   })
   it('says a refusal of the free-only rule in Arabic', async () => {
     const t = setup({ brain: async () => { throw new Error('هذا النموذج مدفوع، ووضع المجاني فقط شغّال.') } })

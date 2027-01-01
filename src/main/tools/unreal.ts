@@ -77,7 +77,7 @@ export function createUnrealTools({ host, onOpened, searchRoots = defaultRoots()
     implement('unreal.projects', {
       async run() {
         const all = await projects()
-        return { ok: true, verified: true, summary: all.length ? `لقيت ${all.length === 1 ? 'مشروع واحد' : `${all.length} مشاريع`}: ${all.slice(0, 5).map((p) => p.name).join('، ')}.` : 'ما لقيت مشاريع Unreal على الجهاز.', data: { projects: all, engines: engines().map(({ version, mcp }) => ({ version, mcp })) } }
+        return { ok: true, verified: true, summary: all.length ? `وجدت ${all.length === 1 ? 'مشروع واحد' : `${all.length} مشاريع`}: ${all.slice(0, 5).map((p) => p.name).join('، ')}.` : 'لم أجد مشاريع Unreal على الجهاز.', data: { projects: all, engines: engines().map(({ version, mcp }) => ({ version, mcp })) } }
       }
     }),
     implement('unreal.open', {
@@ -89,39 +89,39 @@ export function createUnrealTools({ host, onOpened, searchRoots = defaultRoots()
           const wanted = plain(project ?? '')
           const close = wanted ? all.filter((p) => plain(p.name) === wanted) : all
           const matches = close.length ? close : all.filter((p) => plain(p.name).includes(wanted))
-          if (matches.length > 1) return failed(`في أكثر من مشروع: ${matches.slice(0, 5).map((p) => p.name).join('، ')}. أي واحد؟`, 'several projects match', { projects: matches })
+          if (matches.length > 1) return failed(`يوجد أكثر من مشروع: ${matches.slice(0, 5).map((p) => p.name).join('، ')}. أيها تقصد؟`, 'several projects match', { projects: matches })
           chosen = matches[0]
         }
-        if (!chosen) return failed(project ? `ما لقيت مشروع Unreal باسم «${project}».` : 'ما لقيت مشاريع Unreal على الجهاز.', 'project not found', { projects: all })
+        if (!chosen) return failed(project ? `لم أجد مشروع Unreal باسم «${project}».` : 'لم أجد مشاريع Unreal على الجهاز.', 'project not found', { projects: all })
         const title = basename(dirname(chosen.path)) === chosen.name ? chosen.name : basename(chosen.path, '.uproject')
         const { windows } = await host.call('windows.list', {}, { signal: ctx.signal })
         const already = windows.find((w) => /^UnrealEditor/i.test(w.processName) && w.title.includes(title))
         if (already) {
           await host.call('windows.focus', { epoch: ctx.epoch, windowId: already.windowId }, { signal: ctx.signal })
           onOpened?.()
-          return { ok: true, verified: true, summary: `مشروع ${chosen.name} مفتوح أصلاً، وجبته قدامك.`, data: { ...chosen, windowId: already.windowId } }
+          return { ok: true, verified: true, summary: `مشروع ${chosen.name} مفتوح أصلاً، وأظهرته أمامك.`, data: { ...chosen, windowId: already.windowId } }
         }
         const engine = engines().find((e) => e.version === chosen.engine)
-        if (!engine) return failed(`المشروع بيحتاج Unreal ${chosen.engine || 'بنسخة خاصة'}، ومش مثبتة على الجهاز.`, 'engine not installed')
+        if (!engine) return failed(`يحتاج المشروع إلى Unreal ${chosen.engine || 'بنسخة خاصة'}، وهي غير مثبتة على الجهاز.`, 'engine not installed')
         if (ctx.signal.aborted) return failed('توقفت قبل فتح Unreal.', 'cancelled')
         // Command-line switches of UE 5.8 (ModelContextProtocolSettings.cpp, PluginManager.cpp). The server listens on this PC only.
         const args = [chosen.path, ...(engine.mcp ? ['-EnablePlugins=ModelContextProtocol,EditorToolset', '-ModelContextProtocolStartServer', `-ModelContextProtocolPort=${UNREAL_MCP_PORT}`] : [])]
         const child = start(engine.editor, args, { detached: true, stdio: 'ignore', cwd: dirname(engine.editor) })
         const error = await new Promise<Error | null>((resolve) => { child.once('error', resolve); setTimeout(() => resolve(null), 300) })
-        if (error) return failed('ما قدرت أشغّل Unreal.', error.message)
+        if (error) return failed('لم أستطع تشغيل Unreal.', error.message)
         child.unref()
         ctx.log(`تشغيل Unreal ${engine.version}`, { project: chosen.path })
         // The editor compiles shaders on the way; waiting in short rounds keeps a stop instant.
         const deadline = Date.now() + 240_000
         while (Date.now() < deadline) {
-          if (ctx.signal.aborted) return failed('توقفت. Unreal نفسه لسا عم يفتح.', 'cancelled')
+          if (ctx.signal.aborted) return failed('توقفت. أما Unreal نفسه فما زال قيد الفتح.', 'cancelled')
           const { window } = await host.call('windows.waitFor', { processName: 'UnrealEditor', titleContains: title, timeoutMs: 5000 }, { signal: ctx.signal })
           if (window) {
             onOpened?.()
             return { ok: true, verified: true, summary: `فتحت مشروع ${chosen.name} على Unreal ${engine.version}.`, data: { ...chosen, windowId: window.windowId, mcp: engine.mcp } }
           }
         }
-        return failed('شغّلت Unreal، بس نافذة المشروع ما ظهرت خلال 4 دقائق.', 'window did not appear')
+        return failed('شغّلت Unreal، لكن نافذة المشروع لم تظهر خلال 4 دقائق.', 'window did not appear')
       }
     })
   ]

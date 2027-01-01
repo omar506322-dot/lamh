@@ -1,7 +1,7 @@
 appId: ai.nexora.lamh
 productName: LAMH
 directories: { output: release, buildResources: build }
-files: [out/**, package.json, "!**/*.map"]
+files: [out/**, package.json, "!**/*.map", "!**/node_modules/@transcribe-cpp/**"]
 asarUnpack: ["**/*.node", "**/sherpa-onnx-*/**", "**/out/main/**/*worker*"]
 extraResources:
   - { from: runtime/host-dist, to: host }

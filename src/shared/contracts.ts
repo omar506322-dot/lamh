@@ -300,6 +300,11 @@ export interface WindowInfo {
   bounds: Rect
   active: boolean
   minimized: boolean
+  /** A dialog waits for the user on top of its program; a popup is an open menu or list. */
+  kind?: 'window' | 'dialog' | 'popup'
+  owner?: string
+  /** A dialog of the same program is open, so this window takes no input. */
+  blocked?: boolean
 }
 export interface UiNode {
   elementId: string
@@ -321,19 +326,22 @@ export interface HostMethods {
   /** Emergency stop: raises the epoch, releases every held key and button, refuses input until host.resume. */
   'host.halt': [{ epoch: number; reason: string }, { halted: true; tookMs: number }]
   'host.resume': [{ epoch: number }, { halted: false }]
+  /** Reports how loud the other programs of this PC play. The sound itself is never read. */
+  'audio.watch': [{ enabled: boolean }, { enabled: boolean }]
   'apps.search': [{ query: string; limit?: number }, { apps: AppInfo[] }]
   'apps.launch': [{ epoch: number; appId?: string; path?: string; args?: string[]; cwd?: string }, { pid: number | null }]
   'windows.list': [Record<string, never>, { windows: WindowInfo[] }]
   'windows.active': [Record<string, never>, { window: WindowInfo | null }]
   'windows.focus': [{ epoch: number; windowId: string }, { focused: boolean }]
-  'windows.close': [{ epoch: number; windowId: string }, { closed: boolean; blockedBy?: string }]
+  'windows.close': [{ epoch: number; windowId: string }, { closed: boolean; blockedBy?: string; open?: boolean }]
   'windows.setState': [{ epoch: number; windowId: string; state: 'minimize' | 'maximize' | 'restore' }, { ok: boolean }]
   'windows.waitFor': [{ processName?: string; titleContains?: string; timeoutMs: number }, { window: WindowInfo | null }]
   'ui.tree': [{ windowId: string; maxDepth?: number; maxNodes?: number }, { root: UiNode; truncated: boolean }]
   'ui.find': [{ windowId?: string; name?: string; role?: string; limit?: number }, { elements: UiNode[] }]
-  'ui.act': [{ epoch: number; elementId: string; action: 'invoke' | 'toggle' | 'setValue' | 'select' | 'expand' | 'focus'; value?: string }, { ok: boolean; bounds: Rect }]
+  'ui.act': [{ epoch: number; elementId: string; action: 'invoke' | 'toggle' | 'setValue' | 'select' | 'expand' | 'focus'; value?: string }, { ok: boolean; bounds: Rect; how?: 'mouse' | 'pattern'; opened?: boolean }]
+  'ui.get': [{ elementId: string }, { element: UiNode | null }]
   'input.move': [{ epoch: number; x: number; y: number }, { ok: true }]
-  'input.click': [{ epoch: number; x: number; y: number; button?: 'left' | 'right' | 'middle'; count?: number; modifiers?: string[] }, { ok: true }]
+  'input.click': [{ epoch: number; x: number; y: number; button?: 'left' | 'right' | 'middle'; count?: number; modifiers?: string[]; windowId?: string }, { ok: true }]
   'input.drag': [{ epoch: number; from: { x: number; y: number }; to: { x: number; y: number } }, { ok: true }]
   'input.type': [{ epoch: number; text: string }, { typed: number }]
   'input.hotkey': [{ epoch: number; keys: string[] }, { ok: true }]
@@ -341,7 +349,7 @@ export interface HostMethods {
   'input.cursor': [Record<string, never>, { x: number; y: number }]
   'screen.capture': [{ windowId?: string; region?: Rect; maxWidth?: number; quality?: number }, { dataUrl: string; width: number; height: number; scale: number; origin: { x: number; y: number }; hash: string }]
   'screen.watch': [{ enabled: boolean; intervalMs?: number }, { enabled: boolean }]
-  'screen.ocr': [{ windowId?: string; region?: Rect; languages?: string[] }, { lines: { text: string; bounds: Rect; language: string }[] }]
+  'screen.ocr': [{ windowId?: string; region?: Rect; languages?: string[]; boxes?: boolean }, { lines: { text: string; bounds: Rect; language: string }[]; boxes?: { bounds: Rect; shade: number }[] }]
   'metrics.sample': [Record<string, never>, SystemSample]
 }
 
@@ -350,6 +358,8 @@ export type HostNotification =
   /** Real (non-injected) mouse or keyboard activity while the assistant holds input control. */
   | { method: 'event.userInput'; params: { kind: 'mouse' | 'keyboard' } }
   | { method: 'event.windowChanged'; params: { window: WindowInfo | null } }
+  /** 0..1, at most ten times a second while something plays, and one 0 when it stops. */
+  | { method: 'event.pcSound'; params: { level: number } }
   | { method: 'event.screenChanged'; params: { changedRatio: number; regions: Rect[] } }
 
 export interface HostClient {
@@ -438,6 +448,8 @@ export interface BusEvents {
   /** Audio levels 0..1, measured by the window that owns the microphone and mirrored to the notch. */
   level: { mic: number; out: number }
   settings: Settings
+  /** How loud the other programs of this PC play, 0..1. */
+  pcSound: { level: number }
   /** starting: the engines are being fetched or loaded; speech is understood once it is false. */
   session: { active: boolean; muted: boolean; starting: boolean }
   /** off: run from the source folder. ready: fetched, checked and waiting to be installed. */

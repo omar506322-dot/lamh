@@ -17,6 +17,7 @@ export const createsObject = (tool: string): boolean => Object.hasOwn(SLOTS, too
 
 /** Blender changes that blender.undo takes back. Nothing else has an undo tool. */
 export const undoCall = (tool: string): Call | null =>
+  tool === 'minecraft.build' || tool === 'minecraft.change' ? { tool: 'minecraft.undo', args: {} } :
   createsObject(tool) || ['blender.set_look', 'blender.transform', 'blender.lighting', 'blender.camera'].includes(tool) ? { tool: 'blender.undo', args: {} } : null
 
 const scaleSize = (size: unknown, by: unknown): unknown =>

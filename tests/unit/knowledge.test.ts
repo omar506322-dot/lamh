@@ -27,6 +27,10 @@ describe('knowledge', () => {
     expect(knowledgeFor('سجّل قيد يومية', null)).toContain('debit must equal')
     expect(knowledgeFor('صمم لي شعار', null)).toContain('focal point')
   })
+  it('knows a program from how its name was written down', () => {
+    for (const text of ['افتح Bully Board وسوي كابينت', 'ضيف رف ببليبارد', 'شغل polly bored']) expect(ids(text)).toEqual(['PolyBoard'])
+    for (const text of ['ضيف رف بالنص', 'اعمل باب للخزانة', 'شو رأيك بالموضوع هاد', 'بدي أكتب رسالة لأبوي']) expect(ids(text)).toEqual([])
+  })
   it('stays out of unrelated requests', () => {
     expect(knowledgeFor('شو الطقس اليوم؟', 'explorer — Downloads')).toBe('')
     expect(ids('رصيدي صفر والمبلغ ناقص')).toEqual([])

@@ -57,7 +57,7 @@ describe('risk', () => {
 describe('approvals', () => {
   it('states exactly what will happen and shows the code', () => {
     const { ask } = setup()
-    expect(ask(trash, { path: 'C:/Users/x/تقرير.docx' }).summary).toBe('سأنقل «C:/Users/x/تقرير.docx» إلى سلة المحذوفات. أوافق؟')
+    expect(ask(trash, { path: 'C:/Users/x/تقرير.docx' }).summary).toBe('سأنقل «C:/Users/x/تقرير.docx» إلى سلة المحذوفات. هل توافق؟')
     const p = ask(python, { code: 'import os\nos.remove("x")', purpose: 'تنظيف' })
     expect(p.summary).toContain('2 سطراً')
     expect(p.details.code).toContain('os.remove')

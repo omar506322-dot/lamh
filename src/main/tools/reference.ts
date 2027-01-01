@@ -117,7 +117,7 @@ export function createReferenceTools({ fetch: get = fetch, budgetMs = BUDGET_MS 
   async function lookUp(subject: string, want: string, signal: AbortSignal): Promise<ToolResult> {
     const arabic = /[\u0600-\u06ff]/.test(subject)
     const page = (await search(arabic ? 'ar' : 'en', subject, signal)) ?? (arabic ? null : await search('ar', subject, signal))
-    if (!page) return { ok: true, verified: true, summary: `ما لقيت مرجع عن ${subject}، فبعتمد على اللي بعرفه.`, data: 'Nothing was found. Build it from what you know.' }
+    if (!page) return { ok: true, verified: true, summary: `لم أجد مرجعاً عن ${subject}، فسأعتمد على ما أعرفه.`, data: 'Nothing was found. Build it from what you know.' }
 
     // Each part is a bonus: what is late or broken is left out.
     const late = <T>(work: Promise<T>, otherwise: T): Promise<T> => work.catch(() => otherwise)
@@ -143,7 +143,7 @@ export function createReferenceTools({ fetch: get = fetch, budgetMs = BUDGET_MS 
     const name = (/[\u0600-\u06ff]/.test(page.title) ? page.title : other) ?? page.title
     return {
       ok: true, verified: true, data, ...(image && { image }),
-      summary: `لقيت مرجع عن ${name}${sizes.length ? `: ${sizes.slice(0, 3).map((s) => `${s.ar} ${s.m < 1 ? `${Math.round(s.m * 100)} سم` : `${s.m} متر`}`).join('، ')}` : ''}.`
+      summary: `وجدت مرجعاً عن ${name}${sizes.length ? `: ${sizes.slice(0, 3).map((s) => `${s.ar} ${s.m < 1 ? `${Math.round(s.m * 100)} سم` : `${s.m} متر`}`).join('، ')}` : ''}.`
     }
   }
 
@@ -152,7 +152,7 @@ export function createReferenceTools({ fetch: get = fetch, budgetMs = BUDGET_MS 
       run: async ({ subject, want = '' }, ctx) => {
         // A model may pass the whole request; a name is never this long.
         const name = subject.replace(/\s+/g, ' ').trim().split(' ').slice(0, 8).join(' ').slice(0, 80)
-        if (words(name).length === 0) return failed('ما عرفت عن شو أدوّر.', 'empty subject')
+        if (words(name).length === 0) return failed('لم أعرف عمّ أبحث.', 'empty subject')
         const key = normalize(name)
         const before = known.get(key)
         if (before) return before
@@ -164,7 +164,7 @@ export function createReferenceTools({ fetch: get = fetch, budgetMs = BUDGET_MS 
           return result
         } catch (e) {
           if (ctx.signal.aborted) return failed('وقفت البحث.', 'cancelled')
-          return failed(`ما قدرت أوصل لمراجع عن ${name}، فبعتمد على اللي بعرفه.`, e instanceof Error ? e.message : String(e))
+          return failed(`لم أستطع الوصول إلى مراجع عن ${name}، فسأعتمد على ما أعرفه.`, e instanceof Error ? e.message : String(e))
         }
       }
     })

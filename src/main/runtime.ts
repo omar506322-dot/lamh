@@ -21,7 +21,7 @@ export function createRuntimeInstaller(dir: string, bus: Bus, hasNvidia: () => b
   const missing = (group: RuntimeGroup): Asset[] => needed(group).filter((a) => !current(a))
   const running = new Map<RuntimeGroup, Promise<void>>()
 
-  const partial = (a: Asset): string => join(dir, '.download', basename(new URL(a.url).pathname))
+  const partial = (a: Asset): string => join(dir, '.download', `${a.id}-${basename(new URL(a.url).pathname)}`)
 
   /** Continues a file that was cut off, so a weak connection never starts gigabytes over. */
   async function download(a: Asset, tmp: string): Promise<string> {
@@ -71,13 +71,13 @@ export function createRuntimeInstaller(dir: string, bus: Bus, hasNvidia: () => b
       try {
         got = await download(a, tmp)
       } catch (e) {
-        if (attempt === TRIES) throw new Error('انقطع التنزيل. تأكد من الإنترنت، وبكمّل من وين ما وقف.', { cause: e })
+        if (attempt === TRIES) throw new Error('انقطع التنزيل. تأكد من اتصال الإنترنت، وسأكمل من حيث توقف.', { cause: e })
         await new Promise((r) => setTimeout(r, 800 * attempt))
       }
     }
     if (got !== want) {
       await rm(tmp)
-      throw new Error(`بصمة الملف ${basename(tmp)} غير مطابقة، فما ركّبته.`)
+      throw new Error(`بصمة الملف ${basename(tmp)} غير مطابقة، فلم أثبّته.`)
     }
     if (a.extract) {
       bus.emit('runtimeInstall', { id: a.id, group: a.group, received: a.bytes, total: a.bytes, phase: 'extract' })
@@ -105,7 +105,7 @@ export function createRuntimeInstaller(dir: string, bus: Bus, hasNvidia: () => b
     // Archives need their own size again while they are unpacked, and the engines grow about threefold.
     const need = todo.reduce((n, a) => n + a.bytes * (a.extract ? 4 : 1) - (existsSync(partial(a)) ? statSync(partial(a)).size : 0), 0) + 500_000_000
     const { bavail, bsize } = await statfs(dir)
-    if (bavail * bsize < need) throw new Error(`المساحة ما بتكفي: لازم ${gb(need)} جيجا فاضية، والموجود ${gb(bavail * bsize)}.`)
+    if (bavail * bsize < need) throw new Error(`المساحة لا تكفي: المطلوب ${gb(need)} جيجا فارغة، والمتاح ${gb(bavail * bsize)}.`)
     const results = await Promise.allSettled(todo.map(install))
     const failed = results.find((r) => r.status === 'rejected')
     if (failed) throw failed.reason
