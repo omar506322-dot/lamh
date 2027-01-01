@@ -14,7 +14,7 @@ import { setTimeout as pause } from 'node:timers/promises'
 import { basename, dirname, extname, isAbsolute, join, normalize, resolve } from 'node:path'
 import type { Bus, HostClient, ToolContext, ToolResult, ToolSpec } from '@shared/contracts'
 import { type ToolArgs, type ToolName, implement } from '@shared/tool-catalog'
-import { alive } from '../common'
+import { alive, failure } from '../common'
 import { quote } from '../host/text'
 import { buildThing, THINGS_BUILT } from '@shared/blender/things'
 import type { ModelLibrary } from './blender-library'
@@ -464,6 +464,10 @@ const FURNITURE: Record<string, string> = { chair: 'كرسي', shelf: 'رف', be
 const PRIMITIVES: Record<string, string> = { cube: 'مكعب', sphere: 'كرة', cylinder: 'أسطوانة', cone: 'مخروط', torus: 'حلقة', plane: 'سطح', monkey: 'رأس القرد', text: 'النص' }
 const MATERIALS: Record<string, string> = { wood: 'خشب', metal: 'معدن', gold: 'ذهب', glass: 'زجاج', plastic: 'بلاستيك', marble: 'رخام', fabric: 'قماش', leather: 'جلد', concrete: 'خرسانة', emission: 'مضيء' }
 const LIGHTING: Record<string, string> = { sunset: 'غروب', day: 'نهار', night: 'ليل', studio: 'استوديو', dramatic: 'درامية', soft: 'ناعمة' }
+/** "tea glass" → كاسة شاي */
+const nameInArabic = (target: string): string | undefined => THINGS_BUILT[target.trim().toLowerCase().replace(/ /g, '_')]?.ar ?? FURNITURE[target.trim().toLowerCase()]
+/** The same for an object of the scene, which Blender may have numbered: "Tea Glass.001". */
+const thingInArabic = (name: unknown): string | undefined => (typeof name === 'string' ? nameInArabic(name.replace(/\.\d+$/, '')) : undefined)
 const TARGETS: Record<string, string> = { all: 'الكل', top: 'السطح', legs: 'الأرجل', accent: 'الجزء الثانوي', selected: 'المحدد', last: 'آخر مجسم' }
 
 const FAILURES: Record<string, string> = {
@@ -880,7 +884,7 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
     }),
 
     define('blender.make', async ({ thing, name, color, second, material, roughness, height_cm, size, location, imagined }, ctx) => {
-      const { ar, look } = THINGS_BUILT[thing]!
+      const { ar } = THINGS_BUILT[thing]!
       void connected(ctx).catch(() => undefined)
       // Like a designer: its pictures first, on the screen of the user, then the building.
       const looked = !imagined && !!options.pictures && (await options.pictures(name ?? ar, ctx).catch(() => false))
@@ -891,7 +895,7 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
       }
       const parts = buildThing(thing, { color, second, material }).map((p) => (roughness !== undefined && p.role === 'main' ? { ...p, roughness } : p))
       const factor = size === 'small' ? 0.6 : size === 'large' ? 1.7 : undefined
-      const data = await call('compose', { name: name ?? look, parts, ...(height_cm && { height: height_cm / 100 }), ...(!height_cm && factor && { factor }), ...(location && { location }) }, ctx, 120_000)
+      const data = await call('compose', { name: thing.split('_').map((w) => w[0]!.toUpperCase() + w.slice(1)).join(' '), parts, ...(height_cm && { height: height_cm / 100 }), ...(!height_cm && factor && { factor }), ...(location && { location }) }, ctx, 120_000)
       const seen = data.created as SeenGroup
       const right = seen.parts.length >= parts.length && (!height_cm || Math.abs((seen.size?.[2] ?? 0) - height_cm / 100) < height_cm / 2000)
       return done(right, `${looked ? `فتحت لك صور ${quote(name ?? ar)} في غوغل، ثم بنيت المجسم` : `بنيت ${quote(name ?? ar)}`} من ${seen.parts.length} قطعة.`, data)
@@ -915,7 +919,16 @@ export function createBlenderTools(options: BlenderOptions): BlenderTools {
     define('blender.set_look', async (args, ctx) => {
       const data = await call('set_look', args, ctx)
       const target = args.target.toLowerCase()
-      return done(lookMatches(args, data.changed), `${TARGETS[target] ?? FURNITURE[target] ?? PRIMITIVES[target] ?? args.target} ${target === 'legs' ? 'صارت' : 'صار'} ${lookWords(args) || 'بالملمس الجديد'}.`, data)
+      const whole = TARGETS[target] && target !== 'last' ? undefined : thingInArabic(data.of)
+      if (whole) return done(lookMatches(args, data.changed), `غيّرت ${quote(whole)}: ${lookWords(args) || 'ملمس جديد'}.`, data)
+      return done(lookMatches(args, data.changed), `${TARGETS[target] ?? nameInArabic(target) ?? PRIMITIVES[target] ?? args.target} ${target === 'legs' ? 'صارت' : 'صار'} ${lookWords(args) || 'بالملمس الجديد'}.`, data)
+    }),
+
+    define('blender.remove', async ({ target }, ctx) => {
+      // The whole scene is emptied by its own tool, which looks after unsaved work.
+      if (/^(?:all|everything|scene)$/i.test(target.trim())) return failure('هذه تحذف كل ما في المشهد. قل «مشروع جديد» لتبدأ من مشهد فارغ.', 'use blender.new for an empty scene')
+      const data = await call('remove', { target }, ctx)
+      return done(data.gone === true, `حذفت ${TARGETS[target.toLowerCase()] ?? quote(thingInArabic(data.removed[0]) ?? nameInArabic(target) ?? target)}. قل «تراجع» لأعيده.`, data)
     }),
 
     define('blender.transform', async (args, ctx) => {

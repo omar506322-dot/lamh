@@ -22,7 +22,7 @@ export const undoCall = (tool: string): Call | null =>
   tool === 'minecraft.build' || tool === 'minecraft.change' ? { tool: 'minecraft.undo', args: {} } :
   tool === 'polyboard.add' || tool === 'polyboard.remove' ? { tool: 'polyboard.undo', args: {} } :
   ['unreal.add', 'unreal.build', 'unreal.rebuild', 'unreal.change', 'unreal.remove', 'unreal.light', 'unreal.import'].includes(tool) ? { tool: 'unreal.undo', args: {} } :
-  createsObject(tool) || ['blender.set_look', 'blender.transform', 'blender.lighting', 'blender.camera'].includes(tool) ? { tool: 'blender.undo', args: {} } : null
+  createsObject(tool) || ['blender.set_look', 'blender.transform', 'blender.remove', 'blender.lighting', 'blender.camera'].includes(tool) ? { tool: 'blender.undo', args: {} } : null
 
 const scaleSize = (size: unknown, by: unknown): unknown =>
   Array.isArray(size) && typeof by === 'number' ? size.map((v) => Number((Number(v) * by).toFixed(4))) : null

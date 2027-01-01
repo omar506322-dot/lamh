@@ -48,7 +48,20 @@ describe('what was named is what is built', () => {
   it('is changed by its name afterwards', () => {
     expect(heard('خلي الصاروخ أزرق', undefined, 'rocket')).toEqual([['all', { color: '#1d4ed8' }]])
     expect(heard('كبر الكاسة', undefined, 'tea_glass')).toEqual([['all', { scale: 1.25 }]])
-    expect(heard('كبر السيارة', undefined, 'tea_glass')).toEqual(['delegate'])
+    // Another thing of the scene is meant by its name, not the one that was made last.
+    expect(heard('خلي الكاسة خضراء', undefined, 'rocket')).toEqual([['glass', { color: '#2e8b3d' }]])
+  })
+  it('is taken out at once, by its name, without touching a file', () => {
+    expect(heard('احذف الصاروخ', undefined, 'rocket')).toEqual([['blender.remove', { target: 'rocket' }]])
+    expect(heard('احذف الكاسة', undefined, 'tea_glass')).toEqual([['blender.remove', { target: 'tea glass' }]])
+    expect(heard('احذفه', undefined, 'rocket')).toEqual([['blender.remove', { target: 'last' }]])
+    for (const text of ['احذف كل شي', 'احذف الملف', 'احذف الأرجل']) expect(heard(text, undefined, 'rocket')).toEqual(['delegate'])
+    expect(undoCall('blender.remove')).toEqual({ tool: 'blender.undo', args: {} })
+  })
+  it('understands standard Arabic and English word order', () => {
+    expect(heard('ابنِ لي صاروخاً أحمر')).toEqual([make({ thing: 'rocket', color: '#c1121f' })])
+    expect(heard('make a red car')).toEqual([make({ thing: 'car', color: '#c1121f' })])
+    expect(heard('ابن عمي بده صاروخ')).toEqual(['delegate'])
   })
   it('a corrected word takes the wrong one back; a colour only paints', () => {
     expect(undoCall('blender.make')).toEqual({ tool: 'blender.undo', args: {} })

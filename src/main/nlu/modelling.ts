@@ -119,6 +119,13 @@ export function modelling(t: readonly Token[], from: number, end: number, lemma:
       if (material) { wish.material = material.value; i += material.len - 1; continue }
       if (L.COLOR_WORD.match(t, i, end)) continue
     }
+    // "make a big red car": in English the colour comes first.
+    if (!designed && !person && !thing && /[a-z]/.test(tok.n)) {
+      const color = L.COLORS.match(t, i, end)
+      const size = SIZE.match(t, i, end)
+      if (color) { wish.color = L.colorHex(color.value); i += color.len - 1; continue }
+      if (size) { wish.size = size.value; i += size.len - 1; continue }
+    }
     const number = parseNumber(t, i, end)
     if (number && person && number.value >= 3 && number.value <= 90) { traits.age = number.value; i += number.len - 1; continue }
     const who = PERSON.match(t, i, end)
@@ -134,6 +141,7 @@ export function modelling(t: readonly Token[], from: number, end: number, lemma:
     if (person || thing || Object.keys(traits).length || !(meant || (free && !BUILDINGS.test(designed) && BUILDS.test(t[from - 1]?.n ?? '')))) return null
     return [...earlier, { thing: designed, ...(wish.name ? named : {}), ...wish }].map((args) => ({ tool: 'blender.make' as const, args, lemma: 'make' as const, openEnded: true as const }))
   }
+  if (Object.keys(wish).length) return null
   // "اعمل لي رجلاً واقعياً" has one meaning even when no program is named.
   if (!meant && !(free && person && lifelike)) return null
   if (person) return [{ tool: 'blender.create_human', args: { ...person, ...traits }, lemma: 'make', openEnded: true }]

@@ -465,8 +465,8 @@ function setLook(c: Cur, x: Ctx, lemma: Lemma): Out {
     else {
       const kind = madeThing(c)
       if (kind) {
-        if (typeof x.object === 'string' && !sameThing(x.object, kind)) return null
-        target = 'all'
+        // Another thing that stands in the scene is meant by its name.
+        target = typeof x.object === 'string' && !sameThing(x.object, kind) ? kind.replaceAll('_', ' ') : 'all'
       }
     }
     // "سطح الطاولة", "أرجل الكرسي": the owner adds nothing.
@@ -497,10 +497,9 @@ function resize(c: Cur, x: Ctx, lemma: Lemma): Out {
   c.skip(L.SIZE_WORD, L.PREPOSITIONS)
   const part = c.take(L.PARTS)
   const kind = part ? null : madeThing(c)
-  if (kind && typeof x.object === 'string' && !sameThing(x.object, kind)) return null
   if (!part && !kind && !x.pronoun && c.t[c.i - 1] && !/(ها|ه)$/.test(c.t[c.i - 1]!.n)) return null
   const scale = lemma === 'double' ? 2 : lemma === 'halve' ? 0.5 : readFactor(c, lemma === 'grow')
-  return c.finish() ? [{ type: 'amend', target: part?.value ?? 'all', patch: { scale }, tool: 'blender.transform' }] : null
+  return c.finish() ? [{ type: 'amend', target: part?.value ?? (kind && typeof x.object === 'string' && !sameThing(x.object, kind) ? kind.replaceAll('_', ' ') : 'all'), patch: { scale }, tool: 'blender.transform' }] : null
 }
 
 function objectTarget(c: Cur, x: Ctx): string | null {
@@ -698,7 +697,17 @@ function handle(lemma: Lemma, c: Cur, x: Ctx): Out {
       const format = c.take(L.FORMATS)
       return format && c.finish() && scene(x) ? [act('export', 'blender.export', { format: format.value })] : null
     }
-    case 'delete': return trash(c)
+    case 'delete': {
+      const at = c.i
+      const file = trash(c)
+      if (file || !scene(x) || !x.env.hasTool('blender.remove')) return file
+      // "احذف الكاسة", "شيلها": the thing itself; of its parts the brain decides.
+      c.i = at
+      c.skip(L.TAIL)
+      const kind = madeThing(c)
+      if (!c.finish() || !(kind || x.pronoun)) return null
+      return [act('delete', 'blender.remove', { target: !kind ? 'last' : (typeof x.object === 'string' && sameThing(x.object, kind) ? x.object : kind).replaceAll('_', ' ') })]
+    }
     default: return null
   }
 }
@@ -718,6 +727,7 @@ interface Head {
   question: boolean
 }
 
+const BUILD = { lemma: 'make', pronoun: false, person: 'imperative' } as const
 function readHead(t: readonly Token[], from: number, end: number): Head {
   const h: Head = { i: from, lemma: null, pronoun: false, person: null, negated: false, correction: false, want: false, polite: false, question: false }
   for (;;) {
@@ -728,6 +738,8 @@ function readHead(t: readonly Token[], from: number, end: number): Head {
     if (replace) { h.correction = true; h.i += replace.len; continue }
     const verb = matchVerb(tok)
     if (verb && verb.lemma !== 'go') break
+    // "ابنِ لي صاروخاً": without its vowel the verb looks like "son".
+    if (tok.n === 'ابن' && h.i + 1 < end && (/^(?:لي|لنا)$/.test(t[h.i + 1]!.n) || DESIGNED.match(t, h.i + 1, end) || L.THINGS.match(t, h.i + 1, end))) break
     // "روح افتح", "go open": a light verb in front of the real one.
     if (verb?.lemma === 'go') {
       if (h.i + 1 < end && matchVerb(t[h.i + 1])) { h.i++; continue }
@@ -768,7 +780,7 @@ function readHead(t: readonly Token[], from: number, end: number): Head {
     if (L.QUESTION.match(t, h.i, end)) { h.question = true; return h }
     return h
   }
-  const verb = matchVerb(t[h.i])!
+  const verb = matchVerb(t[h.i]) ?? BUILD
   h.lemma = verb.lemma
   h.pronoun = verb.pronoun
   h.person = verb.person

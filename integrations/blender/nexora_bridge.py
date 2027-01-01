@@ -480,7 +480,13 @@ def resolve(target, whole=False):
             exact = [o for o in parts if o.get("nx_label") == name]
             if parts:
                 return exact or parts
-    named = [o for o in scene.objects if o.name.lower() == name] or [o for o in scene.objects if o.get("nx_group") and o.name.lower().split(".")[0] == name][-1:]
+    # "the glass" is the tea glass: the newest whole thing with that word in its name comes before any part called so.
+    words = set(re.split(r"[\s._]+", name))
+    grouped = model.groups(scene)
+    named = [o for o in grouped if o.name.lower() == name] or [o for o in grouped if words <= set(re.split(r"[\s._]+", o.name.lower()))][-1:]
+    named = named or [o for o in scene.objects if o.name.lower() == name] or [o for o in scene.objects if o.get("nx_group") and o.name.lower().split(".")[0] == name][-1:]
+    if not whole and named and all(o.get("nx_group") for o in named):
+        return painted(surfaces(named))
     if not named and last:
         named = [o for o in surfaces([last]) if o.get("nx_label", "").split(" ")[0] == name.rstrip("s") or o.get("nx_label") == name]
     if not named:
@@ -767,7 +773,12 @@ def op_set_look(args):
     found = view3d()
     if found:
         show_material(found[3])
-    return {"changed": [describe(bpy.data.objects[n]) for n in names]}
+    roots = set()
+    for obj in (bpy.data.objects[n] for n in names):
+        while obj.parent:
+            obj = obj.parent
+        roots.add(obj.name)
+    return {"changed": [describe(bpy.data.objects[n]) for n in names], "of": roots.pop() if len(roots) == 1 else None}
 
 
 @op
@@ -803,6 +814,20 @@ def op_transform(args):
     point_at_objects([m for n in names if n in bpy.data.objects for m in model.family(bpy.data.objects[n])])
     commit(f"Transform {args['target']}")
     return {"changed": [{"before": before[n], "after": describe_group(bpy.data.objects[n])} for n in names if n in bpy.data.objects]}
+
+
+@op
+def op_remove(args):
+    object_mode()
+    objects = resolve(args["target"], whole=True)
+    names = [o.name for o in objects]
+    for obj in [m for o in objects for m in model.family(o)]:
+        bpy.data.objects.remove(obj)
+    scene = bpy.context.scene
+    left = [o.name for o in model.groups(scene)]
+    scene["nx_last"] = left[-1] if left else ""
+    commit(f"Remove {args['target']}")
+    return {"removed": names, "left": left, "gone": not any(n in bpy.data.objects for n in names)}
 
 
 @op
