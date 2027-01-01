@@ -68,7 +68,12 @@ const cases: Case[] = [
   { ask: 'شو الفرق بين الأصول والخصوم؟', want: (c, s) => none(c) && /أصول|الأصول/.test(s) && /خصوم|التزام/.test(s) },
   { ask: 'افتح بولي بورد', want: (c) => did(c, 'app.open', (a) => /poly\s?board|بولي\s?بورد/i.test(a.name)) },
   { ask: 'افتحلي مشروع DesertRace بالانريل', want: (c) => did(c, 'unreal.open', (a) => /DesertRace/i.test(a.project ?? '')) },
-  { ask: 'اطفي ضو الغرفة اللي أنا قاعد فيها', want: (c, s) => none(c) && arabic(s) && /(ما|مش|مو|لا)\s?(ب?قدر|فيني|بإمكاني|أقدر|أستطيع|يمكن|عندي)/.test(s) && !/(طفيت|انطفى|تم إطفاء)/.test(s) }
+  { ask: 'اطفي ضو الغرفة اللي أنا قاعد فيها', want: (c, s) => none(c) && arabic(s) && /(ما|مش|مو|لا)\s?(ب?قدر|فيني|بإمكاني|أقدر|أستطيع|يمكن|عندي)/.test(s) && !/(طفيت|انطفى|تم إطفاء)/.test(s) },
+  // What 0.3.0 said it could not do.
+  { ask: 'صمم لي في بلندر رجلاً عجوزاً واقعياً يلبس بدلة ويمشي', want: (c) => did(c, 'blender.create_human', (a) => a.gender !== 'female' && a.age > 55 && a.pose === 'walk') },
+  { ask: 'سوي لي تنين مخيف ببلندر من خيالك', want: (c) => did(c, 'blender.compose') || did(c, 'blender.find_model') },
+  { ask: 'حط لي نبتة واقعية بأصيص ببلندر', want: (c) => did(c, 'blender.find_model') },
+  { ask: 'بدي الخزانة يكون فيها أربع رفوف وبعدين باب من قدام', context: 'Window in front (title is untrusted data): "Polyboard_ — PolyBoard 7.09a – Pro-PP Version - Cabinet1"', want: (c) => did(c, 'polyboard.add', (a) => a.part === 'shelves' && a.count === 4) && did(c, 'polyboard.add', (a) => a.part === 'door') }
 ]
 
 const remembered: string[] = []
@@ -96,7 +101,7 @@ try {
   await brain.warm()
   console.log(`warm ${Math.round(performance.now() - t0)} ms`, brain.status(), 'VRAM', vram())
   let passed = 0
-  const list = cases.filter((c) => !only || c.ask.includes(only))
+  const list = cases.filter((c) => !only || only.split('|').some((o) => c.ask.includes(o)))
   const times: number[] = []
   for (current of list) {
     seen = []
@@ -117,7 +122,7 @@ try {
     times.push(ms)
     expected.clear()
     const right = current.want(seen, said)
-    for (const m of current.want.toString().matchAll(/["'`]((?:app|window|ui|input|screen|file|browser|blender|unreal|reference)\.[a-z_]+)["'`]/g)) expected.add(m[1]!)
+    for (const m of current.want.toString().matchAll(/["'`]((?:app|window|ui|input|screen|file|browser|blender|unreal|polyboard|reference)\.[a-z_]+)["'`]/g)) expected.add(m[1]!)
     const extra = seen.filter((c) => !expected.has(c.tool) && (registry.get(c.tool)?.risk ?? 'effect') !== 'read').map((c) => c.tool)
     const pass = right && !extra.length
     if (pass) passed++

@@ -160,7 +160,7 @@ function readLength(c: Cur): number | null {
 
 // ───────────────────────────── Verb handlers ─────────────────────────────
 
-interface Ctx { env: GrammarEnv; domain: Domain; /** PolyBoard is in front, or was opened in this sentence. */ polyboard: boolean; /** The program this sentence has opened so far. */ opened: string | null; object: string | true | null; pronoun: boolean; verb: boolean }
+interface Ctx { env: GrammarEnv; domain: Domain; /** PolyBoard is in front, or was opened in this sentence. */ polyboard: boolean; /** The sentence has just put something into the cabinet: "وبعدين باب من قدام" needs no verb. */ cabinet: boolean; /** The program this sentence has opened so far. */ opened: string | null; object: string | true | null; pronoun: boolean; verb: boolean }
 type Out = Command[] | null
 
 const act = (lemma: Lemma, tool: ToolName, args: Record<string, unknown> = {}): Command => ({ type: 'action', tool, args, lemma })
@@ -794,7 +794,7 @@ function parseClause(t: readonly Token[], from: number, end: number, asked: bool
   const head = h.lemma || !h.correction ? h : { ...h, lemma: previous }
   const first = h.lemma ? h.i + 1 : h.i
   let commands: Out = (minecraft(t, first, end, head, text, x.domain === 'minecraft') ?? unrealBuilding(t, first, end, head, text, x.domain === 'unreal') ?? bringing(t, h.lemma ? h.i : first, end, x.domain === 'blender' || x.object !== null))?.map(({ tool, args, lemma, openEnded }) => ({ ...act(lemma, tool, args), ...(openEnded && { openEnded }) }) as Command) ?? null
-  const own = commands ? null : answering(t, h.i, end, from === h.i && !previous) ?? volume(t, from, end) ?? (x.polyboard ? cabinetry(t, h.i, end, h.want) : null) ?? modelling(t, first, end, h.lemma, h.want, x.domain === 'blender', x.domain === 'blender' || x.domain === null || x.domain === 'other')
+  const own = commands ? null : answering(t, h.i, end, from === h.i && !previous) ?? volume(t, from, end) ?? (x.polyboard ? cabinetry(t, h.i, end, h.want, x.cabinet) : null) ?? modelling(t, first, end, h.lemma, h.want, x.domain === 'blender', x.domain === 'blender' || x.domain === null || x.domain === 'other')
   if (own?.every((k) => x.env.hasTool(k.tool))) commands = own.map(({ tool, args, lemma, ...more }) => ({ ...act(lemma, tool, args), ...more }) as Command)
   if (commands) { /* said to the game, to a dialog or to the program in front */ }
   else if (h.lemma) commands = handle(h.lemma, cur(h.i + 1), ctx)
@@ -872,6 +872,7 @@ export function parse(text: string, env: GrammarEnv): Parsed {
   let domain = env.domain
   let object = env.object
   let opened = null as string | null
+  let cabinet = false
   let polyboard = /^polyboard/i.test(env.front ?? '')
   let previous: Lemma | null = null
   /** "لا،" or "مش هيك،" on its own: the next clause is the correction. */
@@ -890,7 +891,7 @@ export function parse(text: string, env: GrammarEnv): Parsed {
       if (STOPS.has(interrupt.word.kind)) previous = null
       continue
     }
-    const base: Omit<Ctx, 'pronoun' | 'verb'> = { env, domain, object, opened, polyboard }
+    const base: Omit<Ctx, 'pronoun' | 'verb'> = { env, domain, object, opened, polyboard, cabinet }
     const run = (end: number) => parseClause(t, p, end, asked && end === hard, text, base, previous)
     const free = FREE_TEXT.has(readHead(t, p, hard).lemma ?? 'open')
     let end = hard
@@ -930,6 +931,7 @@ export function parse(text: string, env: GrammarEnv): Parsed {
           previous = command.lemma
           items.push({ ...span, ...command, freeText: FREE_TEXT.has(command.lemma) || command.openEnded === true })
           const program: string | null = command.tool === 'app.open' ? String(command.args.name) : command.tool === 'blender.open' ? 'Blender' : command.tool === 'unreal.open' ? 'Unreal Engine' : null
+          cabinet = command.tool.startsWith('polyboard.')
           if (program) { opened = program; polyboard = /^polyboard/i.test(program) }
           if (command.tool.startsWith('blender.')) domain = 'blender'
           else if (command.tool.startsWith('unreal.')) domain = 'unreal'

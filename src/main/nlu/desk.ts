@@ -62,7 +62,7 @@ export function volume(t: readonly Token[], from: number, end: number): DeskComm
 const CABINET = /^(?:ل|ب)?(?:ال)?(?:كابينت|كابينه|كبينه|كابنت|كابنيت|كبينت|خزانه|خزنه|كبت|دولاب|cabinet)$/
 const FRESH = /^(?:جديد|جديده|نيو|واحد|واحده|ثاني|ثانيه|new|a|an)$/
 const PUT = /^(?:و|ف)?(?:سوي|سويلي|ساوي|اعمل|اعملي|اعمللي|انشي|انشئ|ابدا|افتح|افتحلي|فتح|ضيف|ضيفي|ضيفلي|اضف|زيد|زيدلي|حط|حطي|حطلي|حطلنا|حطو|ضع|ضعو|ضعوا|اضع|اضعو|اضعوا|ضعي|وزع|ركب|ركبي|ركبلي|قسم|بدي|ودي|اريد|ابي|ابغي|عايز|عاوز|خلي|add|put|create|make|open|new)$/
-const INSIDE = /^(?:و|ف|ب|من|في|لي|لنا|الي|علي|ال|هاي|هذه|هاد|جوا|جوات|جواتها|جواته|جواه|جواها|داخل|داخلها|داخله|بداخلها|بداخله|بقلبها|بقلبه|قلبها|فيها|فيه|بالداخل|منها|الداخل|بالخزانه|الخزانه|للخزانه|بالكابينت|الكابينت|للكابينت|لها|له|يكون|يكونو|تكون|inside|in|it|with|the|me)$/
+const INSIDE = /^(?:و|ف|ب|من|في|لي|لنا|الي|علي|ال|هاي|هذه|هاد|جوا|جوات|جواتها|جواته|جواه|جواها|داخل|داخلها|داخله|بداخلها|بداخله|بقلبها|بقلبه|قلبها|فيها|فيه|بالداخل|منها|الداخل|الواجهه|بالواجهه|قدام|لقدام|الامام|امام|كمان|بعدين|بعدها|وكمان|وبعدين|وبعدها|بالخزانه|الخزانه|للخزانه|بالكابينت|الكابينت|للكابينت|لها|له|يكون|يكونو|تكون|inside|in|it|with|the|me)$/
 type Part = ToolArgs<'polyboard.add'>['part']
 const PARTS = new Lexicon<[part: Part, count?: number]>([
   [['shelves'], 'رفوف|ارفف|أرفف|رفوفة|shelves'], [['shelves', 1], 'رف|shelf'], [['shelves', 2], 'رفين'],
@@ -71,37 +71,49 @@ const PARTS = new Lexicon<[part: Part, count?: number]>([
   [['drawers'], 'أدراج|ادراج|جوارير|دروج|drawers'], [['drawers', 1], 'درج|جارور|drawer'], [['drawers', 2], 'درجين|جارورين']
 ])
 
-/** "سوي كابينت جديد", "حط جواتها ثلاث رفوف". Every word has to be understood, as everywhere in the grammar. */
-export function cabinetry(t: readonly Token[], from: number, end: number, want: boolean): DeskCommand[] | null {
+/** "سوي كابينت جديد", "حط جواتها ثلاث رفوف وباب". Every word has to be understood, as everywhere in the grammar. `going`: the clause before put something in. */
+export function cabinetry(t: readonly Token[], from: number, end: number, want: boolean, going: boolean): DeskCommand[] | null {
   let i = from
-  let order = want
+  let verb: string | null = null
   let count: number | undefined
-  let part: [Part, number?] | null = null
-  let cabinet = false
+  let cabinet: 'one' | 'the' | null = null
   let fresh = false
+  const parts: { part: Part; count?: number }[] = []
+  const counted = (n: number): void => { const last = parts.at(-1); if (last && last.count === undefined && !PARTS.match(t, i + 1, end)) last.count = n; else count = n }
   for (; i < end; i++) {
     const tok = t[i]!
     if (tok.quoted) return null
     if (tok.punct) continue
-    if (!order && PUT.test(tok.n)) { order = true; if (/^(?:new)$/.test(tok.n)) fresh = true; continue }
-    const found = PARTS.match(t, i, end)
-    if (found) { if (part && part[0] !== found.value[0]) return null; part = found.value; i += found.len - 1; continue }
+    if (!verb && PUT.test(tok.n)) { verb = tok.n; if (tok.n === 'new') fresh = true; continue }
+    // "وبابين": the joining letter is no part of the name.
+    const bare = PARTS.match(t, i, end) ? t : /^و.{2,}/.test(tok.n) ? [...t.slice(0, i), { ...tok, n: tok.n.slice(1) }, ...t.slice(i + 1)] : t
+    const found = PARTS.match(bare, i, end)
+    if (found) {
+      const n = count ?? found.value[1]
+      if (parts.some((p) => p.part === found.value[0])) return null
+      parts.push({ part: found.value[0], ...(n !== undefined && { count: n }) })
+      count = undefined
+      i += found.len - 1
+      continue
+    }
     const number = parseNumber(t, i, end)
-    if (number && Number.isInteger(number.value) && number.value > 0 && number.value <= 20) { count ??= number.value; i += number.len - 1; continue }
+    if (number && Number.isInteger(number.value) && number.value > 0 && number.value <= 20) { i += number.len - 1; counted(number.value); continue }
     // "ثلاث الثلاث رفوف": a number said twice, the second time with its article.
-    if (/^ال/.test(tok.n) && parseNumber([{ ...tok, n: tok.n.slice(2) }], 0)) { count ??= parseNumber([{ ...tok, n: tok.n.slice(2) }], 0)!.value; continue }
-    if (CABINET.test(tok.n)) { cabinet = true; continue }
+    const again = /^ال/.test(tok.n) ? parseNumber([{ ...tok, n: tok.n.slice(2) }], 0) : null
+    if (again) { count ??= again.value; continue }
+    if (CABINET.test(tok.n)) { if (!/^[لب](?:ال)?[كخد]/.test(tok.n)) cabinet = /^ال/.test(tok.n) ? 'the' : 'one'; continue }
     if (FRESH.test(tok.n)) { fresh = true; continue }
     const model = L.MODEL_WORD.match(t, i, end)
     if (model) { i += model.len - 1; continue }
     if (INSIDE.test(tok.n) || PUT.test(tok.n) || L.TAIL.match(t, i, end) || L.PREPOSITIONS.match(t, i, end)) continue
     return null
   }
-  if (!order && !fresh) return null
-  const number = count ?? part?.[1]
-  if (part) return [{ tool: 'polyboard.add', args: { part: part[0], ...(number !== undefined && { count: number }) }, lemma: 'make' }]
-  // "افتح الخزانة" has no other meaning here either: there is no cabinet yet, or another one is wanted.
-  return cabinet && count === undefined ? [{ tool: 'polyboard.new', args: {}, lemma: 'make' }] : null
+  if (count !== undefined || (!verb && !want && !fresh && !(going && parts.length))) return null
+  // "افتح الخزانة" has no other meaning: there is none yet, or another one is wanted. "بدي الخزانة ..." goes on about the one that is there.
+  const makes = cabinet === 'one' || (cabinet === 'the' && (fresh || /افتح|فتح|open/.test(verb ?? '')))
+  const added: DeskCommand[] = parts.map((args) => ({ tool: 'polyboard.add', args, lemma: 'make' }))
+  const all: DeskCommand[] = makes ? [{ tool: 'polyboard.new', args: {}, lemma: 'make' }, ...added] : added
+  return all.length ? all : null
 }
 
 /** "سوي كابينت | ارتفاعه 275": the sizes go into the dialog that has just been opened. */

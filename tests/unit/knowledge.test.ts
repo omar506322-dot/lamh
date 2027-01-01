@@ -39,3 +39,7 @@ describe('knowledge', () => {
     for (const p of PROGRAMS) expect(knowledgeFor(p.names.split('|')[0]!, null).length).toBeLessThan(3800)
   })
 })
+
+it('ordinary words are no program', () => {
+  for (const text of ['بدي الخزانة يكون فيها أربع رفوف وبعدين باب من قدام', 'كان في عندي ملف']) expect(findPrograms(text, null).map((p) => p.id), text).toEqual([])
+})

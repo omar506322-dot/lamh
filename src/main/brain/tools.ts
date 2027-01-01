@@ -81,7 +81,7 @@ function topicsOf(text: string, context: string): typeof TOPICS {
   if ((named.length ? named : inFront).some((p) => p.id === 'Unreal Engine') && !named.some((p) => p.id === 'Blender')) topics = [unreal, ...topics.filter((t) => t !== unreal && !t.prefixes.includes('blender.'))]
   // Its own two tools stand beside the work by hand.
   const cabinets = TOPICS.find((t) => t.prefixes.includes('polyboard.'))!
-  if ((named.length ? named : inFront).some((p) => p.id === 'PolyBoard') && !topics.includes(cabinets)) topics = [cabinets, ...topics]
+  if ([...named, ...inFront].some((p) => p.id === 'PolyBoard') && !topics.includes(cabinets)) topics = [cabinets, ...topics]
   if (byHand) {
     if (!named.some((p) => TOOLED.has(p.id))) topics = topics.filter((t) => !t.prefixes.includes('blender.') && !t.prefixes.includes('unreal.'))
     if (!topics.includes(BY_HAND)) topics.push(BY_HAND)

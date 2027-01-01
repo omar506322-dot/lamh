@@ -44,6 +44,10 @@ it.each([
   [POLY, 'حط لي جواتها من داخلها ثلاث رفوف', ['polyboard.add {"part":"shelves","count":3}']],
   [POLY, 'ضيف رفين', ['polyboard.add {"part":"shelves","count":2}']],
   [POLY, 'ركب لها بابين', ['polyboard.add {"part":"door","count":2}']],
+  [POLY, 'بدي الخزانة يكون فيها أربع رفوف وبعدين باب من قدام', ['polyboard.add {"part":"shelves","count":4}', 'polyboard.add {"part":"door","count":1}']],
+  [POLY, 'حط ثلاث رفوف وبابين', ['polyboard.add {"part":"shelves","count":3}', 'polyboard.add {"part":"door","count":2}']],
+  [POLY, 'سوي كابينت فيه ثلاث رفوف وباب', ['polyboard.new {}', 'polyboard.add {"part":"shelves","count":3}', 'polyboard.add {"part":"door","count":1}']],
+  [POLY, 'حط بالخزانة رفوف أربعة', ['polyboard.add {"part":"shelves","count":4}']],
   [POLY, 'لا تحفظ', ['ui.answer {"answer":"dont_save"}']],
   [GAME, 'طير لمكان فاضي', ['minecraft.go {"to":"open"}']],
   [GAME, 'روح لمكان مفتوح', ['minecraft.go {"to":"open"}']],
@@ -64,16 +68,17 @@ it.each([
 
 it('opening, flying and cabinets start before the sentence is over', () => {
   expect(hear(CHROME, 'افتح بولي بورد لا سكره').at[0]).toBe(3)
-  for (const [app, text] of [[GAME, 'طير لمكان فاضي'], [POLY, 'حط جواتها الرفوف'], [POLY, 'سوي نيو كابينت']] as const) {
+  for (const [app, text] of [[GAME, 'طير لمكان فاضي'], [POLY, 'سوي نيو كابينت']] as const) {
     const { at, words } = hear(app, text)
     expect(at[0], text).toBeLessThanOrEqual(words)
   }
 })
 
-it('closing does not wait for the end when the words stay the same for a moment', () => {
+it.each(['سكر بولي بورد', 'حط جواتها الرفوف'])('«%s» does not wait for the end when the words stay the same for a moment', (text) => {
   let clock = 0
   const engine = createLiveIntentEngine({ now: () => clock, hasTool: (n) => n in catalog })
-  const closes = (): number => { const got = engine.onPartial('u', 'سكر بولي بورد'); return got.filter((k) => k.kind === 'action').length }
+  engine.setContext({ activeApp: POLY })
+  const closes = (): number => { const got = engine.onPartial('u', text); return got.filter((k) => k.kind === 'action').length }
   expect(closes()).toBe(0)
   clock += 260
   expect(closes()).toBe(1)

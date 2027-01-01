@@ -55,7 +55,7 @@ function domainOf(app: string | null): Domain {
 }
 
 /** Waiting for the end of the sentence is felt here; that the words stayed the same for a moment, or went on to something else, is enough. */
-const SWIFT: ReadonlySet<string> = new Set(['app.close', 'ui.answer', 'minecraft.build'])
+const SWIFT: ReadonlySet<string> = new Set(['app.close', 'ui.answer', 'minecraft.build', 'polyboard.add'])
 
 /** Relative changes (scale, move, rotate) cannot be applied twice, so they wait for the final text. */
 const mayStartEarly = (item: ActionItem | AmendItem, settled: boolean): boolean => {

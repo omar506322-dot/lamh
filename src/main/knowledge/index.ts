@@ -9,12 +9,14 @@ const SPOKEN = PROGRAMS.map((program) => ({
   said: new RegExp(` (?:و)?(?:بال|لل|ال|ب|ل|ع)?(?:${program.names.split('|').map((n) => plain(n).trim()).join('|')}) `)
 }))
 const BY_SOUND = PROGRAMS.map((p) => ({ name: p.id, aliases: p.names.split('|') }))
+/** "كان في", "يكون فيها" and "خزانة" sound like Canva and are ordinary words. */
+const ORDINARY = /(?:^| )(?:كان|كانت|كون|[اينت]كون|كم|(?:ال)?خزانه|(?:ال)?رفوف)(?: |$)/
 /** "Bully Board", "بليبارد": a name the recogniser wrote its own way. */
 function soundedProgram(said: string): Program | undefined {
   const words = said.trim().split(' ')
   for (let i = 0; i < words.length; i++) for (const n of [2, 1, 3]) {
     const heard = words.slice(i, i + n).join(' ')
-    if (i + n > words.length || heard.length < 5) continue
+    if (i + n > words.length || heard.length < 5 || ORDINARY.test(heard)) continue
     const match = bestName(heard, BY_SOUND)
     if (match?.sure && match.margin > 0.2) return PROGRAMS.find((p) => p.id === match.name)
   }
