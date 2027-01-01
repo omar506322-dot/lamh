@@ -248,7 +248,7 @@ export class VoicePipeline {
       if (v.ok && turn.overPc && end.rms < this.userLevel * FAR) this.seg.wasPc(end.rms)
       else if (v.ok && !this.isEcho(turn, v.text, end.rms)) text = v.text
     }
-    if (text && !turn.bargeIn && !turn.overPc) this.userLevel = this.userLevel ? this.userLevel * 0.8 + end.rms * 0.2 : end.rms
+    if (text && !turn.bargeIn && !turn.overPc) this.seg.userLevel = this.userLevel = this.userLevel ? this.userLevel * 0.8 + end.rms * 0.2 : end.rms
     let open = true
     const close = (words: string): void => {
       if (!open) return

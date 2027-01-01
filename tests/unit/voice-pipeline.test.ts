@@ -58,6 +58,20 @@ describe('Segmenter', () => {
       over(s, 200, level, true)
       expect(over(s, 7, 0.12, true)).toMatchObject([{ type: 'start' }])
     })
+    it.each([0, 3, 6, 12])('hears a sentence although a game makes a short sound %i windows into it', (at) => {
+      const s = new Segmenter()
+      s.userLevel = 0.06
+      // A real voice is not equally loud all the time: its quiet parts are what the floor used to learn.
+      const voice = [0.03, 0.05, 0.02, 0.07, 0.06, 0.02, 0.04, 0.08, 0.03, 0.06]
+      const events = Array.from({ length: 50 }, (_, i) => { if (i >= at && i < at + 9) s.setPcSound(0.2); return s.push(loud(voice[i % 10]!), true) }).flat()
+      expect(events).toMatchObject([{ type: 'start' }])
+      expect(s.turnMs).toBeGreaterThan(40 * WINDOW_MS)
+    })
+    it('hears the first sentence of all over the music of a game', () => {
+      const s = new Segmenter()
+      over(s, 60, 0.01, false)
+      expect([0.03, 0.05, 0.02, 0.07, 0.06, 0.04, 0.05, 0.08, 0.06, 0.06, 0.07, 0.06].flatMap((l) => over(s, 1, l, true))).toMatchObject([{ type: 'start' }])
+    })
     it('ends the sentence although the video goes on talking', () => {
       const s = new Segmenter()
       over(s, 200, 0.02, true)

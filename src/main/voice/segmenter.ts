@@ -45,6 +45,15 @@ const PC_TAIL_MS = 800
 const PC_LEARN_MS = 256
 /** Quieter than this, a voice over a playing PC is not taken for the user. */
 const NEAR = 0.006
+/**
+ * What leaks through is learnt from the microphone, and the user may be talking right then: a game that makes a sound
+ * as a sentence begins must not teach the floor the user's own voice. It never rises above this part of it.
+ */
+const LEAK_OF_USER = 0.25
+/** The same before the user has been heard for the first time, once the leak has been measured without a voice in it. */
+const LEAK_UNKNOWN = 0.012
+/** So much music or noise of a game, in windows without speech, measures the leak. A video that only talks never does. */
+const LEAK_WINDOWS = 8
 
 export type SegmentEvent =
   /** `bargeIn` when the assistant was audible. `onsetMsAgo` says how long ago the speech really began. */
@@ -77,6 +86,10 @@ export class Segmenter {
   private pcSince = 0
   /** Level at which their sound arrives in the microphone after echo removal. */
   private pcFloor = 0
+  /** Windows without speech since their sound began. */
+  private pcPlain = 0
+  /** How loud the user usually is, 0 while nobody knows. Set by the owner. */
+  userLevel = 0
   /** Set by the owner from the latest partial transcript. */
   openEnded = false
   /** Set by the owner when everything said so far has been transcribed; more speech clears it. */
@@ -124,16 +137,18 @@ export class Segmenter {
     if (pc) {
       this.pcFor -= WINDOW_MS
       this.pcSince += WINDOW_MS
-    } else this.pcSince = this.pcFloor = 0
+      if (!speech) this.pcPlain++
+    } else this.pcSince = this.pcFloor = this.pcPlain = 0
     if (this.speaking) return this.inTurn(window, level, speech && this.isUser(level, pc))
     // While something plays, the microphone also carries what is left of it. A person speaking over it is clearly louder
     // than that residue; the floors follow the residue.
     const overUs = !this.playing || level > Math.max(0.01, this.echoFloor * 2.5)
     const learning = pc && this.pcSince <= PC_LEARN_MS
-    const overPc = !pc || (!learning && level > Math.max(NEAR, this.pcFloor * 2.5))
+    const most = this.userLevel ? this.userLevel * LEAK_OF_USER : this.pcPlain >= LEAK_WINDOWS && speech ? LEAK_UNKNOWN : Infinity
+    const overPc = !pc || level > Math.max(NEAR, this.pcFloor * 2.5, learning ? most * 2.5 : 0)
     if (this.playing && !overUs) this.echoFloor += (level - this.echoFloor) * (level > this.echoFloor ? 0.3 : 0.05)
     // Falls slowly: a video pauses between its sentences and goes on just as loud.
-    else if (pc && !overPc) this.pcFloor += (level - this.pcFloor) * (level > this.pcFloor ? 0.3 : 0.005)
+    else if (pc && !overPc) this.pcFloor = level > this.pcFloor ? Math.max(this.pcFloor, Math.min(most, this.pcFloor + (level - this.pcFloor) * 0.3)) : this.pcFloor + (level - this.pcFloor) * 0.005
     this.pre.push(window)
     if (speech && overUs && overPc) {
       this.run++

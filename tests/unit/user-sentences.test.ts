@@ -59,7 +59,9 @@ it.each([
   [GAME, 'سوي single player', ['minecraft.world {"action":"open"}']],
   ['java — TLauncher 2.9391', 'ادخل عالم', ['minecraft.world {"action":"open"}']],
   [BLENDER, 'سوي لي مجسم إنسان واقعي', ['blender.create_human {}']],
-  [BLENDER, 'اعمل رجل واقعي', ['blender.create_human {"gender":"male"}']]
+  [BLENDER, 'اعمل رجل واقعي', ['blender.create_human {"gender":"male"}']],
+  [CHROME, 'اعمل لي رجلاً واقعياً', ['blender.create_human {"gender":"male"}']],
+  [CHROME, 'سوي لي امرأة واقعية', ['blender.create_human {"gender":"female"}']]
 ])('%s «%s»', (app, text, wanted) => {
   const { all, done } = hear(app, text)
   expect(done).toEqual(wanted)

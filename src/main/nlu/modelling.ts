@@ -35,6 +35,7 @@ const REAL = new Lexicon<string>([
   ['horse statue', 'حصان|تمثال حصان|horse'], ['wooden crate', 'صندوق خشب|صندوق|crate'], ['desk lamp', 'لمبة مكتب|desk lamp'], ['chandelier', 'ثريا|chandelier'], ['fire extinguisher', 'طفاية|طفاية حريق'],
   ['camera', 'كاميرا تصوير|كاميرا قديمة'], ['drill', 'دريل|مثقاب|drill'], ['pillow', 'مخدة|pillow'], ['bench', 'مقعد|بنش|bench'], ['nightstand', 'كومودينا|كومدينو|nightstand'], ['boots', 'حذاء|بوط|boots']
 ])
+const LIFELIKE = /^(?:واقعي[ها]?|حقيقي[ها]?|realistic|lifelike)$/
 const PLAIN = /^(?:لي|لنا|واحد|واحده|شي|اشي|ل|في|ب|من|مع|عنده|عندها|له|لها|ذو|ذات|لابس|لابسه|يلبس|و|,|a|an|the|me|with|in|of|عمره|عمرها|سنه|سنوات|سنين)$/
 
 /** `from` is the word after the verb. `inBlender`: Blender is in front; otherwise it, or a "مجسم", has to be said. `free`: no program in front has models of its own. */
@@ -44,6 +45,7 @@ export function modelling(t: readonly Token[], from: number, end: number, lemma:
   let person: Human | null = null
   let thing: string | null = null
   const traits: Human = {}
+  let lifelike = false
   for (let i = from; i < end; i++) {
     const tok = t[i]!
     if (tok.quoted) return null
@@ -56,13 +58,14 @@ export function modelling(t: readonly Token[], from: number, end: number, lemma:
     const who = PERSON.match(t, i, end)
     const trait = TRAIT.match(t, i, end)
     if (who && !person && !thing && who.len >= (trait?.len ?? 0)) { person = who.value; i += who.len - 1; continue }
-    if (trait) { Object.assign(traits, trait.value); i += trait.len - 1; continue }
+    if (trait) { lifelike ||= LIFELIKE.test(tok.n); Object.assign(traits, trait.value); i += trait.len - 1; continue }
     const real = REAL.match(t, i, end)
     if (real && !thing && !person) { thing = real.value; i += real.len - 1; continue }
     if (tok.punct || PLAIN.test(tok.n) || L.PREPOSITIONS.match(t, i, end) || L.TAIL.match(t, i, end)) continue
     return null
   }
-  if (!meant) return null
+  // "اعمل لي رجلاً واقعياً" has one meaning even when no program is named.
+  if (!meant && !(free && person && lifelike)) return null
   if (person) return [{ tool: 'blender.create_human', args: { ...person, ...traits }, lemma: 'make', openEnded: true }]
   // "طويلة" of a tree is nothing the library can do; then the brain decides.
   return thing && !Object.keys(traits).length ? [{ tool: 'blender.find_model', args: { query: thing }, lemma: 'make', openEnded: true }] : null
