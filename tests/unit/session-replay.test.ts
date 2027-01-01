@@ -81,6 +81,13 @@ describe('the session of 31 December, as it should have gone', () => {
     expect(await session().hear(line)).toMatchObject({ ran: wanted, asked: [] })
   })
 
+  it.each(['اضغط على Cancel', 'اكبس إلغاء', 'كبس كنسل'])('«%s» presses the button and stops nothing', async (line) => {
+    expect((await session().hear(line, { app: DIALOG })).ran).toEqual(['ui.act {"action":"invoke","label":"Cancel"}'])
+  })
+  it.each(['كنسل', 'وقف', 'اضغط وقف'])('«%s» still stops and presses nothing', async (line) => {
+    expect((await session().hear(line, { app: DIALOG })).ran).toEqual([])
+  })
+
   it.each(['دياك تحط الارتفاع 275 والعرض 90', 'حط الارتفاع 275 وحط العرض 90'])('«%s» is filled in at once, without the brain', async (line) => {
     expect(await session().hear(line, { app: DIALOG })).toMatchObject({ ran: ['ui.act {"action":"setValue","value":"275","label":"Height"}', 'ui.act {"action":"setValue","value":"90","label":"Width"}'], asked: [] })
   })

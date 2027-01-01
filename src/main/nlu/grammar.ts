@@ -796,6 +796,14 @@ function startsClause(t: readonly Token[], i: number, end: number): boolean {
 
 const STOPS: ReadonlySet<InterruptKind> = new Set(['stop', 'pause', 'cancel', 'takeover'])
 
+const PRESSES = /^(?:و|ف)?(?:كبس|اكبس|اكبسلي|تكبس|اضغط|اضغطلي|تضغط|انقر|تنقر|دوس|تدوس|press|click|hit)$/
+/** "اضغط على Cancel" names a button. Without "على" only the soft word is one: "اضغط... وقف!" still stops everything. */
+function namesButton(t: readonly Token[], i: number, kind: InterruptKind): boolean {
+  let k = i - 1
+  while (k >= 0 && /^(?:علي|ع|زر|الزر|كبسه|on|the|button)$/.test(t[k]!.n)) k--
+  return k >= 0 && PRESSES.test(t[k]!.n) && (k < i - 1 || kind === 'cancel')
+}
+
 /** Interrupt phrase at i, when what follows it leaves it an interrupt. Returns the index after it. */
 function readInterrupt(t: readonly Token[], i: number, end: number): { word: L.InterruptWord; next: number } | null {
   let at = i
@@ -845,7 +853,7 @@ export function parse(text: string, env: GrammarEnv): Parsed {
     const asked = t[hard]?.n === '?'
     const words = domain === 'minecraft' ? beforeBuild(t, p, hard) : hard
     const interrupt = t[p]!.quoted || (domain === 'minecraft' && finishesBuild(t, p, hard)) ? null : readInterrupt(t, p, words)
-    if (interrupt && !(asked && interrupt.next >= words) && (words === hard || STOPS.has(interrupt.word.kind))) {
+    if (interrupt && !namesButton(t, p, interrupt.word.kind) && !(asked && interrupt.next >= words) && (words === hard || STOPS.has(interrupt.word.kind))) {
       items.push({ type: 'interrupt', interrupt: interrupt.word.kind, instant: interrupt.word.instant, start: t[p]!.start, end: t[interrupt.next - 1]!.end, closed: interrupt.next < t.length })
       p = interrupt.next === words ? hard : interrupt.next
       if (STOPS.has(interrupt.word.kind)) previous = null

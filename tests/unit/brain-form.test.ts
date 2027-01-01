@@ -13,13 +13,19 @@ describe('a form filled without a model', () => {
     ['خلي العرض 120 والعمق 58 وكبس أوكي', [set('Width', '120'), set('Depth', '58'), press('OK')]],
     ['اجعل الارتفاع ٢٧٥ سم', [set('Height', '275 سم')]],
     ['اضغط على موافق', [press('OK')]],
-    ['اضغط على زر New Cabinet', [press('New Cabinet')]]
+    ['اضغط على زر New Cabinet', [press('New Cabinet')]],
+    ['اكبس إلغاء', [press('Cancel')]],
+    ['اضغط على إنشاء', [press('إنشاء')]],
+    ['سوي كابينت جديد', [press('New')]],
+    ['أنشئ خزانة جديدة ارتفاعها 241 وعرضها 83', [press('New'), set('Height', '241'), set('Width', '83')]]
   ])('%s', (text, moves) => expect(readForm(text, POLY)).toEqual(moves))
 
-  it.each(['زيد الارتفاع 10', 'لا تحط العرض 90', 'قديش العرض هلأ؟', 'حط الارتفاع', 'روح اعمل كابينت جديد وحط الارتفاع 275', 'حط الارتفاع 275 والعرض نفسه', 'حط العرض 90 لا 95', 'غير المادة', 'الارتفاع 275 والارتفاع 280'])('%s is left to the model', (text) => expect(readForm(text, POLY)).toBeNull())
+  it.each(['زيد الارتفاع 10', 'لا تحط العرض 90', 'قديش العرض هلأ؟', 'حط الارتفاع', 'روح اعمل كابينت جديد وحط الارتفاع 275', 'حط الارتفاع 275 والعرض نفسه', 'حط العرض 90 لا 95', 'غير المادة', 'الارتفاع 275 والارتفاع 280', 'احذف الخزانة', 'سوي خزانة مطبخ كبيرة'])('%s is left to the model', (text) => expect(readForm(text, POLY)).toBeNull())
   it('programs with tools of their own are left alone', () => {
     expect(readForm('خلي الارتفاع 2', 'Blender 5.3')).toBeNull()
     expect(readForm('خلي الارتفاع 2', null)).toBeNull()
+    expect(readForm('سوي كابينت جديد', 'Excel')).toBeNull()
+    expect(readForm('سوي كابينت جديد', 'PolyBoard_ — New Cabinet')).toBeNull()
   })
 })
 
