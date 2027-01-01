@@ -27,7 +27,7 @@ function rig(options: Partial<StandInOptions> & { world?: StandInWorld } = {}): 
   const clock = { ahead: 0 }
   bus.on('voice', (e: VoiceEvent) => { if (e.type === 'assistant_text') said.push(e.text) })
   const places: GamePlaces = { appData: join(dir, 'none'), home: join(dir, 'none'), launchOptions: async (pid) => (pid === 4242 ? { gameDir: dir, version: world.version } : {}) }
-  const { tools, dispose } = createMinecraftTools({ host: game.host, bus, places, now: () => Date.now() + clock.ahead, pace: { opening: 0, poll: 0, answer: 60, show: 0 } })
+  const { tools, dispose } = createMinecraftTools({ host: game.host, bus, places, now: () => Date.now() + clock.ahead, pace: { opening: 0, poll: 0, answer: 60, show: 0, back: 1 } })
   disposers.push(dispose)
   const tool = (name: string) => tools.find((t) => t.name === name)!
   return {
@@ -99,6 +99,18 @@ describe('building in a running game', () => {
     const r = rig({ onSent: (_c, n) => { if (n === 20) r.game.state.silent = 1 } })
     const result = await r.run('minecraft.build', { design: 'fountain' })
     expect(result).toMatchObject({ ok: true })
+    expect(kinds(standing(r.world))).toEqual(kinds([...cellsOf({ design: 'fountain' }).values()]))
+  }, 15_000)
+
+  it('the user clicks into another window again and again: the game comes back and the building is finished', async () => {
+    const r = rig({ onSent: (_c, n) => { if (n === 12 || n === 25 || n === 40) r.game.state.front = false } })
+    expect(await r.run('minecraft.build', { design: 'cottage' })).toMatchObject({ ok: true, verified: true })
+    expect(kinds(standing(r.world))).toEqual(kinds([...cellsOf({ design: 'cottage' }).values()]))
+    expect(r.world.public).toEqual([])
+  }, 15_000)
+  it('the game falls silent for several commands: it is looked after and the building is finished', async () => {
+    const r = rig({ onSent: (_c, n) => { if (n === 20) r.game.state.silent = 2 } })
+    expect(await r.run('minecraft.build', { design: 'fountain' })).toMatchObject({ ok: true })
     expect(kinds(standing(r.world))).toEqual(kinds([...cellsOf({ design: 'fountain' }).values()]))
   }, 15_000)
 

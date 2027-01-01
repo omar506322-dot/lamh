@@ -100,6 +100,7 @@ function Voice() {
           {(Object.keys(t.voices) as VoiceProviderId[]).map((p) => <option key={p} value={p} disabled={s.freeOnly && p === 'openai-realtime'}>{t.voices[p]}</option>)}
         </select>
       </Row>
+      <p className="hint">{t.stopHint}</p>
       {missing && <p className="hint bad">{t.keyMissing}</p>}
       {v.provider === 'gemini-live' && <p className="hint">{t.geminiFreeNote}</p>}
       {v.provider === 'local' && <Runtime />}

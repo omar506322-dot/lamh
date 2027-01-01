@@ -11,8 +11,8 @@ const ar = {
   metrics: { 'voice.first_partial_ms': 'أول نص مسموع', 'voice.stt_ms': 'التعرف على الكلام', 'voice.barge_in_ms': 'التوقف عند المقاطعة', 'voice.reply_start_ms': 'بدء الرد الصوتي', 'intent.ms': 'فهم الأمر', 'action.start_ms': 'بدء التنفيذ', 'action.duration_ms': 'مدة التنفيذ', 'brain.first_token_ms': 'أول رد من النموذج', 'action.ok': 'إجراءات ناجحة', 'action.fail': 'إجراءات فاشلة' } satisfies Record<MetricName, string>,
   start: 'اسمعني', hearing: 'أسمعك. قل ما تريد، وسأبدأ وأنت تتكلم.', asleep: 'لا أسمعك الآن. اضغط «اسمعني».', warming: 'لحظة، أجهّز السمع',
   fetching: { hearing: 'أنزّل محرك السمع، مرة واحدة فقط', speech: 'أنزّل صوت الردود', brain: 'أنزّل نموذج الذكاء، وأنا أسمعك' },
-  mute: 'كتم الميكروفون', muted: 'الميكروفون مكتوم', unmute: 'شغّل الميكروفون', stop: 'إيقاف', takeover: 'خذ التحكم', resume: 'أكمل', newSession: 'جلسة جديدة',
-  stopHint: 'Ctrl + Alt + Space يوقف كل شيء من أي مكان',
+  mute: 'كتم الميكروفون', muted: 'الميكروفون مكتوم', unmute: 'شغّل الميكروفون', resume: 'أكمل', newSession: 'جلسة جديدة',
+  stopHint: 'للإيقاف قل «وقف»، أو اضغط Ctrl + Alt + Space من أي مكان.',
   type: 'اكتب أمراً، أو تكلّم مباشرة', send: 'إرسال',
  
   screen: 'الشاشة', screenOff: 'الرؤية متوقفة. شغّلها من الإعدادات.', screenWait: 'تظهر الشاشة هنا عند بدء الجلسة.', tasksTitle: 'المهام', noTasks: 'لا مهام بعد. أول أمر تقوله يظهر هنا خطوة بخطوة.', log: 'سجل الإجراءات', noLog: 'كل إجراء يُسجل هنا بوقته ونتيجته.', verified: 'تم التحقق',
@@ -47,8 +47,8 @@ const en: Dict = {
   metrics: { 'voice.first_partial_ms': 'First words heard', 'voice.stt_ms': 'Speech recognition', 'voice.barge_in_ms': 'Stop on interruption', 'voice.reply_start_ms': 'Spoken reply starts', 'intent.ms': 'Understanding', 'action.start_ms': 'Action starts', 'action.duration_ms': 'Action duration', 'brain.first_token_ms': 'Model first reply', 'action.ok': 'Actions succeeded', 'action.fail': 'Actions failed' },
   start: 'Listen', hearing: 'I hear you. Say what you want; I start while you talk.', asleep: 'Not listening. Press “Listen”.', warming: 'One moment, getting ready to listen',
   fetching: { hearing: 'Getting the hearing, just this once', speech: 'Getting the reply voice', brain: 'Getting the mind; I can already hear you' },
-  mute: 'Mute microphone', muted: 'Muted', unmute: 'Unmute microphone', stop: 'Stop', takeover: 'Take control', resume: 'Continue', newSession: 'New session',
-  stopHint: 'Ctrl + Alt + Space stops everything, anywhere',
+  mute: 'Mute microphone', muted: 'Muted', unmute: 'Unmute microphone', resume: 'Continue', newSession: 'New session',
+  stopHint: 'To stop, say "stop" or press Ctrl + Alt + Space anywhere.',
   type: 'Type a command, or just talk', send: 'Send',
  
   screen: 'Screen', screenOff: 'Vision is off. Turn it on in Settings.', screenWait: 'Your screen appears here when a session starts.', tasksTitle: 'Tasks', noTasks: 'No tasks yet. Your first command shows up here step by step.', log: 'Action log', noLog: 'Every action is recorded here with its time and result.', verified: 'Verified',

@@ -398,7 +398,7 @@ export function createWindowsTools({ host, bus, ownPid = process.pid, roots, qui
       if (ctx.signal.aborted) return failure('توقفت عن التنفيذ.', 'aborted')
       const quit = /^blender/i.test(w.processName) ? await quitBlender?.(w.pid, ctx) : null
       const r = quit ? { closed: quit.ok } : await host.call('windows.close', { epoch: ctx.epoch, windowId: w.windowId }, { signal: ctx.signal }).catch((e: unknown) => { if (ctx.signal.aborted) throw e; return { closed: false } })
-      if (!r.closed) left.push(w.title)
+      if (!r.closed && !(!('blockedBy' in r && r.blockedBy) && (await goneWithin(w, 3000, ctx)))) left.push(w.title)
     }
     return left.length ? { ...failure(`أغلقت ${open.length - left.length}، وبقي ما يسأل قبل الإغلاق: ${left.slice(0, 4).map((t) => quote(t)).join('، ')}.`, 'blocked'), verified: true } : done('أغلقت كل النوافذ.', true)
   }
@@ -452,7 +452,8 @@ export function createWindowsTools({ host, bus, ownPid = process.pid, roots, qui
         // Where its close button is.
         if (!w.minimized) await glide(w.bounds.x + w.bounds.width - 24, w.bounds.y + 16, ctx)
         const r = (await host.call('windows.close', { epoch: ctx.epoch, windowId: w.windowId }, { signal: ctx.signal })) as { closed: boolean; blockedBy?: string; open?: boolean }
-        if (r.closed) {
+        // A game saves its world before it goes, which takes longer than the host waits.
+        if (r.closed || (!r.blockedBy && !r.open && (await goneWithin(w, 12_000, ctx)))) {
           closed++
           continue
         }
@@ -464,6 +465,11 @@ export function createWindowsTools({ host, bus, ownPid = process.pid, roots, qui
       return done(`أغلقت ${quote(label)}${closed > 1 ? ` (${closed} نوافذ)` : ''}.`, true, { closed })
     })
   })
+
+  async function goneWithin(w: SeenWindow, ms: number, ctx: ToolContext): Promise<boolean> {
+    for (const until = Date.now() + ms; Date.now() < until && !ctx.signal.aborted; await pause(300, ctx.signal)) if (!(await list()).some((k) => k.windowId === w.windowId)) return true
+    return false
+  }
 
   async function tabsOf(windows: SeenWindow[], signal: AbortSignal): Promise<number> {
     let tabs = 0

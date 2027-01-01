@@ -35,9 +35,7 @@ body.notch canvas { position: fixed; inset: 0; width: 100%; height: 100%; pointe
 .content button:hover { background: #223145; }
 .content button.icon { width: 36px; }
 .content button.yes { background: var(--blue); } .content button.yes:hover { background: #6ea2ff; }
-.content button.stop { background: var(--stop); color: #fff; } .content button.stop:hover { background: #ff6550; }
-.work button.stop { width: 28px; min-height: 28px; } .work button.stop svg { width: 12px; }
-.buttons { display: flex; align-items: center; gap: 8px; margin-top: 14px; } .buttons .stop { margin-inline-start: auto; }
+.buttons { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
 .asking small { color: var(--ask); } .asking h2 { font-size: 17px; }
 .asking dl { margin-top: 8px; max-height: 150px; overflow: auto; scrollbar-width: thin; scrollbar-color: #2b3b4f transparent; font-size: 13px; } .asking dl div { display: flex; gap: 10px; } .asking dt { color: var(--faint); flex: none; }
 .asking .left { display: block; margin-top: 6px; color: var(--faint); }

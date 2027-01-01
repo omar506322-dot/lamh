@@ -7,7 +7,7 @@ namespace Nexora.Host;
 /// <summary>Mouse and keyboard injection. Every sub-step goes through the ticket, and everything held is tracked for release.</summary>
 sealed unsafe class InputInjector
 {
-    /// <summary>Marks our events ("NXSD") so the takeover hook can tell them from the user's.</summary>
+    /// <summary>Marks our events ("NXSD") so the hook can tell them from the user's.</summary>
     public const nuint Tag = 0x4E585344;
 
     /// <summary>
@@ -18,6 +18,9 @@ sealed unsafe class InputInjector
 
     readonly HashSet<KeyMap.Key> _heldKeys = [];
     readonly HashSet<string> _heldButtons = [];
+
+    /// <summary>What the user is doing right now; our input waits for a gap in it.</summary>
+    public UserHand Hand { get; } = new(IsDown);
 
     /// <summary>Called by the gate, inside its input lock.</summary>
     public void ReleaseHeld()
@@ -93,6 +96,7 @@ sealed unsafe class InputInjector
     {
         var v = VirtualScreen;
         if (x < v.X || y < v.Y || x >= v.Right || y >= v.Bottom) throw new RpcException(ErrorCode.InvalidParams, $"({x}, {y}) is outside the desktop");
+        Hand.Yield(ticket, mouse: true);
         GetCursorPos(out var from);
         double distance = Math.Sqrt(Math.Pow(x - from.X, 2) + Math.Pow(y - from.Y, 2));
         if (distance >= 1)
@@ -122,7 +126,9 @@ sealed unsafe class InputInjector
         {
             GetCursorPos(out var p);
             if (Math.Abs(p.X - x) <= 1 && Math.Abs(p.Y - y) <= 1) return;
-            if (i == 10) throw new RpcException(ErrorCode.Failed, $"the cursor is at ({p.X}, {p.Y}) instead of ({x}, {y}); the user or another program is moving it");
+            if (i == 160) throw new RpcException(ErrorCode.Failed, $"the cursor is at ({p.X}, {p.Y}) instead of ({x}, {y}); the user or another program is moving it");
+            // The user has pushed the mouse meanwhile: put back, not given up.
+            if (i % 8 == 7) ticket.Inject(() => SendMove(x, y));
             ticket.Sleep(5);
         }
     }
@@ -146,6 +152,7 @@ sealed unsafe class InputInjector
             {
                 // Again right before the button goes down: the notch may have grown under the mouse meanwhile.
                 GuardAt(x, y);
+                ticket.Inject(() => SendMove(x, y));
                 HoldButton(ticket, button, () => ticket.Sleep(FrameMs));
                 if (i + 1 < count) ticket.Sleep(40);
             }
@@ -178,6 +185,7 @@ sealed unsafe class InputInjector
     {
         var keys = names.Select(KeyMap.Resolve).Distinct().ToArray();
         if (KeyMap.IsReserved(keys)) throw new RpcException(ErrorCode.InvalidParams, "this shortcut belongs to NEXORA itself");
+        Hand.Yield(ticket, mouse: false);
         GuardForeground();
         WaitForUserModifiers(ticket);
         // Modifiers go down first whatever order they were given in.
@@ -195,6 +203,7 @@ sealed unsafe class InputInjector
     /// <param name="fast">Large bursts, for a program known to keep up with them: the chat of a game.</param>
     public int Type(Gate.Ticket ticket, string text, bool fast = false)
     {
+        Hand.Yield(ticket, mouse: false);
         var target = GuardForeground();
         WaitForUserModifiers(ticket);
         var typed = 0;
@@ -261,11 +270,17 @@ sealed unsafe class InputInjector
     }
 
     /// <summary>A Ctrl the user is still holding would turn our text into shortcuts.</summary>
-    static void WaitForUserModifiers(Gate.Ticket ticket)
+    void WaitForUserModifiers(Gate.Ticket ticket)
     {
         for (var waited = 0; IsDown(0x11) || IsDown(0x12) || IsDown(0x5B) || IsDown(0x5C); waited += 20)
         {
-            if (waited >= 1500) throw new RpcException(ErrorCode.Failed, "the user is holding a modifier key");
+            // Running in a game keeps Ctrl down for minutes. It is let go for this one moment instead of giving the work up.
+            if (waited >= 1500)
+            {
+                foreach (var name in (string[])["ctrl", "alt", "win"]) if (KeyMap.Resolve(name) is var key && IsDown(key.Vk)) ticket.Inject(() => SendKey(key, false));
+                ticket.Sleep(20);
+                return;
+            }
             ticket.Sleep(20);
         }
     }

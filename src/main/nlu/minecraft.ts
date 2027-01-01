@@ -7,6 +7,7 @@ import { MATERIAL_WORDS } from '../minecraft/blocks'
 import * as L from './lexicon'
 import { Lexicon, type Lemma } from './lexicon'
 import { parseNumber, type Token } from './normalize'
+import { PEACEFUL } from './reword'
 
 export interface MinecraftCommand { tool: 'minecraft.build' | 'minecraft.change' | 'minecraft.undo' | 'minecraft.command' | 'minecraft.world' | 'minecraft.play' | 'minecraft.go'; args: Record<string, unknown>; lemma: Lemma; openEnded?: boolean }
 
@@ -41,6 +42,8 @@ const DESIGN = new Lexicon<Design>([
   ['pagoda', 'معبد|معبد ياباني|باغودا|بيت ياباني|pagoda|japanese temple'], ['mosque', 'مسجد|مسجدا|جامع|mosque'], ['lighthouse', 'منارة|فنار|lighthouse'], ['ship', 'سفينة|مركب|قارب|ship|boat'],
   ['garden', 'حديقة|جنينة|garden'], ['pool', 'مسبح|مسبحا|بركة|بركة سباحة|حمام سباحة|pool|swimming pool'], ['farm', 'مزرعة|farm'], ['fountain', 'نافورة|fountain'], ['statue', 'تمثال|تمثالا|statue'], ['wall', 'سور|سورا|wall']
 ])
+/** The houses of the game's own villages. */
+const VILLAGE = new Lexicon<true>([[true, ['نفس', 'مثل', 'زي', 'متل', 'شبه', 'like', ''].flatMap((l) => ['بيوت القرويين', 'بيت القرويين', 'بيوت القرية', 'بيوت القروي', 'القرويين', 'القرية', 'قروي', 'villagers', 'villager', 'village'].map((h) => `${l} ${h}`.trim())).join('|')]])
 type Art = 'heart' | 'star' | 'creeper' | 'sword' | 'diamond' | 'smile' | 'flower' | 'cat'
 const ART = new Lexicon<Art>([['heart', 'قلب|heart'], ['star', 'نجمة|star'], ['creeper', 'كريبر|creeper'], ['sword', 'سيف|sword'], ['diamond', 'الماسة|ماسة|diamond'], ['smile', 'سمايل|وجه مبتسم|ابتسامة|smile'], ['flower', 'وردة|زهرة|flower'], ['cat', 'بسة|قطة|cat']])
 const PIXELS = new Lexicon<true>([[true, 'رسمة|بكسل ارت|بيكسل ارت|بكسل|رسمة بكسل|pixel art']])
@@ -151,7 +154,7 @@ export function minecraft(t: readonly Token[], from: number, end: number, head: 
     }
   }
 
-  return world(w, head, verb, own) ?? play(w, head, verb, named, inGame, own) ?? sky(w, head, own) ?? going(w, head, verb, own) ?? goOn(w, own) ?? take(w, head) ?? change(w, head, own, t, from) ?? build(w, head, verb)
+  return world(w, head, verb, own) ?? play(w, head, verb, named, inGame, own) ?? rules(w, head) ?? sky(w, head, own) ?? going(w, head, verb, own) ?? goOn(w, own) ?? take(w, head) ?? change(w, head, own, t, from) ?? build(w, head, verb)
 }
 
 const UNREAL: Partial<Record<MinecraftCommand['tool'], [tool: 'unreal.build' | 'unreal.rebuild' | 'unreal.undo', allowed: RegExp]>> = {
@@ -273,6 +276,8 @@ function world(w: Words, head: MinecraftHead, verb: string, own: Own): Minecraft
     if (WITH.test(w.at!.n)) { w.i++; continue }
     if (WITHOUT.test(w.at!.n) && CHEATS.match(w.t, w.i + 1)) { w.i++; w.take(CHEATS); args.cheats = false; continue }
     if (w.take(CHEATS)) { args.cheats = true; continue }
+    if (w.at!.n === PEACEFUL) { w.i++; args.monsters = false; fresh = true; continue }
+    if (/^و?(?:يكون|تكون|بكون|خليه|خليها|يعني|مفتوح)$/.test(w.at!.n)) { w.i++; continue }
     const named = w.take(L.NAMED_WORD)
     // "افتح عالم القلعة": right after the word, the rest is its name.
     if (seen && (named || (!fresh && !last && w.i === from))) { const name = w.rest(); if (!name || name.length > 32) return back(); args.name = name; continue }
@@ -292,6 +297,26 @@ function play(w: Words, head: MinecraftHead, verb: string, named: boolean, inGam
   if (w.take(ENTER) || (entering && w.take(THIS_GAME))) { w.take(THIS_GAME); meant = true }
   if (meant && w.done && (entering || !head.lemma || head.lemma === 'press' || head.lemma === 'make')) return [{ tool: 'minecraft.play', args: {}, lemma: head.lemma ?? 'play' }]
   if (/^(العب|play)$/.test(verb) && w.done) return [{ tool: 'minecraft.play', args: {}, lemma: 'play', openEnded: true }]
+  w.i = start
+  return null
+}
+
+const FILLS = /^و?(?:يكون|تكون|بكون|خليه|خليها|العالم|عالم)$/
+/** "وبدون وحوش ويكون سرفايفل": the rules of the world that is open. */
+function rules(w: Words, head: MinecraftHead): MinecraftCommand[] | null {
+  const start = w.i
+  const out: MinecraftCommand[] = []
+  const add = (command: string, purpose: string): void => { out.push({ tool: 'minecraft.command', args: { command, purpose }, lemma: head.lemma ?? 'set' }) }
+  let peaceful = false
+  while (!w.done) {
+    if (w.at!.n === PEACEFUL) { w.i++; peaceful = true; add('difficulty peaceful', 'جعلت العالم بلا وحوش'); continue }
+    if (FILLS.test(w.at!.n)) { w.i++; continue }
+    if (w.take(MODE_WORD)) continue
+    const mode = w.take(MODES)
+    if (!mode || mode.value === 'hardcore') { w.i = start; return null }
+    add(`gamemode ${mode.value}`, mode.value === 'creative' ? 'حوّلتك إلى النمط الإبداعي' : 'حوّلتك إلى نمط النجاة')
+  }
+  if (peaceful) return out
   w.i = start
   return null
 }
@@ -465,6 +490,7 @@ function build(w: Words, head: MinecraftHead, verb: string): MinecraftCommand[] 
     // "ارسم كريبر" needs no "pixel art": what is drawn here can only be a picture.
     const drawn = !args.design && DRAW.test(verb) ? w.take(ART) : null
     if (drawn) { args.design = 'pixel_art'; args.art = drawn.value; continue }
+    if (args.design && w.take(VILLAGE)) { args.design = 'cottage'; continue }
     const design = w.take(DESIGN)
     if (design) { if (args.design) return null; args.design = design.value; continue }
     if (!args.design && w.take(L.SHAPES)) return null

@@ -42,7 +42,7 @@ function setup(options: { brain?: BrainPort['run']; provider?: 'local' | 'gemini
   const host = { connected: true, call: vi.fn(async () => ({})), onNotification: (fn: (n: HostNotification) => void) => { notify.push(fn); return () => {} } }
   const policy = createPolicyEngine({ store: store.audit, now })
   let conversation!: ReturnType<typeof createConversation>
-  const orchestrator = createOrchestrator({ registry, policy, host: host as never, bus, store, now, onEpoch: () => conversation.halted() })
+  const orchestrator = createOrchestrator({ registry, policy, host: host as never, bus, store, now, onEpoch: () => conversation.halted(), goesOn: (id) => conversation.goesOn(id) })
   const machine = createStateMachine({ bus, now })
   const said: string[] = []
   const speaker = { say: vi.fn(async (t: string | AsyncIterable<string>) => { if (typeof t === 'string') said.push(t); else { let all = ''; for await (const d of t) all += d; said.push(all) } }), stop: vi.fn() }
@@ -239,6 +239,20 @@ describe('conversation', () => {
     await tick(50)
     expect(seen).toHaveLength(2)
     expect(t.said.at(-1)).toMatch(/لا يوجد شيء متوقف/)
+  })
+  it('"ليش وقفت كمل" after an answer that left something open takes the same request up again', async () => {
+    const seen: string[] = []
+    const t = setup({ brain: async ({ text, runTool }) => { seen.push(text); await runTool('app.open', { name: 'X' }) } })
+    await t.speak('جهزلي عرض من خمس شرائح')
+    await tick(50)
+    await t.speak('ليش وقفت كمل')
+    await tick(50)
+    expect(seen).toEqual(['جهزلي عرض من خمس شرائح', expect.stringMatching(/^\(بدأ تنفيذه: .+\) جهزلي عرض من خمس شرائح$/)])
+    await t.speak('وقف')
+    await tick(50)
+    await t.speak('ليش وقفت كمل')
+    await tick(50)
+    expect(seen).toHaveLength(2)
   })
   it('tells the brain what the last steps did', async () => {
     const t = setup()

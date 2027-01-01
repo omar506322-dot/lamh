@@ -11,6 +11,7 @@ import { answering, cabinetry, volume, endsInAnswer, isSize } from './desk'
 import { beforeBuild, bringing, finishesBuild, minecraft, startsBringing, unrealBuilding } from './minecraft'
 import { modelling } from './modelling'
 import { nounForms, normalize, parseNumber, tokenize, type Token } from './normalize'
+import { reword } from './reword'
 import { bestName, soundsLike, type NameCandidate } from './sounds'
 
 export type Domain = 'blender' | 'unreal' | 'minecraft' | 'design' | 'other' | null
@@ -562,9 +563,12 @@ function search(c: Cur): Out {
     c.i = k
     if (place() && c.i >= to) { to = k; break }
   }
+  // "ابحث عن كوب شاي أصممه": what it is for is not what is looked for.
+  while (to > from + 1 && /^(?:عشان|علشان|حتي|لكي|كي)?$|^(?:ل|عشان)?[انت](?:صمم|عمل|سوي|بني|رسم|ساوي)(?:ه|ها|لي)$/.test(c.t[to - 1]!.n)) to--
   const query = c.rest(from, to)
   c.i = c.end
-  if (!query) return null
+  // "ابحث عنه" looks for what was spoken of before, which the conversation knows.
+  if (!query || (to - from === 1 && /^(?:عن|علي|الي)?(?:ه|ها|هم|هو|هي|هاي|هاد|هذا|هذه|هاذا|هادا)$/.test(c.t[from]!.n))) return null
   if (file || onPc) return [act('search', 'file.search', { query })]
   return [act('search', 'browser.search', { query, ...(site && { site }) })]
 }
@@ -867,7 +871,7 @@ function readInterrupt(t: readonly Token[], i: number, end: number): { word: L.I
 }
 
 export function parse(text: string, env: GrammarEnv): Parsed {
-  const t = tokenize(text)
+  const t = reword(tokenize(text), env.domain === 'minecraft')
   const items: Item[] = []
   let domain = env.domain
   let object = env.object

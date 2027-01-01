@@ -2,7 +2,7 @@
 import type { HostClient, WindowInfo } from '@shared/contracts'
 import { findKnownApp } from '../host/apps'
 import { findPrograms } from '../knowledge'
-import { APP_WORD, APPS, DIMENSIONS, matchVerb } from '../nlu/lexicon'
+import { APP_WORD, APPS, DIMENSIONS, matchVerb, THINGS } from '../nlu/lexicon'
 import { NAMED_PROGRAMS } from '../nlu/grammar'
 import { normalize, parseNumber, tokenize } from '../nlu/normalize'
 import { bestName, soundsLike } from '../nlu/sounds'
@@ -152,6 +152,18 @@ export function onlyProgram(request: string): boolean {
   return named && rest <= 1
 }
 
+const DESKTOP = words('سطح المكتب|ديسكتوب|دسكتوب|ايقونه|ايقونات|الايقون|desktop|icon')
+export const meansDesktop = (request: string): boolean => DESKTOP.test(normalize(request))
+/** Task Manager, closing and switching windows, the Start menu: a model in trouble likes to press them. */
+const SYSTEM_KEYS: [(keys: string[]) => boolean, RegExp][] = [
+  [(k) => k.includes('esc') || k.includes('escape') ? k.includes('ctrl') : k.includes('delete') && k.includes('alt'), words('مدير المهام|ادارة المهام|تاسك|قائمة ابدا|ستارت|task manager|start menu')],
+  [(k) => k.includes('alt') && k.includes('f4'), words('سكر|اغلق|قفل|اقفل|طفي|اطفي|اخرج|اطلع|انهي|close|quit|exit')],
+  [(k) => k.includes('win') || k.includes('meta') || (k.includes('alt') && k.includes('tab')), words('نافذه|نوافذ|شاشه|ويندوز|ابدا|ستارت|بدل|ارجع|روح|انتقل|سجل|تسجيل|صور|لقطه|صغر|كبر|سطح المكتب|الصوت|اقفل|قفل|window|screen|switch|start|record|lock|desktop')]
+]
+/** Whole rooms and other names for the same pieces. */
+const MORE_FURNITURE = words('غرفه|صالون|صاله|مكتب|مطبخ|اثاث|فرش|مقعد|كنبه|كنبايه|ستول|خزانه|مكتبه|دولاب|اضاءه|اناره|ثريا|نور|ضوء|room|office|furniture|seat|stool|sofa|desk|bookcase|light|كراسي|طاولات|اسره|مصابيح|لمبات')
+const PRESSES = words('اضغط|اكبس|كبس|دوس|انقر|زر|مفتاح|اختصار|كنترول|كونترول|الت|ctrl|alt|win|press|shortcut')
+
 const COMMITS = /(?:^|[^\p{L}])(?:ok|apply|create|export|save|finish|confirm|submit|موافق|حسنا|تطبيق|حفظ|إنشاء|تصدير)(?=$|[^\p{L}])/iu
 const TO_COMMIT = words('اوكي|اوك|موافق|احفظ|حفظ|خزن|طبق|خلص|انهي|اكسبورت|تصدير|صدر|اكد|اكبس|كبس|اضغط|انقر|دوس|سكر|جديد|اعمل|سوي|ساوي|انشئ|ضيف|export|save|ok|apply|create|new|make|add')
 const RELATIVE = words('زيد|نقص|قلل|كبر|صغر|ضعف|نص|اكثر|اقل|زيادة|اطول|اقصر|اعرض|ضيق|وسع|نفس|مثل|زي|متل|more|less|same|double|half')
@@ -165,6 +177,18 @@ export function unasked(tool: string, args: Record<string, unknown>, request: st
   const said = normalize(request)
   // "اطبع المشروع" is Ctrl+P; saving over a project is not for the model to decide.
   if (tool === 'input.hotkey' && Array.isArray(args.keys) && args.keys.map((k) => String(k).toLowerCase()).sort().join('+') === 'ctrl+s') return SAVES.test(said) ? null : 'Not pressed: Ctrl+S saves the file, and the user did not ask for that. Printing is Ctrl+P.'
+  if (tool === 'input.hotkey' && Array.isArray(args.keys)) {
+    const keys = args.keys.map((k) => String(k).toLowerCase())
+    const system = SYSTEM_KEYS.find(([pressed]) => pressed(keys))
+    if (system && !system[1].test(said) && !PRESSES.test(said)) return 'Not pressed: this shortcut belongs to Windows and the user did not ask for it. Go on with the request itself, with the tools made for it.'
+  }
+  // A cup is not a lamp: the ready pieces of furniture are only for who asked for one.
+  if (tool === 'blender.create_furniture' || tool === 'blender.create_table') {
+    const kind = tool === 'blender.create_table' ? 'table' : String(args.kind)
+    const words = tokenize(request)
+    const named = words.flatMap((_, i) => { const t = THINGS.match(words, i)?.value; return t ? [t.type === 'furniture' ? t.kind : t.type] : [] })
+    return named.some((n) => n === kind) || MORE_FURNITURE.test(said) ? null : `Nothing was made: the user did not ask for a ${kind}. Make exactly the thing they named: look for it with blender_find_model by its English name, or model it with blender_compose.`
+  }
   if (tool !== 'ui.act') return null
   const tokens = tokenize(request)
   const numbers = tokens.flatMap((_, i) => parseNumber(tokens, i)?.value ?? [])

@@ -36,7 +36,7 @@ sealed class HostService
         _gate = new Gate(_input.ReleaseHeld);
         _watcher = new ScreenWatcher(_capture, (ratio, regions) => Notify("event.screenChanged", new { changedRatio = ratio, regions }));
         _audio = new AudioActivity(level => Notify("event.pcSound", new { level }));
-        _user = new UserWatch(OnUserInput, OnHotkey, OnForeground);
+        _user = new UserWatch(_input.Hand, OnUserInput, OnHotkey, OnForeground);
         CursorTint.Restore();
         _writer = new Thread(() => WriteLoop(output)) { IsBackground = true, Name = "writer" };
         _writer.Start();

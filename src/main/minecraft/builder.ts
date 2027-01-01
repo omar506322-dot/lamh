@@ -438,12 +438,13 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
         const tried = new Set<State>()
         const novel = new Set<object>()
         let sent: (typeof queue)[number] | null = null
+        let silent = false
 
         const take = (entry: (typeof queue)[number], a: Answer | null): void => {
           const { fill } = entry
           if (!s.console.confirms) { if (fill?.footing) fill.laid = fill.count; else if (fill) settle(build, target, fill); out.blocks += fill?.count ?? 0; return }
           if (!a || a.kind === 'unknownCommand') {
-            if (entry.tries++ < 2) { queue.unshift(entry); return }
+            if (entry.tries++ < 3) { queue.unshift(entry); silent = !a; return }
             heard(a, s)
           }
           if (!fill) return
@@ -484,6 +485,8 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
           const id = entry?.fill && idOf(entry.fill.state)
           if (!entry || (id && !tried.has(id) && sent) || (sent?.fill && novel.has(sent))) { await listen(); continue }
           queue.shift()
+          // No answer: the chat was not open. Looked at once before the command is written again.
+          if (silent) { silent = false; await s.console.settle?.(ctx) }
           if (id && !tried.has(id)) { tried.add(id); novel.add(entry) }
           await s.console.begin(entry.fill ? line(entry.fill) : entry.text, ctx)
           // Written, but not sent before the answer to the last one is in: answers and commands can never be mixed up.
@@ -583,7 +586,20 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
     return done(running ? `ضغطت ${quote(label)} وفُتحت ماينكرافت.` : `ضغطت ${quote(label)}، واللعبة قيد الفتح. سأخبرك حين تجهز.`, running, { pressed: label })
   }
 
+  /** "بدون وحوش" is a command once the world is there. */
+  async function calm(args: WorldArgs, made: ToolResult, ctx: ToolContext): Promise<ToolResult> {
+    if (!made.ok || args.monsters !== false) return made
+    const missing = { ...made, verified: false, summary: `${made.summary} لم أستطع منع الوحوش، فاجعل الصعوبة «سلمي» من الإعدادات.` }
+    try {
+      const s = await enter(ctx, false)
+      const a = await ask(s.console, 'difficulty peaceful', 'any', ctx)
+      return a && ['ok', 'filled', 'numbers'].includes(a.kind) ? { ...made, summary: `${made.summary} وجعلته بلا وحوش.` } : missing
+    } catch (e) { if (ctx.signal.aborted) throw e; return missing }
+  }
+
   async function world(args: WorldArgs, ctx: ToolContext, approved: boolean): Promise<ToolResult> {
+    // Peace is kept by a command, and a world without commands takes none.
+    if (args.action === 'create' && args.monsters === false) args = { ...args, cheats: args.cheats ?? true }
     let { windows } = await host.call('windows.list', {}, { signal: ctx.signal })
     let window = await eyes.find(windows)
     if (!window && args.action !== 'leave') {
@@ -603,7 +619,7 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
     if (editionOf(window) === 'bedrock') {
       const menus = createBedrockMenus({ sight, worlds: () => bedrockWorlds(bedrockRoots(places)), tick })
       if (args.action === 'leave') { await menus.toTitle(ctx); return done('حفظت العالم وخرجت إلى القائمة الرئيسية.', true) }
-      return entered(args, args.action === 'create' ? await menus.create(args, ctx) : await menus.open(args.name, ctx))
+      return calm(args, entered(args, args.action === 'create' ? await menus.create(args, ctx) : await menus.open(args.name, ctx)), ctx)
     }
     const files = await filesOf(window.pid)
     if (!files) throw new Trouble('لم أجد ملفات ماينكرافت، ومن دونها لا أستطيع التأكد مما يحدث في اللعبة.')
@@ -614,7 +630,7 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
       await menus.toTitle(ctx)
       return done(was === 'none' ? 'أنت على القائمة الرئيسية.' : was === 'own' ? 'حفظت العالم وخرجت إلى القائمة الرئيسية.' : 'خرجت من الخادم إلى القائمة الرئيسية.', place() === 'none' || was === 'server')
     }
-    if (args.action === 'create') return entered(args, await menus.create(args, ctx))
+    if (args.action === 'create') return calm(args, entered(args, await menus.create(args, ctx)), ctx)
     const converts = api.converts(args)
     if (converts && !approved) throw new Trouble(`${converts}. أحتاج إلى موافقتك أولاً: أعد الطلب وسأسألك.`)
     return entered(args, await menus.open(args.name, ctx))

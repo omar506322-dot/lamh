@@ -104,7 +104,8 @@ async function start(): Promise<void> {
   const policy = createPolicyEngine({ store: store.audit, now })
   const orchestrator = createOrchestrator({
     registry, policy, host, bus, store, now,
-    onEpoch: (epoch) => { blender.cancelBelow(epoch); conversation.halted() }
+    onEpoch: (epoch) => { blender.cancelBelow(epoch); conversation.halted() },
+    goesOn: (utteranceId) => conversation.goesOn(utteranceId)
   })
 
   // ── Voice ──

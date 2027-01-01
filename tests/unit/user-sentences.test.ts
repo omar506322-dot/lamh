@@ -6,6 +6,7 @@ import { addressee } from '../../src/main/nlu/address'
 import { createLiveIntentEngine } from '../../src/main/nlu'
 import { readSaving } from '../../src/main/conversation'
 import { tokenize } from '../../src/main/nlu/normalize'
+import { meansDesktop, unasked } from '../../src/main/brain/sense'
 
 const GAME = 'javaw — Minecraft* Forge 26.3 - Singleplayer'
 const POLY = 'Polyboard_ — PolyBoard 7.09a – Pro-PP Version'
@@ -104,4 +105,38 @@ it('the question about saving is answered the way people answer it', () => {
   expect(['احفظ', 'نعم', 'آه احفظه', 'save'].map(answer)).toEqual(['save', 'save', 'save', 'save'])
   expect(['لا تحفظ', 'لا', 'لا لا تحفظ', 'بدون حفظ'].map(answer)).toEqual(['dont_save', 'dont_save', 'dont_save', 'dont_save'])
   expect(['إلغاء', 'شو رأيك بالخزانة', 'افتح كروم'].map(answer)).toEqual(['cancel', null, null])
+})
+
+describe('said to 0.4.1 on 1 January', () => {
+  const only = (app: string, text: string): string[] => hear(app, text).all.map((k) => (k.kind === 'action' ? `${k.tool} ${JSON.stringify(k.args)}` : k.kind === 'interrupt' ? k.interrupt : k.kind))
+  it.each(['ليش وقفت كمل', 'لماذا توقفت؟ أكمل', 'اوكي كمل', 'ما خلصت كمل', 'لا توقف كمل'])('"%s" goes on with the work', (line) => {
+    for (const app of [GAME, CHROME]) expect(only(app, line).at(-1)).toBe('resume')
+  })
+  it.each([
+    [GAME, 'ليش وقفت؟ كمل البناء', ['minecraft.build {"resume":true}']],
+    [GAME, 'لا سكر سكر ماينكرافت هاي', ['app.close {"name":"Minecraft"}']],
+    [GAME, 'العالم اللي بتسويه خريج لي creative flat world', ['minecraft.world {"action":"create","mode":"creative","type":"flat"}']],
+    [GAME, 'سوي علم مسطح', ['minecraft.world {"action":"create","type":"flat"}']],
+    [GAME, 'سوي عالم جديد سرفايفل بدون وحوش', ['minecraft.world {"action":"create","mode":"survival","monsters":false}']],
+    [GAME, 'ابني لي بيت نفس بيوت القرويين', ['minecraft.build {"design":"cottage"}']],
+    [CHROME, 'كمان شوي بنزل', ['input.scroll {"amount":2}']],
+    [CHROME, 'انزل كمان شوي', ['input.scroll {"amount":2}']],
+    [CHROME, 'ابحث عن كوب شاي أصممه', ['browser.search {"query":"كوب شاي"}']]
+  ])('%s: "%s"', (app, line, want) => expect(only(app, line)).toEqual(want))
+  it('"ابحث عنه" searches for what was spoken of, not for the word', () => expect(only(CHROME, 'ابحث عنه')).toEqual(['delegate']))
+  it('"وبدون وحوش ويكون سرفايفل" changes the open world', () => {
+    expect(hear(GAME, 'وبدون وحوش ويكون سرفايفل').done.map((d) => /"command":"([^"]+)"/.exec(d)?.[1])).toEqual(['difficulty peaceful', 'gamemode survival'])
+  })
+})
+
+it('keeps the hands of the model off what nobody asked for', () => {
+  expect(unasked('input.hotkey', { keys: ['ctrl', 'shift', 'esc'] }, 'ابني لي بيت')).toMatch(/belongs to Windows/)
+  expect(unasked('input.hotkey', { keys: ['ctrl', 'shift', 'esc'] }, 'افتح مدير المهام')).toBeNull()
+  expect(unasked('input.hotkey', { keys: ['alt', 'f4'] }, 'كبر الصورة')).toMatch(/belongs to Windows/)
+  expect(unasked('input.hotkey', { keys: ['alt', 'f4'] }, 'سكر هذه')).toBeNull()
+  expect(unasked('input.hotkey', { keys: ['ctrl', 'a'] }, 'حدد الكل')).toBeNull()
+  expect(unasked('blender.create_furniture', { kind: 'lamp' }, 'صمم لي كوب شاي')).toMatch(/find_model/)
+  expect(unasked('blender.create_furniture', { kind: 'lamp' }, 'اعمل لمبة ذهبية')).toBeNull()
+  expect(meansDesktop('افتح المجلد اللي على سطح المكتب')).toBe(true)
+  expect(meansDesktop('سكر ماينكرافت')).toBe(false)
 })

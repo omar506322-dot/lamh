@@ -25,8 +25,11 @@ sealed class UserWatch
     public bool ToggleListenRegistered { get; private set; }
     public bool HooksInstalled { get; private set; }
 
-    public UserWatch(Action<string> onInput, Action<string> onHotkey, Action<nint> onForeground)
+    readonly UserHand _hand;
+
+    public UserWatch(UserHand hand, Action<string> onInput, Action<string> onHotkey, Action<nint> onForeground)
     {
+        _hand = hand;
         (_onInput, _onHotkey, _onForeground) = (onInput, onHotkey, onForeground);
         (_mouseProc, _keyProc, _foregroundProc) = (OnMouse, OnKey, (_, _, hwnd, _, _, _, _) => _onForeground(hwnd));
     }
@@ -63,7 +66,7 @@ sealed class UserWatch
         {
             var e = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
             var injected = (e.Flags & 3) != 0 || e.ExtraInfo == InputInjector.Tag;
-            if (_mouse.IsDeliberate(wParam == 0x200, injected, e.Pt.X, e.Pt.Y, Environment.TickCount64)) Report(ref _lastMouse, "mouse");
+            if (_mouse.IsDeliberate(wParam == 0x200, injected, e.Pt.X, e.Pt.Y, Environment.TickCount64)) { _hand.Mouse(Environment.TickCount64); Report(ref _lastMouse, "mouse"); }
         }
         return CallNextHookEx(0, code, wParam, lParam);
     }
@@ -76,6 +79,7 @@ sealed class UserWatch
             if ((e.Flags & 0x12) == 0 && e.ExtraInfo != InputInjector.Tag)
             {
                 var down = wParam is 0x100 or 0x104;
+                _hand.Key((int)e.Vk, down, Environment.TickCount64);
                 if (e.Vk is 0xA2 or 0xA3) _ctrl = down;
                 else if (e.Vk is 0xA4 or 0xA5) _alt = down;
                 // Another program may own the shortcut; the emergency stop has to work anyway, so it is taken here.

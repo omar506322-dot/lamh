@@ -159,6 +159,7 @@ export const catalog = {
       mode: z.enum(['survival', 'creative', 'hardcore']).optional().describe('for a new world; survival when nothing was said'),
       cheats: z.boolean().optional().describe('allow commands in the new world'),
       type: z.enum(['default', 'flat']).optional().describe('flat = superflat'),
+      monsters: z.boolean().optional().describe('false = no monsters in the new world'),
       name: z.string().min(1).max(32).optional().describe('name of the new world, or of the one to open')
     }),
     risk: 'reversible', usesInput: true, resource: 'minecraft'

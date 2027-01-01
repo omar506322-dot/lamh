@@ -11,7 +11,7 @@ import { createChat } from './providers/chat'
 import { createGemini } from './providers/gemini'
 import { createOpenAI } from './providers/openai'
 import { subjectOf } from './subject'
-import { concernsWindow, frontWindow, isBlind, windowsNow, wrongProgram, onlyProgram, unasked } from './sense'
+import { concernsWindow, frontWindow, isBlind, windowsNow, wrongProgram, onlyProgram, unasked, meansDesktop } from './sense'
 import { invented } from './address'
 import { unheard, wrongField } from './field'
 import { asksToRemember, FIND_TOOLS, findTools, REMEMBER, selectTools, toSmallWire, toWire, type WireTool, wireName } from './tools'
@@ -23,7 +23,13 @@ export { BrainError } from './http'
 export { wireName } from './tools'
 
 /** Requests to a model in one turn. Enough for real work, and an end for a model that runs in circles. */
-const MAX_ROUNDS = { local: 12, cloud: 24 }
+const DESKTOP_IS_NO_PLACE = /^(?:ui\.(?:read|find|act)|input\.(?:click|type))$/
+/** Work that gets somewhere may go on for long; this only ends what nobody foresaw. */
+const MAX_ROUNDS = { local: 60, cloud: 80 }
+/** Rounds in which nothing new was done or learnt: then it is told so, and after that it has to answer with what it has. */
+const STUCK = { nudge: 2, close: 4 }
+/** A command is for doing: reading on and on, each time somewhere else, is a circle as well. */
+const MAX_LOOKING = 8
 const MAX_TOOLS = { local: 24, cloud: 48 }
 const MAX_DATA = { local: 6_000, cloud: 24_000 }
 const MAX_BACKGROUND = { local: 2_200, cloud: 8_000 }
@@ -267,7 +273,8 @@ export function createBrain({ getKey, getSettings, registry, memory, cost, bus, 
       const unclear = unheard(name, args as Record<string, unknown>, [request, ...added].join(' ، '))
       if (unclear) { guessed = true; return failed(unclear, 'not heard') }
       if (guessed && name === 'ui.act' && /^\W*(?:ok|okay|apply|save|create|موافق|تطبيق|حفظ|إنشاء|حسنا)\W*$/iu.test(String((args as { label?: unknown }).label ?? ''))) return failed('A size was not heard clearly. Nothing was pressed. Ask for the missing size first.', 'not heard')
-      const extra = unasked(name, args as Record<string, unknown>, request)
+      if (DESKTOP_IS_NO_PLACE.test(name) && !(args as { window?: unknown }).window && !meansDesktop(request) && (await windowsNow(host)).front?.title === 'Program Manager') return failed('Only the empty desktop is in front, and the user did not mean it. Nothing was read or pressed. If the program of the request is among the open windows, bring it forward with window_focus; if it is not open, open it with app_open, or say so in one sentence.', 'desktop')
+      const extra = unasked(name, args as Record<string, unknown>, [request, ...added].join(' ، '))
       if (extra) return failed(extra, 'not asked')
       if (name === 'input.type' && fields > 1 && !fieldChosen) return failed('Nothing was typed, because no field is chosen and the text would land in the wrong one. Use ui_act with action setValue on the id of each field.', 'no field chosen')
       const id = JSON.stringify([name, args])
@@ -276,6 +283,13 @@ export function createBrain({ getKey, getSettings, registry, memory, cost, bus, 
       if (times > MAX_REPEATS) return failed('This exact call already ran several times. It was not run again. Finish with what you have.', 'repeated call')
       const result = await runTool(name, args)
       if (result.ok && /^(?:ui\.read|screen\.look)$/.test(name)) sawWindow = true
+      if (result.ok && times === 1) progress = true
+      if (result.ok && resolve(call.name)?.risk !== 'read') {
+        progress = true
+        reading = 0
+        // Something has changed, so looking again shows something new.
+        for (const key of repeats.keys()) if (registry.get((JSON.parse(key) as [string])[0])?.risk === 'read') repeats.delete(key)
+      }
       if (result.ok && (name === 'input.click' || (name === 'ui.act' && (args as { action?: unknown }).action !== 'invoke'))) fieldChosen = true
       noteFields(result)
       // The ids it used are from a window that has changed since.
@@ -286,9 +300,14 @@ export function createBrain({ getKey, getSettings, registry, memory, cost, bus, 
       return result
     }
 
-    const deadlineRounds = MAX_ROUNDS[side()]
-    for (let round = 0; round < deadlineRounds; round++) {
-      for (const extra of live.steered.splice(0)) added.push(extra), messages.push(userText(`(The user added while you were working:) ${extra}`))
+    /** Set by execute(): this round did or learnt something new. */
+    let progress = true
+    let stuck = 0
+    let reading = 0
+    /** No more tools: whatever it has found has to become an answer now. */
+    let closing = false
+    for (let round = 0; ; round++) {
+      for (const extra of live.steered.splice(0)) added.push(extra), stuck = reading = 0, closing = false, messages.push(userText(`(The user added while you were working:) ${extra}`))
       const gate = allowed(target)
       if (!gate.ok) goLocal(gate.message, `refused:${target.provider}`)
       if (isLocal()) {
@@ -299,6 +318,14 @@ export function createBrain({ getKey, getSettings, registry, memory, cost, bus, 
       const room = isLocal() ? local.context() - ANSWER_TOKENS * (target.effort === 'high' ? 2 : 1) - Math.ceil(JSON.stringify(wire).length / 3) : CLOUD_CONTEXT
       compact(messages, room)
       if (isLocal() && estimate(messages) > room && !checked) health(false, 'الطلب أطول من ذاكرة النموذج المحلي.')
+
+      if (!closing && (stuck >= STUCK.close || reading >= MAX_LOOKING * 2 || round >= MAX_ROUNDS[side()])) {
+        closing = true
+        messages.push(userText('(Automatic check, not the user: nothing new has come of the last steps, and no more tools can be used now. In one or two sentences of Modern Standard Arabic, say what was done and the one thing that is still missing. Do not ask how to go on.)'))
+      } else if (stuck === STUCK.nudge || (demand.action && reading === MAX_LOOKING)) {
+        messages.push(userText('(Automatic check, not the user: the last steps brought nothing new. Do not read or try the same again. Take the next real step towards the request in another way now, or say in one sentence what prevents it.)'))
+      }
+      progress = false
 
       // ── Think ──
       // Until something has really happened, an answer to a command is held back: it could claim success too early.
@@ -314,13 +341,13 @@ export function createBrain({ getKey, getSettings, registry, memory, cost, bus, 
       const started = performance.now()
       let first = true
       try {
-        for await (const delta of providers[provider].stream({ model, effort, messages, tools: [...wire], signal: AbortSignal.any([signal, interrupt.signal]) })) {
+        for await (const delta of providers[provider].stream({ model, effort, messages, tools: closing ? [] : [...wire], signal: AbortSignal.any([signal, interrupt.signal]) })) {
           if (first && !delta.usage && !delta.done) {
             first = false
             bus.emit('metric', { name: 'brain.first_token_ms', value: performance.now() - started, at: Date.now() })
           }
           if (delta.usage) cost.record(delta.usage)
-          if (delta.toolCall) calls.push(delta.toolCall)
+          if (delta.toolCall && !closing) calls.push(delta.toolCall)
           if (delta.done) state = delta.providerState
           if (delta.text) {
             answer += delta.text
@@ -366,7 +393,7 @@ export function createBrain({ getKey, getSettings, registry, memory, cost, bus, 
           if (answer.trim()) messages.push({ role: 'assistant', content: answer, providerState: state })
           continue
         }
-        if (skipped.size) {
+        if (skipped.size && !closing) {
           const left = [...skipped.values()].join('\n')
           skipped.clear()
           messages.push({ role: 'assistant', content: answer, providerState: state }, userText(`(Automatic check, not the user: these calls were held back and never ran. Run them now if the request still needs them.)\n${left}`))
@@ -374,7 +401,7 @@ export function createBrain({ getKey, getSettings, registry, memory, cost, bus, 
         }
         // Nobody says "I see nothing" about a screen without having looked, or gives up a button after one try.
         const gaveUp = last !== null && !last.ok && lastTool !== null && BY_HAND.test(lastTool)
-        if (!secondWay && !last?.ok && ((isBlind(answer) && unseen()) || gaveUp)) {
+        if (!secondWay && !closing && !last?.ok && ((isBlind(answer) && unseen()) || gaveUp)) {
           secondWay = true
           const seen = await look(gaveUp ? `Automatic check, not the user: "${last!.error ?? last!.summary}". This is the window now. Do it another way: another element, a shortcut, or typing into the field. Only if that fails too, say in one sentence what is missing.` : 'Automatic check, not the user: you had not looked. This is what is in front of the user right now. Answer or act from it.')
           if (signal.aborted) return
@@ -390,7 +417,7 @@ export function createBrain({ getKey, getSettings, registry, memory, cost, bus, 
           return
         }
         if (hold && !succeeded && claimsSuccess(answer)) {
-          if (!checked) {
+          if (!checked && !closing) {
             checked = true
             messages.push({ role: 'assistant', content: answer, providerState: state }, userText(NOTHING_HAPPENED))
             continue
@@ -398,7 +425,7 @@ export function createBrain({ getKey, getSettings, registry, memory, cost, bus, 
           answer = 'لم أستطع تنفيذها فعلياً. حاول أن تقولها بصيغة أخرى.'
         }
         if (hold) say(answer.trim())
-        if (!answer.trim() && !spoken) say('لم أصل إلى جواب. حاول مرة أخرى.')
+        if (!answer.trim() && !spoken) say(last && !last.ok ? last.summary : 'لم أجد طريقة لإكمال هذا الطلب.')
         return
       }
 
@@ -445,12 +472,13 @@ export function createBrain({ getKey, getSettings, registry, memory, cost, bus, 
           return
         }
       }
+      reading++
+      stuck = progress ? 0 : stuck + 1
       // Signed reasoning is bound to the list of tools it was made with.
       if (wire.length !== before) forgetState(messages)
       // Keeps the next spoken part from running into the previous one.
       if (spoken && answer && !hold) onText(' ')
     }
-    say('نفّذت خطوات كثيرة ولم يكتمل الطلب، فتوقفت هنا. كيف تريد أن أكمل؟')
   }
 
   /** Fills the prompt cache of the local model with the part every turn shares. */

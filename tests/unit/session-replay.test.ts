@@ -35,7 +35,7 @@ function session(store = createStore({ path: ':memory:' })) {
   } as never))
   const host = { connected: true, call: vi.fn(async () => ({})), onNotification: () => () => {} }
   let conversation!: ReturnType<typeof createConversation>
-  const orchestrator = createOrchestrator({ registry, policy: createPolicyEngine({ store: store.audit, now }), host: host as never, bus, store, now, onEpoch: () => conversation.halted() })
+  const orchestrator = createOrchestrator({ registry, policy: createPolicyEngine({ store: store.audit, now }), host: host as never, bus, store, now, onEpoch: () => conversation.halted(), goesOn: (id) => conversation.goesOn(id) })
   const asked: string[] = []
   const said: string[] = []
   const run: BrainPort['run'] = async ({ text }) => { asked.push(text) }

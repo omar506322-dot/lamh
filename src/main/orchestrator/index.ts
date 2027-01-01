@@ -54,6 +54,8 @@ export interface OrchestratorOptions {
   now: () => number
   /** Called synchronously with the new epoch on every interrupt, right after the host was halted (e.g. blender.cancelBelow). */
   onEpoch?: (epoch: number) => void
+  /** "كمّل" with nothing paused here: takes up the last request of the conversation. false: there is none. */
+  goesOn?: (utteranceId: string) => boolean
 }
 
 /** How long a cancelled tool may keep its resource while it winds down. The epoch already keeps its commands out. */
@@ -107,10 +109,12 @@ const DONE_WORDS: Record<InterruptKind, string> = {
   stop: 'توقفت. التحكم معك.', pause: 'توقفت مؤقتاً.', cancel: 'ألغيت المهمة.', undo: 'أتراجع خطوة.', takeover: 'التحكم معك.', replan: 'أوقفت الخطة الحالية لنغيّرها.', resume: 'أكمل من حيث توقفت.'
 }
 
-export function createOrchestrator({ registry, policy, host, bus, store, now, onEpoch }: OrchestratorOptions): Orchestrator {
+export function createOrchestrator({ registry, policy, host, bus, store, now, onEpoch, goesOn }: OrchestratorOptions): Orchestrator {
   let epoch = 1
   let seq = 0
   let pauseGroup = 0
+  /** The newest finished task, when it failed and may be tried again. Whatever the user ends or begins afterwards clears it. */
+  let lastFailed: TaskRecord | null = null
   let hostHalted = false
   let resuming = false
   let blenderReady = false
@@ -163,6 +167,7 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
     const states = task.steps.filter((s) => !s.superseded).map((s) => s.data.status)
     if (!states.length && task.steps.length) task.data.status = 'cancelled'
     else task.data.status = states.some((s) => s === 'failed' || s === 'skipped') ? 'failed' : states.length && states.every((s) => s === 'cancelled') ? 'cancelled' : 'done'
+    lastFailed = task.data.status === 'failed' && !task.onContinue && task.steps.some(canRetry) ? task : null
   }
 
   function settle(step: Step, status: 'done' | 'failed' | 'cancelled' | 'skipped', result: ToolResult): void {
@@ -353,8 +358,9 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
   }
 
   // ── Interrupts ──
-  function interrupt(kind: InterruptKind, from: { utteranceId?: string; userInput?: boolean } = {}): void {
+  function interrupt(kind: InterruptKind, from: { utteranceId?: string } = {}): void {
     if (kind === 'resume') return resume(from.utteranceId)
+    lastFailed = null
     epoch++
     for (const run of running) run.controller.abort(new Error(INTERRUPTED))
     hostHalted = true
@@ -368,7 +374,7 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
     if (onEpoch) guarded('onEpoch', () => onEpoch(epoch))
 
     // A sentence that was still being spoken when a button or hotkey stopped everything is stopped with it.
-    if (!from.userInput) for (const id of openUtterances) if (id !== from.utteranceId) deadUtterances.add(id)
+    for (const id of openUtterances) if (id !== from.utteranceId) deadUtterances.add(id)
 
     const last = [...steps.values()].filter((s) => s.data.startedAt !== undefined && !s.undone && s.data.tool !== 'blender.undo' && registry.get(s.data.tool)?.risk !== 'read' && (s.data.status === 'done' || s.data.status === 'running'))
       .sort((a, b) => b.data.startedAt! - a.data.startedAt! || b.seq - a.seq)[0]
@@ -429,6 +435,8 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
   const forgotten = (s: Step): boolean => !!s.task.restored && s.data.tool.startsWith('minecraft.')
   const canRepeat = (s: Step): boolean => !forgotten(s) && !s.task.onContinue && !s.undone && !s.superseded && s.data.status === 'cancelled' && s.data.result?.error === INTERRUPTED && (REPEATABLE.has(s.data.tool) || registry.get(s.data.tool)?.risk === 'read')
 
+  const canRetry = (s: Step): boolean => !forgotten(s) && !s.undone && !s.superseded && s.data.status === 'failed' && /^minecraft\.(?:build|change|world|play|go)$/.test(s.data.tool)
+
   const canContinue = (task: TaskRecord): boolean => !!task.onContinue || task.steps.some((s) => s.data.status === 'pending' || canRepeat(s))
 
   /** The sentence that said "وقف" is complete and meant it. */
@@ -456,12 +464,22 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
     const chosen = fresh.filter((t) => t.pauseGroup === group)
     // Everything left over from before a restart shares one group, but one press starts one thing.
     const list = chosen.some((t) => t.restored) ? [chosen.reduce((a, b) => (b.data.updatedAt > a.data.updatedAt ? b : a))] : chosen
-    log({ kind: 'interrupt', tool: 'interrupt.resume', message: list.length ? DONE_WORDS.resume : paused.length ? `توجد مهمة متوقفة من قبل: «${paused.at(-1)!.data.title}». اضغط زر «أكمل» إن أردتها.` : 'لا يوجد شيء متوقف لأكمله.', ok: list.length > 0 })
+    const found = list.length > 0 || retry() || (spoken && (goesOn?.(utteranceId) ?? false))
+    log({ kind: 'interrupt', tool: 'interrupt.resume', message: found ? DONE_WORDS.resume : paused.length ? `توجد مهمة متوقفة من قبل: «${paused.at(-1)!.data.title}». اضغط زر «أكمل» إن أردتها.` : 'لا يوجد شيء متوقف لأكمله.', ok: found })
     for (const task of list) carryOn(task)
     pump()
   }
 
-  function carryOn(task: TaskRecord): void {
+  /** Nothing waits, but the newest work in the game failed a moment ago: a world that was still loading may be there by now. */
+  function retry(): boolean {
+    const task = lastFailed
+    lastFailed = null
+    if (!task || now() - task.data.updatedAt > RESUME_MS) return false
+    carryOn(task, (s) => canRetry(s) || (s.data.status === 'skipped' && !s.superseded))
+    return true
+  }
+
+  function carryOn(task: TaskRecord, repeats: (s: Step) => boolean = canRepeat): void {
     task.data.status = 'active'
     if (task.onContinue) {
       task.restored = false
@@ -470,15 +488,17 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
       task.onContinue()
       return
     }
+    const anew = new Map<string, string>()
     for (const old of [...task.steps]) {
-      if (!canRepeat(old)) continue
+      if (!repeats(old)) continue
       old.data.result = refusal('أعيدت بعد الاستئناف.', 'repeated')
       old.superseded = true
       const again = addStep(task, { tool: old.data.tool, args: old.data.args }, { priority: old.priority, title: old.data.title, fromIntent: false })
       // It takes the place of the interrupted attempt, in front of whatever waited for that.
       again.seq = old.seq
       again.after = old.after
-      again.data.dependsOn = [...old.data.dependsOn]
+      again.data.dependsOn = old.data.dependsOn.map((id) => anew.get(id) ?? id)
+      anew.set(old.data.id, again.data.id)
       for (const s of steps.values()) {
         if (s !== again && !settled(s)) s.data.dependsOn = s.data.dependsOn.map((id) => (id === old.data.id ? again.data.id : id))
       }
@@ -653,8 +673,8 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
     }),
     bus.on('health', (h) => { if (h.component === 'blender' && !h.ok) blenderReady = false }),
     host.onNotification((n) => {
-      if (n.method === 'event.userInput' && [...running].some((r) => r.input && !r.controller.signal.aborted)) interrupt('takeover', { userInput: true })
-      else if (n.method === 'event.hotkey' && n.params.name === 'emergencyStop') interrupt('stop')
+      // The user's hand on the mouse is no order to stop: the host waits for a gap and goes on.
+      if (n.method === 'event.hotkey' && n.params.name === 'emergencyStop') interrupt('stop')
     })
   ]
   if (host.connected) host.call('host.setEpoch', { epoch }).catch(() => { /* the client restores the epoch when the host is back */ })

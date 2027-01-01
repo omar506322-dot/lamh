@@ -27,6 +27,8 @@ export interface Conversation {
   text(text: string): void
   /** Any interrupt, from voice, button or hotkey: silence and stop thinking at once. Wire to the orchestrator's onEpoch. */
   halted(): void
+  /** "كمّل" with nothing paused. false: no request of late to go on with. Wire to the orchestrator's goesOn. */
+  goesOn(utteranceId: string): boolean
   setActiveApp(app: string | null): void
   /** Forgets the conversation. Tasks and the audit log stay. */
   reset(): void
@@ -62,6 +64,8 @@ const NEWS_TTL_MS = 12_000
 const MAX_TURNS = 12
 /** Somebody who thinks for a moment in the middle of a sentence goes on within this time. */
 const GOES_ON_MS = 2500
+/** "كمّل" an hour later is about something else. */
+const GOES_ON_WITH_MS = 10 * 60_000
 
 interface Turn { controller: AbortController; taskId?: string }
 interface Question { tool: string; args: Record<string, unknown>; at: number; /** "احفظ التغييرات؟": yes saves, no does not. */ saving?: boolean }
@@ -227,6 +231,7 @@ export function createConversation({ bus, engine, orchestrator, registry, brain,
       if (intent.kind === 'action' && intent.tool === 'ui.answer' && intent.args.ifAsked && !isTyped(id) && (pcSound?.() ?? 0) > 0.02) { ours = false; continue }
       if (intent.kind === 'delegate' && !isTyped(id) && !joined && !meantForUs(text).addressed) { ours = false; continue }
       bus.emit('intent', intent)
+      if (intent.kind === 'action') answeredLast = null
       if (!orchestrator.handleIntent(intent)) think(intent as Extract<LiveIntent, { kind: 'delegate' }>)
     }
     if (spoken && !joined && !intents.some((i) => i.kind === 'interrupt')) half = { text, at: now(), did: [...done.splice(0), ...intents.flatMap(nameOf)], ours, turn }
@@ -252,16 +257,37 @@ export function createConversation({ bus, engine, orchestrator, registry, brain,
     ].filter(Boolean).join('\n')
   }
 
+  /** What is left of a request, told together with what has been done of it. */
+  function unfinished(text: string, task?: Task): string {
+    const did = task?.steps.filter((s) => s.status === 'done').map((s) => s.title) ?? []
+    return did.length ? `(بدأ تنفيذه: ${did.join('، ').replace(/[()]/g, '')}) ${withoutStarted(text)}` : text
+  }
+
+  /** The request the model has answered last, until the user ends something or asks for something new. */
+  let answeredLast: { text: string; taskId: string; at: number } | null = null
+  /** "كمّل" with nothing paused: the request the model answered last is taken up again. */
+  function goesOn(utteranceId: string): boolean {
+    const last = answeredLast
+    if (turn || !last || now() - last.at > GOES_ON_WITH_MS) return false
+    const text = unfinished(last.text, latest.get(last.taskId))
+    queueMicrotask(() => {
+      if (turn) return
+      bus.emit('intent', { kind: 'delegate', key: `${utteranceId}:again`, text, utteranceId })
+      think({ text, utteranceId })
+    })
+    return true
+  }
+
   function think({ text, utteranceId }: { text: string; utteranceId: string }, resumed?: string): void {
     if (turn) return brain.steer(text)
     const mine: Turn = { controller: new AbortController(), ...(resumed && { taskId: resumed }) }
     turn = mine
+    answeredLast = null
     if (resumed) owners.set(resumed, mine)
     const origin = isTyped(utteranceId) ? 'text' as const : 'voice' as const
     /** After a pause the thought starts again, knowing what is already done; its steps are never simply repeated. */
     const goOn = (): void => {
-      const done = latest.get(mine.taskId ?? '')?.steps.filter((s) => s.status === 'done').map((s) => s.title) ?? []
-      const rest = done.length ? `(بدأ تنفيذه: ${done.join('، ').replace(/[()]/g, '')}) ${withoutStarted(text)}` : text
+      const rest = unfinished(text, latest.get(mine.taskId ?? ''))
       const busy = turn !== null
       if (!busy) bus.emit('intent', { kind: 'delegate', key: `${utteranceId}:resumed`, text: rest, utteranceId })
       think({ text: rest, utteranceId }, mine.taskId)
@@ -322,6 +348,7 @@ export function createConversation({ bus, engine, orchestrator, registry, brain,
       })
       .finally(() => {
         out.end()
+        if (mine.taskId && !signal.aborted) answeredLast = { text, taskId: mine.taskId, at: now() }
         // A paused turn that was resumed meanwhile belongs to its successor.
         if (mine.taskId && owners.get(mine.taskId) === mine) {
           owners.delete(mine.taskId)
@@ -518,8 +545,10 @@ export function createConversation({ bus, engine, orchestrator, registry, brain,
       stopped = false
       bus.emit('voice', { type: 'final', utteranceId: id, text, at: now() })
     },
+    goesOn,
     halted() {
       stopped = true
+      answeredLast = null
       news = []
       clearTimeout(recheck)
       question = null

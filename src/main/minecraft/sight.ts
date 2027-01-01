@@ -1,7 +1,7 @@
 /** Reads the picture of a window and finds labels in it: menus of a game are only a picture. */
 import type { HostClient, Rect, ToolContext, WindowInfo } from '@shared/contracts'
 import { fold } from '../host/text'
-import { Trouble } from './hands'
+import { createReturn, Trouble } from './hands'
 
 export interface Line { text: string; bounds: Rect }
 
@@ -53,6 +53,8 @@ export function createSight(host: HostClient, window: WindowInfo) {
   const read = async (ctx: ToolContext, region?: Rect): Promise<Line[]> =>
     (await host.call('screen.ocr', region ? { region } : { windowId: window.windowId }, { signal: ctx.signal, timeoutMs: 12_000 })).lines
   const front = async (ctx: ToolContext): Promise<boolean> => (await host.call('windows.active', {}, { signal: ctx.signal })).window?.pid === window.pid
+  const comeBack = createReturn(host, window)
+  const stay = async (ctx: ToolContext): Promise<void> => { if (!(await comeBack(ctx))) throw new Trouble('النافذة ليست في المقدمة. عد إليها ثم أعد الطلب.', 'window') }
   return {
     window,
     read,
@@ -65,11 +67,11 @@ export function createSight(host: HostClient, window: WindowInfo) {
       return undefined
     },
     async click(at: Rect, ctx: ToolContext): Promise<void> {
-      if (!(await front(ctx))) throw new Trouble('توقفت لأن النافذة ليست في المقدمة. عد إليها ثم أعد الطلب.', 'window')
+      await stay(ctx)
       await host.call('input.click', { epoch: ctx.epoch, x: Math.round(at.x + at.width / 2), y: Math.round(at.y + at.height / 2) }, { signal: ctx.signal })
     },
     async press(keys: string[], ctx: ToolContext): Promise<void> {
-      if (!(await front(ctx))) throw new Trouble('توقفت لأن النافذة ليست في المقدمة. عد إليها ثم أعد الطلب.', 'window')
+      await stay(ctx)
       await host.call('input.hotkey', { epoch: ctx.epoch, keys }, { signal: ctx.signal })
     },
     /** Turns the wheel over a point; down when `steps` is positive. */

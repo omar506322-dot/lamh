@@ -215,8 +215,22 @@ describe('agent loop', () => {
     const t = setup({ replies: Array.from({ length: 30 }, () => [call('window_list'), { done: true }]) })
     await t.go('شو النوافذ المفتوحة؟')
     expect(t.ran.length).toBe(3)
-    expect(t.requests.length).toBe(12)
-    expect(t.said()).toMatch(/وقفت/)
+    // Told once that nothing new comes of it, then without tools, so that only an answer is left.
+    expect(t.requests.length).toBe(6)
+    expect(t.requests.at(-1)!.tools).toEqual([])
+    expect(t.said()).not.toMatch(/خطوات كثيرة|كيف تريد/)
+    expect(t.said()).not.toBe('')
+  })
+  it('works on for as long as the steps get somewhere', async () => {
+    const t = setup({ replies: [...Array.from({ length: 30 }, (_, i) => [call('blender_add_object', { kind: 'cube', size: i + 1 }), { done: true }]), text('جاهز')] })
+    await t.go('ابنِ في بلندر مدينة صغيرة من مكعبات بأحجام مختلفة')
+    expect(t.ran.length).toBe(30)
+    expect(t.said()).not.toMatch(/خطوات كثيرة/)
+  })
+  it('looks at the same window again after every change', async () => {
+    const t = setup({ replies: [...Array.from({ length: 8 }, (_, i) => [[call('window_list'), { done: true }], [call('blender_add_object', { kind: 'cube', size: i + 1 }), { done: true }]]).flat(), text('جاهز')] })
+    await t.go('ابنِ في بلندر مدينة صغيرة من مكعبات وتأكد بعد كل واحد')
+    expect(t.ran.length).toBe(16)
   })
   it('survives unknown tools and broken arguments without running anything', async () => {
     const t = setup({ replies: [[call('format_disk'), call('app_open', '{"name":'), { done: true }], [call('app_open', '{"na'), { done: true }], text('ما زبط')] })

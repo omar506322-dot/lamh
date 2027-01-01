@@ -69,6 +69,44 @@ public class LogicTests
         Assert.False(m.IsDeliberate(false, true, 921, 900, 1050));
     }
 
+    [Fact]
+    public void OurInputWaitsForAGapInTheUsersMovement()
+    {
+        var down = new HashSet<int>();
+        var hand = new UserHand(down.Contains);
+        Assert.False(hand.Busy(true, 0));
+        hand.Mouse(1000);
+        Assert.True(hand.Busy(true, 1100));
+        Assert.False(hand.Busy(false, 1100)); // Looking around does not disturb typing
+        Assert.False(hand.Busy(true, 1400));
+        down.Add('W');
+        hand.Key('W', true, 2000);
+        Assert.True(hand.Busy(false, 9000)); // Still held
+        down.Clear(); // Released where the hook could not see it
+        Assert.False(hand.Busy(false, 9000));
+    }
+
+    [Fact]
+    public void SomebodyWhoNeverLetsGoDoesNotStopTheWorkAndAHaltEndsTheWaiting()
+    {
+        var hand = new UserHand(_ => true);
+        hand.Key('W', true, Environment.TickCount64);
+        var gate = new Gate(() => { });
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        hand.Yield(gate.Enter(1, CancellationToken.None), mouse: true);
+        Assert.InRange(clock.ElapsedMilliseconds, UserHand.MousePatienceMs - 50, UserHand.MousePatienceMs + 1500);
+        clock.Restart();
+        hand.Yield(gate.Enter(1, CancellationToken.None), mouse: false); // Not before every key again
+        Assert.InRange(clock.ElapsedMilliseconds, 0, 500);
+        hand = new UserHand(_ => true);
+        hand.Key('W', true, Environment.TickCount64);
+        var ticket = gate.Enter(1, CancellationToken.None);
+        _ = Task.Run(async () => { await Task.Delay(50); gate.Halt(null); });
+        clock.Restart();
+        Assert.Throws<RpcException>(() => hand.Yield(ticket, mouse: false));
+        Assert.InRange(clock.ElapsedMilliseconds, 0, 1500);
+    }
+
     static byte[] Solid(int w, int h, byte v) => [.. Enumerable.Repeat(v, w * h * 4)];
     static void Fill(byte[] p, int w, Rect r, byte v) { for (var y = r.Y; y < r.Bottom; y++) p.AsSpan((y * w + r.X) * 4, r.Width * 4).Fill(v); }
 

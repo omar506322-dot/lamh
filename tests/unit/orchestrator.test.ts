@@ -170,16 +170,14 @@ describe('interrupts', () => {
     expect(statuses(h)).toEqual(['app.open:cancelled', 'input.type:cancelled'])
     expect(h.orchestrator.tasks()[0]!.status).toBe('cancelled')
   })
-  it('the user touching the mouse takes over only while input is held', () => {
+  it('the user touching the mouse or the keyboard does not end the work', async () => {
     const h = harness()
-    h.act('app.open', { name: 'Word' })
-    h.host.notify({ method: 'event.userInput', params: { kind: 'mouse' } })
-    expect(h.host.halted).toBe(false)
     void h.orchestrator.run({ tool: 'input.type', args: { text: 'x' }, origin: 'text' })
-    h.host.notify({ method: 'event.userInput', params: { kind: 'mouse' } })
-    expect(h.host.halted).toBe(true)
-    expect(h.orchestrator.tasks().every((t) => t.status === 'paused')).toBe(false)
-    expect(h.calls.every((c) => c.ctx.signal.aborted)).toBe(true)
+    for (const kind of ['mouse', 'keyboard'] as const) h.host.notify({ method: 'event.userInput', params: { kind } })
+    await tick()
+    expect(h.host.halted).toBe(false)
+    expect(h.calls.every((c) => !c.ctx.signal.aborted)).toBe(true)
+    expect(h.orchestrator.tasks()[0]!.status).toBe('active')
   })
   it('the emergency hotkey also silences the sentence still being spoken', () => {
     const h = harness()

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Check, Hand, Keyboard, LoaderCircle, Mic, MicOff, Play, RotateCcw, SendHorizontal, Settings2, Square, X } from 'lucide-react'
+import { Check, Keyboard, LoaderCircle, Mic, MicOff, Play, RotateCcw, SendHorizontal, Settings2, X } from 'lucide-react'
 import '@fontsource/ibm-plex-sans-arabic/400.css'
 import '@fontsource/ibm-plex-sans-arabic/600.css'
 import '@fontsource-variable/inter/index.css'
@@ -129,7 +129,7 @@ function Notch() {
           {mode === 'notice' && <p className="reply" role="alert" dir="auto">{notice}</p>}
           {mode === 'update' && (offered ? <Update onLater={() => setLater(update.version)} /> : <p className="reply">{t.updated} <bdi>{updatedTo}</bdi></p>)}
           {mode === 'hearing' && <><p className="said" dir="auto" aria-live="polite">{partial}</p><Cards cards={cards} />{running && <Steps steps={[running]} />}</>}
-          {mode === 'working' && <div className="work">{shown?.steps.length ? <Steps steps={shown.steps.slice(-4)} /> : <p><LoaderCircle className="turn" />{t.states[state]}</p>}<Stop /></div>}
+          {mode === 'working' && <div className="work">{shown?.steps.length ? <Steps steps={shown.steps.slice(-4)} /> : <p><LoaderCircle className="turn" />{t.states[state]}</p>}</div>}
           {mode === 'speaking' && <p className="reply" dir="auto">{reply!.text}</p>}
           {mode === 'asking' && (
             <>
@@ -139,7 +139,6 @@ function Notch() {
               <div className="buttons">
                 <button className="yes" onClick={() => act(api.approve(approval!.id, true))}>{t.approve}</button>
                 <button onClick={() => act(api.approve(approval!.id, false))}>{t.reject}</button>
-                <Stop />
               </div>
             </>
           )}
@@ -159,10 +158,9 @@ function Notch() {
                   <button className="yes" onClick={() => (set({ notice: null }), act(api.session.start()))}><Mic />{t.start}</button>
                 )}
                 <button className="icon" aria-pressed={typing} onClick={() => setKeyboard(!typing)} aria-label={t.type} title={t.type}><Keyboard /></button>
-                {!task && paused ? <button onClick={() => act(api.interrupt('resume'))}><Play className="flip" />{t.resume}</button> : task && <button onClick={() => act(api.interrupt('takeover'))}><Hand />{t.takeover}</button>}
+                {!task && paused ? <button onClick={() => act(api.interrupt('resume'))}><Play className="flip" />{t.resume}</button> : null}
                 <button className="icon" onClick={() => (set({ messages: [], partial: '' }), act(api.session.reset()))} aria-label={t.newSession} title={t.newSession}><RotateCcw /></button>
                 <button className="icon" onClick={() => act(api.window.showSettings())} aria-label={t.settings} title={t.settings}><Settings2 /></button>
-                <Stop />
               </div>
             </>
           )}
@@ -252,11 +250,6 @@ function Steps({ steps }: { steps: TaskStep[] }) {
       ))}
     </ul>
   )
-}
-
-function Stop() {
-  const t = useT()
-  return <button className="icon stop" onClick={() => act(api.interrupt('stop'))} aria-label={t.stop} title={t.stopHint}><Square fill="currentColor" /></button>
 }
 
 function Cards({ cards }: { cards: Understood[] }) {
