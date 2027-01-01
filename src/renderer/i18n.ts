@@ -16,7 +16,7 @@ const ar = {
   type: 'اكتب أمراً، أو تكلّم مباشرة', send: 'إرسال',
  
   screen: 'الشاشة', screenOff: 'الرؤية متوقفة. شغّلها من الإعدادات.', screenWait: 'تظهر الشاشة هنا عند بدء الجلسة.', tasksTitle: 'المهام', noTasks: 'لا مهام بعد. أول أمر تقوله يظهر هنا خطوة بخطوة.', log: 'سجل الإجراءات', noLog: 'كل إجراء يُسجل هنا بوقته ونتيجته.', verified: 'تم التحقق',
-  approve: 'موافق، نفّذ', reject: 'لا تنفّذ', approvalTitle: 'يحتاج موافقتك', expires: 'ينتهي الطلب خلال', seconds: 'ث',
+  approve: 'موافق، نفّذ', reject: 'لا تنفّذ', approvalTitle: 'يحتاج موافقتك', answerTaken: 'وصلني جوابك', answerAgain: 'لم تصلني الضغطة، اضغط مرة أخرى.', answerOver: 'انتهى هذا الطلب. قله مرة أخرى إن أردته.', expires: 'ينتهي الطلب خلال', seconds: 'ث',
   updateReady: 'نسخة جديدة جاهزة', updateReadyHint: 'يستغرق أقل من دقيقة، ثم أفتح من جديد تلقائياً.', updateNow: 'حدّث الآن', updateLater: 'لاحقاً', updated: 'اكتمل التحديث. لديك الآن النسخة', whatsNew: 'ما الجديد', version: 'النسخة', updateCheck: 'ابحث عن تحديث', updateAuto: 'تحديث تلقائي', updateAutoHint: 'يُنزَّل الجديد تلقائياً، ويُثبَّت حين توافق أو حين تغلق لَمْح.',
   updatePhases: { off: 'التحديث يعمل في النسخة المثبّتة فقط.', idle: '', checking: 'أبحث', latest: 'لديك أحدث نسخة.', downloading: 'أنزّل النسخة', ready: 'جاهزة للتثبيت: النسخة', failed: '' } satisfies Record<BusEvents['update']['phase'], string>,
   settings: 'الإعدادات', close: 'إغلاق', save: 'حفظ', remove: 'حذف', edit: 'تعديل', cancel: 'إلغاء',
@@ -52,7 +52,7 @@ const en: Dict = {
   type: 'Type a command, or just talk', send: 'Send',
  
   screen: 'Screen', screenOff: 'Vision is off. Turn it on in Settings.', screenWait: 'Your screen appears here when a session starts.', tasksTitle: 'Tasks', noTasks: 'No tasks yet. Your first command shows up here step by step.', log: 'Action log', noLog: 'Every action is recorded here with its time and result.', verified: 'Verified',
-  approve: 'Yes, do it', reject: "Don't do it", approvalTitle: 'Needs your approval', expires: 'Expires in', seconds: 's',
+  approve: 'Yes, do it', reject: "Don't do it", approvalTitle: 'Needs your approval', answerTaken: 'Got your answer', answerAgain: 'That click did not arrive. Press again.', answerOver: 'This request has ended. Say it again if you want it.', expires: 'Expires in', seconds: 's',
   updateReady: 'A new version is ready', updateReadyHint: 'Takes less than a minute and opens again by itself.', updateNow: 'Update now', updateLater: 'Later', updated: 'Updated. You now have version', whatsNew: "What's new", version: 'Version', updateCheck: 'Check for updates', updateAuto: 'Update automatically', updateAutoHint: 'New versions are fetched by themselves and installed when you agree or close LAMH.',
   updatePhases: { off: 'Updates work in the installed app only.', idle: '', checking: 'Checking', latest: 'You have the latest version.', downloading: 'Downloading version', ready: 'Ready to install: version', failed: '' },
   settings: 'Settings', close: 'Close', save: 'Save', remove: 'Delete', edit: 'Edit', cancel: 'Cancel',

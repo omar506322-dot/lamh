@@ -7,7 +7,7 @@ import '@fontsource-variable/inter/index.css'
 import '../styles.css'
 import './notch.css'
 import type { ApprovalRequest, AssistantState, RuntimeGroup, Task, TaskStep } from '@shared/contracts'
-import { act, api, connect, set, useStore, useT, type UiState } from '../store'
+import { act, api, connect, set, useStore, useT, warn, type UiState } from '../store'
 import { NotchShape } from './shape'
 import { withIntent, type Understood } from './understood'
 
@@ -49,7 +49,10 @@ function Notch() {
   const offered = useFresh(update.phase === 'ready' ? update.version : undefined, 20_000, true) && later !== update.version
   const welcomed = useFresh(updatedTo ?? undefined, 9000, true)
   const shown = task ?? (showing ? lastTask : undefined)
-  const mode: Mode = approval ? 'asking' : hover || typing ? 'open' : notice && warned ? 'notice' : partial ? 'hearing' : running || state === 'executing' || state === 'thinking' ? 'working' : reply && (state === 'speaking' || reading) ? 'speaking' : task ? 'working' : showing && lastTask?.steps.length ? 'working' : offered || welcomed ? 'update' : session.starting ? 'preparing' : session.active ? 'ready' : 'rest'
+  /** The request that has just been answered: the notch shows at once that the click arrived. */
+  const [answered, setAnswered] = useState<string>()
+  const taken = approval !== undefined && answered === approval.id
+  const mode: Mode = taken ? 'working' : approval ? 'asking' : hover || typing ? 'open' : notice && warned ? 'notice' : partial ? 'hearing' : running || state === 'executing' || state === 'thinking' ? 'working' : reply && (state === 'speaking' || reading) ? 'speaking' : task ? 'working' : showing && lastTask?.steps.length ? 'working' : offered || welcomed ? 'update' : session.starting ? 'preparing' : session.active ? 'ready' : 'rest'
 
   useEffect(() => {
     document.documentElement.lang = lang
@@ -60,25 +63,15 @@ function Notch() {
   useLayoutEffect(() => {
     const s = (shape.current = new NotchShape(canvas.current!, body.current!, { width: WIDTH.rest, height: 30, radius: 14 }))
     const offLevel = api.on('level', (l) => s.voice(l))
-    // Mouse moves are forwarded even while clicks pass through, so the shape itself decides when it is touched.
-    let inside = false
     let timer: ReturnType<typeof setTimeout> | undefined
-    const touch = (now: boolean) => {
-      if (now === inside) return
-      inside = now
-      api.notch.interactive(now)
+    const offTouch = api.notch.onTouch((on) => {
       clearTimeout(timer)
-      timer = setTimeout(() => setHover(now), now ? 110 : 260)
-    }
-    const move = (e: MouseEvent) => touch(s.contains(e.clientX, e.clientY))
-    const leave = () => touch(false)
-    window.addEventListener('mousemove', move)
-    document.documentElement.addEventListener('mouseleave', leave)
+      timer = setTimeout(() => setHover(on), on ? 110 : 260)
+    })
     return () => {
       offLevel()
+      offTouch()
       clearTimeout(timer)
-      window.removeEventListener('mousemove', move)
-      document.documentElement.removeEventListener('mouseleave', leave)
       s.dispose()
     }
   }, [])
@@ -104,7 +97,11 @@ function Notch() {
   // The content decides the height; the spring takes the body there.
   useLayoutEffect(() => {
     const el = content.current!
-    const fit = () => shape.current?.to({ width: WIDTH[mode], height: Math.max(30, el.offsetHeight), radius: mode === 'rest' || mode === 'ready' ? 14 : 24 })
+    const fit = () => {
+      const size = { width: WIDTH[mode], height: Math.max(30, el.offsetHeight) }
+      shape.current?.to({ ...size, radius: mode === 'rest' || mode === 'ready' ? 14 : 24 })
+      api.notch.size(size)
+    }
     const ro = new ResizeObserver(fit)
     ro.observe(el)
     fit()
@@ -114,6 +111,14 @@ function Notch() {
   // That it listens goes without saying; only what it does is worth a word.
   const word = state === 'listening' || state === 'idle' ? '' : t.states[state]
 
+  const answer = async (id: string, yes: boolean) => {
+    setAnswered(id)
+    const late = new Promise<'again'>((done) => setTimeout(() => done('again'), 4000))
+    const got = await act(Promise.race([api.approve(id, yes), late]))
+    if (got === 'taken') return
+    setAnswered(undefined)
+    if (got) warn(got === 'over' ? t.answerOver : t.answerAgain)
+  }
   const setKeyboard = (on: boolean) => {
     setTyping(on)
     api.notch.focus(on)
@@ -129,16 +134,17 @@ function Notch() {
           {mode === 'notice' && <p className="reply" role="alert" dir="auto">{notice}</p>}
           {mode === 'update' && (offered ? <Update onLater={() => setLater(update.version)} /> : <p className="reply">{t.updated} <bdi>{updatedTo}</bdi></p>)}
           {mode === 'hearing' && <><p className="said" dir="auto" aria-live="polite">{partial}</p><Cards cards={cards} />{running && <Steps steps={[running]} />}</>}
-          {mode === 'working' && <div className="work">{shown?.steps.length ? <Steps steps={shown.steps.slice(-4)} /> : <p><LoaderCircle className="turn" />{t.states[state]}</p>}</div>}
+          {mode === 'working' && <div className="work">{taken ? <p role="status"><Check />{t.answerTaken}<LoaderCircle className="turn" /></p> : shown?.steps.length ? <Steps steps={shown.steps.slice(-4)} /> : <p><LoaderCircle className="turn" />{t.states[state]}</p>}</div>}
           {mode === 'speaking' && <p className="reply" dir="auto">{reply!.text}</p>}
           {mode === 'asking' && (
             <>
               <small>{t.approvalTitle}</small>
               <h2 dir="auto">{approval!.summary}</h2>
               <Details a={approval!} />
+              {notice && warned && <p className="again" role="alert" dir="auto">{notice}</p>}
               <div className="buttons">
-                <button className="yes" onClick={() => act(api.approve(approval!.id, true))}>{t.approve}</button>
-                <button onClick={() => act(api.approve(approval!.id, false))}>{t.reject}</button>
+                <button className="yes" onClick={() => void answer(approval!.id, true)}>{t.approve}</button>
+                <button onClick={() => void answer(approval!.id, false)}>{t.reject}</button>
               </div>
             </>
           )}

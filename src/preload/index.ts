@@ -19,7 +19,7 @@ const api: NexoraApi = {
   updates: { check: () => call('updates.check'), install: () => call('updates.install'), notes: () => call('updates.notes') },
   diagnostics: () => call('diagnostics'),
   window: { showSettings: () => call('window.showSettings') },
-  notch: { interactive: (on) => ipcRenderer.send('nexora:notch.interactive', on), focus: (on) => ipcRenderer.send('nexora:notch.focus', on) },
+  notch: { onTouch: (fn) => listen<boolean>('nexora:notch.touched', fn), size: (size) => ipcRenderer.send('nexora:notch.size', size), focus: (on) => ipcRenderer.send('nexora:notch.focus', on) },
   interrupt: (kind) => call('interrupt', kind),
   approve: (id, approved) => call('approve', id, approved),
   settings: { update: (patch) => call('settings.update', patch) },

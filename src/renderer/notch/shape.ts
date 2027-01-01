@@ -64,10 +64,6 @@ export class NotchShape {
     this.out = Math.max(this.out, level.out)
     if (level.mic > 0.01 || level.out > 0.01) this.wake()
   }
-  contains(x: number, y: number) {
-    const cx = this.canvas.clientWidth / 2
-    return Math.abs(x - cx) <= this.w.x / 2 + 4 && y <= this.h.x + 6
-  }
 
   private wake() {
     if (this.raf) return

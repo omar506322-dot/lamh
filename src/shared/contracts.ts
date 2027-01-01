@@ -487,11 +487,12 @@ export interface NexoraApi {
   diagnostics(): Promise<{ metrics: { name: MetricName; count: number; p50: number; p95: number; last: number }[]; system: SystemSample | null; auditOk: boolean; versions: Record<string, string>; health: BusEvents['health'][] }>
   /** Settings, tasks and the action log. The app itself is the notch. */
   window: { showSettings(): Promise<void> }
-  /** The notch window lets clicks through except where its shape is, and takes keyboard focus only while typing. */
-  notch: { interactive(on: boolean): void; focus(on: boolean): void }
+  /** The notch window lets clicks through except where its shape is, which the main process watches; it takes keyboard focus only while typing. */
+  notch: { onTouch(fn: (on: boolean) => void): () => void; size(size: { width: number; height: number }): void; focus(on: boolean): void }
   /** The three always-available controls. */
   interrupt(kind: InterruptKind): Promise<void>
-  approve(id: string, approved: boolean): Promise<void>
+  /** 'again': it came together with a click of the assistant and does not count. 'over': the request had ended. */
+  approve(id: string, approved: boolean): Promise<'taken' | 'again' | 'over'>
   settings: { update(patch: Partial<Settings>): Promise<Settings> }
   /** Write-only: a key can be set or removed, never read back. */
   keys: { set(provider: BrainProviderId, key: string): Promise<void>; remove(provider: BrainProviderId): Promise<void> }

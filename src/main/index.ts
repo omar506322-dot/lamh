@@ -35,6 +35,7 @@ import { createWindowsTools } from './tools/windows'
 import { createUpdater, type Engine } from './updates'
 import { createLocalVoice } from './voice/local'
 import { createWindows, type Windows } from './windows'
+import type { NotchSize } from './notch-touch'
 
 const now = (): number => Date.now()
 
@@ -391,8 +392,11 @@ async function start(): Promise<void> {
   handle('interrupt', [interrupts], (kind) => orchestrator.interrupt(kind))
   handle('approve', [z.string(), z.boolean()], (id, approved) => {
     // The host never clicks on this app. Should a click of ours slip onto the button all the same, it is not the user's yes.
-    if (approved && now() - ownClickAt < 800) return trace('policy', 'a yes that came together with the assistant\'s own click was ignored')
-    orchestrator.resolveApproval(id, approved, 'click')
+    if (approved && now() - ownClickAt < 800) { trace('policy', 'a yes that came together with the assistant\'s own click was ignored'); return 'again' as const }
+    const outcome = orchestrator.resolveApproval(id, approved, 'click')
+    // The card of a request that is over must not stay.
+    if (outcome === 'unknown') bus.emit('approvalResolved', { id, approved: false, by: 'timeout' })
+    return outcome === 'approved' || outcome === 'refused' ? 'taken' as const : 'over' as const
   })
   handle('window.showSettings', [], () => windows.showSettings())
   handle('settings.update', [z.record(z.string(), z.unknown())], (patch) => {
@@ -420,7 +424,7 @@ async function start(): Promise<void> {
   listen('mic', (frame: Float32Array) => { if (session.active && !session.muted && frame instanceof Float32Array && frame.length <= 16_000) voice.pushMic(frame) })
   listen('playback', (e: { type: 'start' | 'end'; id: string; interrupted?: boolean }) => { if (typeof e?.id === 'string') voice.onPlayback(e) })
   listen('voiceEvent', (e: VoiceEvent) => { if (!sessionLocal && typeof e?.type === 'string') bus.emit('voice', e) })
-  listen('notch.interactive', (on: boolean, e) => { if (e.sender === windows.notch.webContents) windows.notchInteractive(on === true) })
+  listen('notch.size', (size: NotchSize, e) => { if (e.sender === windows.notch.webContents && Number.isFinite(size?.width) && Number.isFinite(size?.height)) windows.notchSize(size) })
   listen('notch.focus', (on: boolean, e) => { if (e.sender === windows.notch.webContents) windows.notchFocus(on === true) })
 
   app.on('will-quit', (e) => {

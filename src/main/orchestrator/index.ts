@@ -613,7 +613,7 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
       if (only) log({ kind: 'policy', message: 'سمعت موافقة، لكنها غير واضحة لأي طلب. استخدم الزر.', ok: false })
       return
     }
-    resolveApproval(only.id, true, 'voice')
+    if (resolveApproval(only.id, true, 'voice') === 'needs_click') bus.emit('voice', { type: 'error', message: 'هذه الخطوة تحتاج ضغطة على الزر، فالصوت وحده لا يكفي لها.', fatal: false, at: now() })
   }
 
   function resolveApproval(id: string, approved: boolean, by: 'voice' | 'click'): ResolveOutcome {

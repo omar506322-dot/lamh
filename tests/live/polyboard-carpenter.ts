@@ -2,7 +2,7 @@
  * The cabinet tools in the real PolyBoard, on a desktop of its own that is never shown: nothing of the user's is touched,
  * nothing is saved, and the program is ended, not closed. Windows only lets real input reach the visible desktop, so
  * clicks and keys are posted (hidden_hands.py); everything else goes the normal way.
- * python tests/live/polyboard-hidden.py
+ * python tests/live/hidden.py polyboard-carpenter
  */
 import { spawn } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
@@ -15,7 +15,7 @@ import { createPolyBoardTools } from '../../src/main/tools/polyboard'
 
 const EXE = 'C:\\Program Files (x86)\\Boole & Partners\\PolyBoard 7\\Polyboard_.exe'
 const out: string[] = []
-const say = (...words: unknown[]) => { out.push(words.join(' ')); writeFileSync('test-results/carpenter.txt', out.join('\n')) }
+const say = (...words: unknown[]) => { out.push(words.join(' ')); writeFileSync('test-results/polyboard-carpenter.txt', out.join('\n')) }
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const real = createHostClient({ exePath: resolve('runtime/host/NexoraHost.exe'), log: (m, d) => say('     ', m, JSON.stringify(d ?? '')) })
 const poly = spawn(EXE, [], { cwd: resolve(EXE, '..') })

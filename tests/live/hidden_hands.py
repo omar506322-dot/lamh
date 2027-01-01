@@ -1,5 +1,5 @@
 """Mouse and keyboard for a program on a desktop that is never shown: real input only reaches the visible one, so clicks and
-keys are posted to the windows. Lines of JSON in, one line out for each. Started by polyboard-hidden.py, on its desktop."""
+keys are posted to the windows. Lines of JSON in, one line out for each. Started by hidden.py, on its desktop."""
 import ctypes, json, sys, time
 from ctypes import wintypes as W
 u = ctypes.WinDLL('user32', use_last_error=True)

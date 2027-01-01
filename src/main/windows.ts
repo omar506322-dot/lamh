@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { BrowserWindow, screen, session, shell } from 'electron'
 import type { BusEvents } from '@shared/contracts'
+import { watchNotch, type NotchSize } from './notch-touch'
 
 const page = (name: string) => (process.env.ELECTRON_RENDERER_URL ? `${process.env.ELECTRON_RENDERER_URL}/${name}.html` : null)
 
@@ -25,7 +26,7 @@ function create(name: string, options: Electron.BrowserWindowConstructorOptions)
 const NOTCH = { width: 760, height: 420 }
 
 /** The notch is the app: it owns the microphone and the speaker. The settings window exists only while it is open. */
-export function createWindows(onClosed: () => void, onCrash: (reason: string) => void) {
+export function createWindows(onClosed: () => void, onCrash: (reason: string) => void, mouse: () => Electron.Point = () => screen.getCursorScreenPoint()) {
   let settings: BrowserWindow | null = null
   /** One per monitor: a single window over all of them has one scale, and draws in the wrong place on the others. */
   const overlays = new Map<number, BrowserWindow>()
@@ -46,7 +47,7 @@ export function createWindows(onClosed: () => void, onCrash: (reason: string) =>
     ...place(), title: 'LAMH Notch', frame: false, transparent: true, backgroundColor: '#00000000', resizable: false, movable: false, maximizable: false, minimizable: false, fullscreenable: false, skipTaskbar: true, alwaysOnTop: true, focusable: false, hasShadow: false
   })
   notch.setAlwaysOnTop(true, 'screen-saver')
-  notch.setIgnoreMouseEvents(true, { forward: true })
+  notch.setIgnoreMouseEvents(true)
   // The assistant must not see its own notch and pointer in its captures.
   notch.setContentProtection(true)
   notch.once('ready-to-show', () => {
@@ -54,7 +55,17 @@ export function createWindows(onClosed: () => void, onCrash: (reason: string) =>
     ready = true
     layOut()
   })
-  notch.on('closed', onClosed)
+  const touch = watchNotch({
+    mouse,
+    window: () => (!notch.isDestroyed() && notch.isVisible() ? notch.getBounds() : null),
+    onTouch(on) {
+      if (notch.isDestroyed()) return
+      notch.setIgnoreMouseEvents(!on)
+      notch.webContents.send('nexora:notch.touched', on)
+    }
+  })
+  notch.webContents.on('did-finish-load', () => touch.forget())
+  notch.on('closed', () => { touch.stop(); onClosed() })
   // The page rebuilds itself from the main process, microphone included. One that keeps dying is left alone.
   let crashes: number[] = []
   notch.webContents.on('render-process-gone', (_e, { reason }) => {
@@ -121,9 +132,8 @@ export function createWindows(onClosed: () => void, onCrash: (reason: string) =>
       if (visible) notch.showInactive()
       else notch.hide()
     },
-    notchInteractive(on: boolean) {
-      notch.setIgnoreMouseEvents(!on, { forward: true })
-    },
+    /** How large the shape is drawn now: only there it takes clicks. */
+    notchSize: (size: NotchSize) => touch.resize(size),
     notchFocus(on: boolean) {
       notch.setFocusable(on)
       if (on) notch.focus()
