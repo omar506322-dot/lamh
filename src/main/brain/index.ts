@@ -13,7 +13,7 @@ import { createOpenAI } from './providers/openai'
 import { subjectOf } from './subject'
 import { concernsWindow, frontWindow, isBlind, windowsNow, wrongProgram, onlyProgram, unasked } from './sense'
 import { invented } from './address'
-import { wrongField } from './field'
+import { unheard, wrongField } from './field'
 import { asksToRemember, FIND_TOOLS, findTools, REMEMBER, selectTools, toSmallWire, toWire, type WireTool, wireName } from './tools'
 import type { Brain, BrainDeps, BrainTurn } from './types'
 import { mintVoice } from './voice'
@@ -231,6 +231,10 @@ export function createBrain({ getKey, getSettings, registry, memory, cost, bus, 
     let checked = false
     /** It was told once that a size belongs into a field and not to wherever the cursor is. */
     let corrected = false
+    /** A size it was about to guess: nothing is confirmed until the user has said it. */
+    let guessed = false
+    /** What the user said while it was working. */
+    const added: string[] = []
     let spoken = false
     let retried = false
     /** One automatic second attempt, with fresh eyes, before anything is given up. */
@@ -260,6 +264,9 @@ export function createBrain({ getKey, getSettings, registry, memory, cost, bus, 
       // Said once; a program without readable fields leaves typing as the only way.
       const astray = corrected ? null : wrongField(name, args as Record<string, unknown>, request)
       if (astray) { corrected = name === 'input.type'; return failed(astray, 'wrong field') }
+      const unclear = unheard(name, args as Record<string, unknown>, [request, ...added].join(' ، '))
+      if (unclear) { guessed = true; return failed(unclear, 'not heard') }
+      if (guessed && name === 'ui.act' && /^\W*(?:ok|okay|apply|save|create|موافق|تطبيق|حفظ|إنشاء|حسنا)\W*$/iu.test(String((args as { label?: unknown }).label ?? ''))) return failed('A size was not heard clearly. Nothing was pressed. Ask for the missing size first.', 'not heard')
       const extra = unasked(name, args as Record<string, unknown>, request)
       if (extra) return failed(extra, 'not asked')
       if (name === 'input.type' && fields > 1 && !fieldChosen) return failed('Nothing was typed, because no field is chosen and the text would land in the wrong one. Use ui_act with action setValue on the id of each field.', 'no field chosen')
@@ -281,7 +288,7 @@ export function createBrain({ getKey, getSettings, registry, memory, cost, bus, 
 
     const deadlineRounds = MAX_ROUNDS[side()]
     for (let round = 0; round < deadlineRounds; round++) {
-      for (const extra of live.steered.splice(0)) messages.push(userText(`(The user added while you were working:) ${extra}`))
+      for (const extra of live.steered.splice(0)) added.push(extra), messages.push(userText(`(The user added while you were working:) ${extra}`))
       const gate = allowed(target)
       if (!gate.ok) goLocal(gate.message, `refused:${target.provider}`)
       if (isLocal()) {

@@ -3,6 +3,7 @@
  * Usage: npm run build; node tests/live/voice-run.mjs scene; node tests/live/app-voice.mjs
  * Opens Blender in front, so not while the PC is in use for something else.
  */
+import './idle.mjs'
 import { createRequire } from 'node:module'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -15,11 +16,13 @@ mkdirSync(join(out, 'data'), { recursive: true })
 const scene = JSON.parse(readFileSync(join(out, 'scene.json'), 'utf8'))
 const total = scene.at(-1).end + 8
 
+/** PACKED=release/win-unpacked/LAMH.exe tries the built program instead of the source. */
+const packed = process.env.PACKED && resolve(process.env.PACKED)
 const env = { ...process.env, NEXORA_DATA: join(out, 'data') }
 delete env.ELECTRON_RUN_AS_NODE
 const app = await _electron.launch({
-  executablePath: require('electron'), env, timeout: 30_000,
-  args: [root, '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${join(out, 'scene.wav')}%noloop`, '--mute-audio']
+  executablePath: packed ?? require('electron'), env, timeout: 30_000,
+  args: [...(packed ? [] : [root]), '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${join(out, 'scene.wav')}%noloop`, '--mute-audio']
 })
 const guard = setTimeout(() => { console.log('took too long'); app.process().kill(); process.exit(1) }, (total + 90) * 1000)
 const find = async (name) => { for (;;) { const w = app.windows().find((x) => x.url().includes(`${name}.html`)); if (w) return w; await new Promise((r) => setTimeout(r, 50)) } }

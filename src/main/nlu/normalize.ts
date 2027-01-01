@@ -104,26 +104,86 @@ export function nounForms(n: string): Forms[] {
   return out
 }
 
-const UNITS: Record<string, number> = {}
-const put = (value: number, words: string) => { for (const w of words.split(' ')) UNITS[normalize(w)] = value }
-put(0, 'صفر'); put(1, 'واحد واحدة وحدة one'); put(2, 'اثنين اتنين ثنين تنين two'); put(3, 'ثلاثة تلاتة ثلاث تلات three')
-put(4, 'أربعة أربع four'); put(5, 'خمسة خمس five'); put(6, 'ستة ست six'); put(7, 'سبعة سبع seven'); put(8, 'ثمانية تمانية ثمان تمن eight')
-put(9, 'تسعة تسع nine'); put(10, 'عشرة عشر ten'); put(12, 'اثناعشر اطنعش twelve'); put(15, 'خمسطعش خمستاشر fifteen'); put(20, 'عشرين twenty'); put(30, 'ثلاثين تلاتين thirty')
-put(40, 'أربعين forty'); put(45, 'خمسةوأربعين'); put(50, 'خمسين fifty'); put(60, 'ستين sixty'); put(70, 'سبعين seventy'); put(80, 'ثمانين تمانين eighty')
-put(90, 'تسعين ninety'); put(100, 'مية مئة ميه hundred'); put(1000, 'ألف thousand'); put(0.5, 'نص نصف half'); put(0.25, 'ربع quarter')
+// ── Numbers as people say them: "ميتين وخمسة وسبعين", "ألف وسبعمية", "خمسة عشر", "متر ونص" ──
 
-/** Reads "45", "خمسة وأربعين", "متر ونص"-style numbers starting at token i. */
+const table = (rows: [number, string][]): Map<string, number> => new Map(rows.flatMap(([value, words]) => words.split(' ').map((w) => [normalize(w), value] as [string, number])))
+const ONES = table([
+  [1, 'واحد واحدة وحدة one'], [2, 'اثنين اتنين ثنين تنين اثنان اثنتين two'], [3, 'ثلاثة تلاتة ثلاث تلات three'], [4, 'أربعة أربع four'], [5, 'خمسة خمس five'],
+  [6, 'ستة ست six'], [7, 'سبعة سبع seven'], [8, 'ثمانية تمانية ثمان تمن ثماني تمان eight'], [9, 'تسعة تسع nine']
+])
+const TEENS = table([
+  [0, 'صفر'], [10, 'عشرة عشر ten'], [11, 'حداعش احداعش احدعش حدعش حداشر eleven'], [12, 'اثناعشر اطنعش اتناعش اثنعش اثناعش تناعش اتناشر twelve'], [13, 'ثلطعش تلتعش ثلاثطعش تلاتعش ثلتعش تلطعش تلتاشر thirteen'],
+  [14, 'اربعطعش اربعتعش اربعتاشر fourteen'], [15, 'خمسطعش خمستعش خمستاشر fifteen'], [16, 'سطعش ستعش ستاشر sixteen'], [17, 'سبعطعش سبعتعش سبعتاشر seventeen'],
+  [18, 'ثمنطعش تمنتعش ثمانطعش تمانتعش ثمنتعش تمنطعش تمنتاشر eighteen'], [19, 'تسعطعش تسعتعش تسعتاشر nineteen'], [45, 'خمسةوأربعين']
+])
+const TENS = table([
+  [20, 'عشرين عشرون twenty'], [30, 'ثلاثين تلاتين ثلاثون thirty'], [40, 'أربعين أربعون forty'], [50, 'خمسين خمسون fifty'], [60, 'ستين ستون sixty'],
+  [70, 'سبعين سبعون seventy'], [80, 'ثمانين تمانين ثمانون eighty'], [90, 'تسعين تسعون ninety']
+])
+const HUNDRED = ['مية', 'ميه', 'مئة', 'مائة', 'ميت', 'مئه']
+const HUNDREDS = table([
+  [100, `${HUNDRED.join(' ')} hundred`], [200, 'ميتين مئتين مائتين مئتان مائتان'],
+  ...([[3, 'ثلاث تلات ثلث تلت ثلاثة'], [4, 'اربع ربع اربعة'], [5, 'خمس خمسة'], [6, 'ست ستة'], [7, 'سبع سبعة'], [8, 'ثمان تمان ثمن تمن ثماني'], [9, 'تسع تسعة']] as const).map(([n, stems]): [number, string] => [n * 100, stems.split(' ').flatMap((s) => HUNDRED.map((h) => s + h)).join(' ')])
+])
+const THOUSAND = table([[1000, 'ألف الاف آلاف تالاف thousand'], [2000, 'ألفين ألفان']])
+const PARTS = table([[0.5, 'نص نصف half'], [0.25, 'ربع quarter'], [1 / 3, 'ثلث']])
+
+/** Reads "45", "خمسة وأربعين", "ميتين وخمسة وسبعين", "متر ونص"-style numbers starting at token i. */
 export function parseNumber(tokens: readonly Token[], i: number, end = tokens.length): { value: number; len: number } | null {
-  const first = tokens[i]
-  if (!first || i >= end) return null
-  const read = (n: string): number | undefined => (/^\d+(\.\d+)?$/.test(n) ? Number(n) : Object.hasOwn(UNITS, n) ? UNITS[n] : undefined)
-  const value = read(first.n)
-  if (value === undefined) return null
-  const next = i + 1 < end ? tokens[i + 1] : undefined
-  if (next?.n.startsWith('و')) {
-    const add = read(next.n.slice(1))
-    if (add !== undefined && (add < 1 || (add > value && add >= 20 && value < 10))) return { value: value + add, len: 2 }
-    if (add !== undefined && value >= 100 && add < value) return { value: value + add, len: 2 }
+  type Read = { value: number; at: number } | null
+  const word = (k: number): string => (k < end ? tokens[k]!.n : '')
+  const digits = (n: string): number | undefined => (/^\d+(\.\d+)?$/.test(n) ? Number(n) : undefined)
+  /** After an "and", which is written onto the next word or, by some recognisers, on its own. */
+  const joined = (k: number, read: (n: string, k: number) => Read): Read => {
+    const n = word(k)
+    if (n === 'و') return read(word(k + 1), k + 1)
+    return /^و./.test(n) ? read(n.slice(1), k) : null
   }
-  return { value, len: 1 }
+  const tens = (n: string, k: number): Read => (TENS.has(n) ? { value: TENS.get(n)!, at: k + 1 } : null)
+  const upTo99 = (n: string, k: number): Read => {
+    const one = ONES.get(n) ?? (/^عشره?$/.test(word(k + 1)) ? ({ احد: 1, احدي: 1, اثنا: 2, اثني: 2, اثنتا: 2, اثنتي: 2 } as Record<string, number>)[n] : undefined)
+    if (one !== undefined) {
+      if (/^عشره?$/.test(word(k + 1))) return { value: 10 + one, at: k + 2 }
+      const more = joined(k + 1, tens)
+      return more ? { value: one + more.value, at: more.at } : { value: one, at: k + 1 }
+    }
+    const teen = TEENS.get(n)
+    return teen !== undefined ? { value: teen, at: k + 1 } : tens(n, k)
+  }
+  const upTo999 = (n: string, k: number): Read => {
+    let hundreds: Read = HUNDREDS.has(n) ? { value: HUNDREDS.get(n)!, at: k + 1 } : null
+    // "ثلاث مية" in two words.
+    const one = ONES.get(n)
+    if (!hundreds && one !== undefined && one > 2 && HUNDREDS.get(word(k + 1)) === 100) hundreds = { value: one * 100, at: k + 2 }
+    if (!hundreds) return upTo99(n, k)
+    const more = joined(hundreds.at, upTo99)
+    return more ? { value: hundreds.value + more.value, at: more.at } : hundreds
+  }
+  const whole = (n: string, k: number): Read => {
+    const written = digits(n)
+    let front: Read = written === undefined ? upTo999(n, k) : { value: written, at: k + 1 }
+    if (THOUSAND.has(n)) front = { value: THOUSAND.get(n)!, at: k + 1 }
+    else if (front && THOUSAND.get(word(front.at)) === 1000) front = { value: front.value * 1000, at: front.at + 1 }
+    else {
+      // "200 وخمسين": digits and words mixed by a recogniser.
+      const more = written !== undefined && written >= 100 ? joined(front!.at, upTo99) : null
+      return more && more.value < written! ? { value: written! + more.value, at: more.at } : front
+    }
+    const more = joined(front.at, upTo999)
+    return more ? { value: front.value + more.value, at: more.at } : front
+  }
+  const first = word(i)
+  if (!first) return null
+  // "لتسعين", "بمية", "الستين": only for numbers that are no other word once the letter is gone.
+  const bare = /^(?:ال|[بل])./.test(first) ? whole(first.replace(/^(?:ال|[بل])/, ''), i) : null
+  let found: Read = PARTS.has(first) ? { value: PARTS.get(first)!, at: i + 1 } : whole(first, i) ?? (bare && bare.value >= 10 ? bare : null)
+  if (!found) return null
+  const part = found.value >= 1 ? joined(found.at, (n, k) => (PARTS.has(n) ? { value: PARTS.get(n)!, at: k + 1 } : null)) : null
+  if (part) found = { value: found.value + part.value, at: part.at }
+  else if (/^(?:فاصله|point)$/.test(word(found.at))) {
+    const decimals = digits(word(found.at + 1)) ?? upTo99(word(found.at + 1), found.at + 1)?.value
+    const to = digits(word(found.at + 1)) !== undefined ? found.at + 2 : upTo99(word(found.at + 1), found.at + 1)?.at
+    if (decimals !== undefined && to) found = { value: Number(`${found.value}.${decimals}`), at: to }
+  }
+  return { value: found.value, len: found.at - i }
 }

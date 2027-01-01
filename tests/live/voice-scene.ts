@@ -8,7 +8,7 @@ const out = resolve('test-results/app')
 mkdirSync(out, { recursive: true })
 const RATE = 48_000
 /** Seconds of silence before each sentence. The voice is synthetic, and one speaker says all of it. */
-const SCENE: [number, string][] = [
+const SCENE: [number, string][] = process.env.SCENE ? JSON.parse(process.env.SCENE) : [
   [4, 'افتح بلندر واعمل طاولة خشب'],
   [14, 'خليها باللون البني الغامق'],
   [6, 'لا، خلي الأرجل سوداء'],

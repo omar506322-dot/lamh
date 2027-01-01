@@ -24,6 +24,26 @@ export function sizesIn(request: string): Partial<Record<Field, number>> {
 /** The same length in millimetres, centimetres or metres. */
 const same = (a: number, b: number): boolean => [0.001, 0.01, 0.1, 1, 10, 100, 1000].some((f) => Math.abs(a * f - b) < 1e-6 * Math.max(1, b))
 
+/** Said of a size that has to be worked out: "زيد", "نص", "نفس", "ضعف", percentages. */
+const RELATIVE = /^(?:و|ف)?(?:زيد|زد|زود|ارفع|كبر|كبري|نقص|انقص|قلل|نزل|صغر|قصر|خفض|ضعف|ضاعف|نفس|نفسه|مثل|زي|نص|نصف|ربع|ثلث|اكبر|اصغر|اكثر|اقل|اطول|اقصر|اعرض|بالميه|المئه|%|double|half|same|more|less)$/
+
+/**
+ * "حط الارتفاع عيني وأربعين" was misheard, and a small model makes 44 of it. When numbers were said for a field and the
+ * one about to be typed is none of them, nothing is typed and the user is asked.
+ */
+export function unheard(tool: string, args: Record<string, unknown>, request: string): string | null {
+  if (tool !== 'ui.act' || args['action'] !== 'setValue') return null
+  const typed = /^(\d+(?:[.,]\d+)?)(?:\s*\S{1,10})?$/.exec(String(args['value'] ?? '').trim())?.[1]
+  const into = tokenize(String(args['label'] ?? '')).map((t) => fieldOf(t.n)).find(Boolean)
+  if (!typed || !into) return null
+  const tokens = tokenize(request)
+  if (!tokens.some((t) => fieldOf(t.n) === into) || tokens.some((t) => RELATIVE.test(t.n))) return null
+  // "عيني وأربعين": what is left of a number still tells that one was said.
+  const loose = tokens.map((t) => ({ ...t, n: t.n.replace(/^و(?=.)/, '') }))
+  const said = [tokens, loose].flatMap((list) => list.flatMap((_, i) => parseNumber(list, i)?.value ?? []))
+  return !said.length || said.some((n) => same(Number(typed.replace(',', '.')), n)) ? null : `The user did not say ${typed}. The number for the ${into} was not heard clearly, so nothing was typed. Do not guess and do not press OK: ask the user in one short sentence which ${into} is wanted.`
+}
+
 /** Why this call would put a number where the user did not want it, for the model to read; null when nothing is wrong. */
 export function wrongField(tool: string, args: Record<string, unknown>, request: string): string | null {
   const typed = String(args['value'] ?? args['text'] ?? '').trim()

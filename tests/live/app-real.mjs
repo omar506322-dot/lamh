@@ -3,7 +3,7 @@
  * PACKED=release/win-unpacked/LAMH.exe node tests/live/app-real.mjs "افتح بولي بورد" "سوي كابينت جديد" ...
  * Runs only when nobody has touched the PC for 90 s and no game is open. Saves nothing.
  */
-import { spawnSync } from 'node:child_process'
+import './idle.mjs'
 import { createRequire } from 'node:module'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -11,10 +11,7 @@ import { join, resolve } from 'node:path'
 const root = resolve(import.meta.dirname, '../..')
 const require = createRequire(join(root, 'package.json'))
 const { _electron } = require('playwright-core')
-const PROBE = `Add-Type 'using System; using System.Runtime.InteropServices; public class Idle { [StructLayout(LayoutKind.Sequential)] struct L { public uint s, t; } [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref L l); public static long Seconds() { var l = new L { s = 8 }; GetLastInputInfo(ref l); return (uint)(Environment.TickCount - (int)l.t) / 1000; } }'
-"$([Idle]::Seconds())|$((Get-Process javaw, Minecraft.Windows, RobloxPlayerBeta, PolyBoard_ -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | Select-Object -ExpandProperty Name) -join ',')"`
-const [idle, open] = spawnSync('powershell.exe', ['-NoProfile', '-Command', PROBE], { encoding: 'utf8', windowsHide: true }).stdout.trim().split('|')
-if (!(Number(idle) >= 90) || open) { console.log(`NOT RUN  idle ${idle} s, open: ${open}`); process.exit(3) }
+
 
 const out = join(root, 'test-results/real')
 mkdirSync(join(out, 'data'), { recursive: true })

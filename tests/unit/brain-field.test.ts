@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { sizesIn, wrongField } from '../../src/main/brain/field'
+import { sizesIn, unheard, wrongField } from '../../src/main/brain/field'
 
 describe('numbers go into the field they were said for', () => {
   it('reads which number belongs to which size', () => {
@@ -25,4 +25,17 @@ describe('numbers go into the field they were said for', () => {
     expect(wrongField('input.type', { text: '275' }, 'اكتب 275')).toBeNull()
     expect(wrongField('input.type', { text: 'kitchen' }, 'حط الارتفاع 275')).toBeNull()
   })
+})
+
+describe('a number that was not heard clearly', () => {
+  const fill = (label: string, value: string) => ({ action: 'setValue', label, value })
+  const MISHEARD = 'حط الارتفاع عيني وأربعين، والعرض تراد السمامين.'
+  it('is asked for instead of guessed', () => {
+    expect(unheard('ui.act', fill('Height', '44'), MISHEARD)).toMatch(/ask the user/)
+    expect(unheard('ui.act', fill('Width', '2'), MISHEARD)).toMatch(/ask the user/)
+  })
+  it.each([
+    [fill('Height', '275'), 'حط الارتفاع ميتين وخمسة وسبعين'], [fill('Height', '2750'), 'حط الارتفاع 275 سم'], [fill('Height', '730'), 'زيد الارتفاع 10'],
+    [fill('Width', '60'), 'خلي العرض مناسب'], [fill('Name', '4'), 'حط الارتفاع 90 وسميها 4'], [fill('Depth', '60'), 'خزانة ارتفاعها 210 وعرضها 100']
+  ])('%o after «%s» is fine', (args, request) => expect(unheard('ui.act', args, request)).toBeNull())
 })
