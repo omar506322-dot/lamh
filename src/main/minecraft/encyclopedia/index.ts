@@ -68,7 +68,7 @@ export function catalogAnswer(about: { group?: string | undefined; styles?: bool
   const group = about.group ? b.groups.find((g) => g.id === about.group) : undefined
   if (group) {
     const mine = all.filter((e) => e.group === group.id)
-    return `${group.ar}: أعرف منها ${counted(mine.length, KINDS)}، مثل ${mine.slice(0, 10).map((e) => e.ar).join('، ')}${mine.length > 10 ? ' وغيرها' : ''}. قل: ابنِ لي ${mine[0]!.ar}.`
+    return `${group.ar}: أعرف منها ${counted(mine.length, KINDS)}، مثل ${mine.slice(0, 10).map((e) => e.ar).join('، ')}${mine.length > 10 ? ' وغيرها' : ''}. قل «ابنِ لي» مع الاسم الذي تريده.`
   }
   return `أستطيع بناء ${counted(all.length, KINDS)} في ماينكرافت، بـ ${b.styles.size} ستايلاً: ${b.groups.map((g) => g.ar).join('، ')}. اسألني عن أي قسم، أو قل مثلاً: ابنِ لي قلعة يابانية.`
 }
