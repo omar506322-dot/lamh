@@ -1,7 +1,7 @@
 {
   "name": "lamh",
   "productName": "LAMH",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Arabic-first voice and vision assistant that works on your Windows PC with you",
   "author": "NEXORA",
   "private": true,

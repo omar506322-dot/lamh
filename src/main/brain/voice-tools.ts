@@ -7,7 +7,7 @@ const DAILY = [
   'app.open', 'app.close', 'window.focus', 'window.state', 'window.list', 'ui.read', 'ui.act', 'input.click', 'input.type', 'input.hotkey', 'input.scroll', 'screen.look',
   'file.open', 'file.search', 'browser.open', 'browser.search', 'browser.read', 'browser.act', 'reference.find',
   'blender.open', 'blender.create_table', 'blender.create_furniture', 'blender.add_object', 'blender.set_look', 'blender.transform', 'blender.lighting', 'blender.undo',
-  'minecraft.build', 'minecraft.change', 'minecraft.undo', 'unreal.open', 'unreal.add', 'unreal.build', 'unreal.change', 'unreal.import', 'unreal.undo'
+  'minecraft.build', 'minecraft.change', 'minecraft.undo', 'unreal.open', 'unreal.build'
 ]
 
 export const FIND_TOOL: WireTool = {
