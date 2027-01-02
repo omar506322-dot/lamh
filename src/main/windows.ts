@@ -24,6 +24,8 @@ function create(name: string, options: Electron.BrowserWindowConstructorOptions)
 }
 
 const NOTCH = { width: 760, height: 420 }
+/** Room around the shape for its ears and its glow. */
+const ROUND = 26
 
 /** The notch is the app: it owns the microphone and the speaker. The settings window exists only while it is open. */
 export function createWindows(onClosed: () => void, onCrash: (reason: string) => void, mouse: () => Electron.Point = () => screen.getCursorScreenPoint()) {
@@ -60,12 +62,30 @@ export function createWindows(onClosed: () => void, onCrash: (reason: string) =>
     window: () => (!notch.isDestroyed() && notch.isVisible() ? notch.getBounds() : null),
     onTouch(on) {
       if (notch.isDestroyed()) return
-      notch.setIgnoreMouseEvents(!on)
+      touched = on
+      if (!asking) notch.setIgnoreMouseEvents(!on)
       notch.webContents.send('nexora:notch.touched', on)
     }
   })
+  let touched = false
+  let asking = false
+  let over = false
+  let size: NotchSize = { width: 132, height: 30 }
+  /**
+   * While it asks, the window is cut to the shape and takes every click there: nothing has to notice the mouse first. A
+   * game on the whole screen is a topmost window too and comes over the notch whenever it is touched; then the click on
+   * "موافق" went to the game.
+   */
+  function hold(): void {
+    if (notch.isDestroyed()) return
+    const width = Math.min(NOTCH.width, size.width + 2 * ROUND)
+    notch.setShape(asking ? [{ x: Math.round((NOTCH.width - width) / 2), y: 0, width, height: Math.min(NOTCH.height, Math.ceil(size.height) + ROUND) }] : [])
+    notch.setIgnoreMouseEvents(!asking && !touched)
+  }
+  const onTop = setInterval(() => { if ((asking || over) && !notch.isDestroyed() && notch.isVisible()) notch.moveTop() }, 200)
+  onTop.unref()
   notch.webContents.on('did-finish-load', () => touch.forget())
-  notch.on('closed', () => { touch.stop(); onClosed() })
+  notch.on('closed', () => { touch.stop(); clearInterval(onTop); onClosed() })
   // The page rebuilds itself from the main process, microphone included. One that keeps dying is left alone.
   let crashes: number[] = []
   notch.webContents.on('render-process-gone', (_e, { reason }) => {
@@ -126,14 +146,26 @@ export function createWindows(onClosed: () => void, onCrash: (reason: string) =>
       overlayWanted = visible
       for (const overlay of overlays.values()) visible ? overlay.showInactive() : overlay.hide()
     },
-    /** Out of the way of games and full-screen video. */
-    showNotch(visible: boolean) {
+    /** Out of the way of games and full-screen video; what it does show there (`above`) has to stay over them. */
+    showNotch(visible: boolean, above = false) {
+      over = above
       if (notch.isDestroyed() || visible === notch.isVisible()) return
       if (visible) notch.showInactive()
       else notch.hide()
     },
     /** How large the shape is drawn now: only there it takes clicks. */
-    notchSize: (size: NotchSize) => touch.resize(size),
+    notchSize(next: NotchSize) {
+      touch.resize(next)
+      size = next
+      if (asking) hold()
+    },
+    /** A question waits for its answer. */
+    notchAsks(on: boolean) {
+      if (on === asking) return
+      asking = on
+      hold()
+      if (on && !notch.isDestroyed()) notch.moveTop()
+    },
     notchFocus(on: boolean) {
       notch.setFocusable(on)
       if (on) notch.focus()

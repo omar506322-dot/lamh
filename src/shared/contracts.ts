@@ -177,6 +177,8 @@ export interface ApprovalRequest {
   stepId: string
   tool: string
   category?: SensitiveCategory
+  /** A spoken "موافق" is enough. */
+  byVoice: boolean
   /** Exactly what will happen, in Arabic, with real names and paths. */
   summary: string
   details: Record<string, unknown>

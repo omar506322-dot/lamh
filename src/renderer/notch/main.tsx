@@ -141,6 +141,7 @@ function Notch() {
               <small>{t.approvalTitle}</small>
               <h2 dir="auto">{approval!.summary}</h2>
               <Details a={approval!} />
+              {approval!.byVoice && <small className="left">{t.sayYes}</small>}
               {notice && warned && <p className="again" role="alert" dir="auto">{notice}</p>}
               <div className="buttons">
                 <button className="yes" onClick={() => void answer(approval!.id, true)}>{t.approve}</button>

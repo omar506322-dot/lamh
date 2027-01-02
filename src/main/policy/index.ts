@@ -57,6 +57,7 @@ export function createPolicyEngine({ store, now }: { store: AuditStore; now: () 
         }
       } catch {
         risk = 'sensitive'
+        category = 'admin'
         reason = 'تعذر تقدير الخطورة'
       }
       if (risk === 'sensitive') return utteranceComplete ? { type: 'ask', risk, ...(category && { category }), ...(reason && { reason }) } : { type: 'defer', risk }
@@ -66,7 +67,7 @@ export function createPolicyEngine({ store, now }: { store: AuditStore; now: () 
     requestApproval({ spec, args, taskId, stepId, category, reason }) {
       const at = now()
       const request: ApprovalRequest = {
-        id: randomUUID(), taskId, stepId, tool: spec.name, ...(category && { category }),
+        id: randomUUID(), taskId, stepId, tool: spec.name, ...(category && { category }), byVoice: !needsClick(category),
         summary: approvalSummary(spec, args, reason),
         // Exactly what will run. A masked line here could hide the very thing being approved; logs and the database mask.
         details: structuredClone(args),

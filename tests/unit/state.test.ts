@@ -56,7 +56,7 @@ describe('assistant state', () => {
   })
   it('a pending approval outranks everything but an error, and an error lasts until the user speaks', () => {
     const { bus, machine } = setup()
-    bus.emit('approval', { id: 'a', taskId: 't', stepId: 's', tool: 'x', summary: '', details: {}, createdAt: 0, expiresAt: 1 })
+    bus.emit('approval', { id: 'a', taskId: 't', stepId: 's', tool: 'x', summary: '', byVoice: true, details: {}, createdAt: 0, expiresAt: 1 })
     bus.emit('task', task('running'))
     expect(machine.state).toBe('awaiting_approval')
     bus.emit('voice', { type: 'error', message: 'لا يوجد ميكروفون', fatal: true, at: 0 })

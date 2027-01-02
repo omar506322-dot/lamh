@@ -101,7 +101,7 @@ export function createMinecraftTools({ host, bus, now = Date.now, places = gameP
     }),
     {
       ...implement('minecraft.command', {
-        assess: ({ command }) => onServer() ?? (judge(command).verdict === 'ask' ? { risk: 'sensitive', category: 'run_code', reason: 'أمر يغيّر العالم ولا يمكن التراجع عنه' } : null),
+        assess: ({ command }) => onServer() ?? (judge(command).verdict === 'ask' ? { risk: 'sensitive', reason: 'أمر يغيّر العالم ولا يمكن التراجع عنه' } : null),
         run: guarded(async ({ command, purpose }, ctx) => {
           const { verdict, why } = judge(command)
           if (verdict === 'refuse') return { ok: false, verified: false, summary: `لا أنفذ هذا الأمر (${why}): فهو يخص إدارة الخادم أو ملفاته. اكتبه بنفسك إن أردت.`, error: 'refused' }

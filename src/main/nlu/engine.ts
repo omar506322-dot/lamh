@@ -5,13 +5,15 @@ import { createdKind, DESIGN_PROGRAM, parse, type Domain, type GrammarEnv, type 
 import { answering } from './desk'
 import { INTERRUPTS, NO, PREFACE, QUESTION, YES, matchVerb } from './lexicon'
 import { isMinecraft } from './minecraft'
-import { tokenize, type Token } from './normalize'
+import { normalize, tokenize, type Token } from './normalize'
 
 export interface NluContext {
   activeTask: Task | null
   /** Process name or window title of the application in front. */
   activeApp: string | null
   awaitingApproval: boolean
+  /** The tool that waits for the answer. */
+  asked?: string
   /** Kind of the last created object ("table", "chair", "cube") or any name; decides what "خليها" refers to. */
   lastObject: string | null
   assistantSpeaking: boolean
@@ -104,6 +106,27 @@ export function readApproval(tokens: Token[]): boolean | null {
   return yes === no ? null : yes
 }
 
+/** Said around a yes: "يلا احذف وأنا أوافق", "قلت لك موافق", "تمام". */
+const FINE = /^(?:ok|okay|اوكي|اوك|تمام|يلا|يالله|اه|ايه|اها|ايوا|ماشي|مية مية|بالضبط|صح|اكيد)$/
+const DO_IT = /^(?:و|ف)?(?:احذف|احذفه|احذفها|احذفهم|احذفو|حذف|الحذف|امسح|امسحه|امسحها|المسح|شيل|شيله|شيلها|شيلهم|اكسر|اكسره|اكسرها|كسر|كسره|كسرها|كسرهم|اهدم|اهدمه|اهدمها|هدم|ازل|ازله|ازلها|delete|remove|نفذ|نفذه|نفذها|سوي|سويه|سويها|اعمل|اعمله|اعملها|كمل)$/
+const AROUND = /^(?:و?انا|خلص|يا|لك|الك|قلت|قلتلك|بقلك|حكيت|حكيتلك|اقول|بقول|كبست|ضغطت|علي|كل|كلو|كله|كلها|شي|اشي|شيء|كلشي|اللي|الي|يلي|بنيته|بنيتها|سويته|عملته|انت|هذا|هاد|هاي|هذه|هذي|البناء|المبني|الامر|الطلب|كم|مره|please)$/
+const REMOVES = /undo|trash|remove|delete/
+/** A yes inside a few words that say nothing else. Every word has to be known: what is negated, asked or new is no yes. */
+export function agrees(tokens: Token[], asked: string | undefined): boolean {
+  let yes = false
+  for (let i = 0; i < tokens.length; ) {
+    const t = tokens[i]!
+    if (t.n === '?' || t.quoted || NO.match(tokens, i)) return false
+    const said = YES.match(tokens, i) ?? (/^و/.test(t.n) ? YES.match([{ ...t, n: t.n.slice(1) }], 0) : null)
+    if (said) { yes = true; i += said.len; continue }
+    if (FINE.test(t.n)) yes = true
+    else if (DO_IT.test(t.n)) yes ||= REMOVES.test(asked ?? '')
+    else if (!t.punct && !AROUND.test(t.n)) { const filler = PREFACE.match(tokens, i); if (filler?.value !== 'filler') return false; i += filler.len; continue }
+    i++
+  }
+  return yes
+}
+
 export interface EngineOptions {
   now: () => number
   hasTool: (name: string) => boolean
@@ -158,9 +181,13 @@ export function createLiveIntentEngine({ now, hasTool, programs }: EngineOptions
     if ((ctx.assistantSpeaking || at - quietSince < ECHO_TAIL_MS) && isEcho(tokens, spoken)) return []
 
     const out: LiveIntent[] = []
-    const { items } = parse(text, u.env)
+    const parsed = parse(text, u.env)
+    // "الصوت لا يكفي" is no order to stop.
+    const items = parsed.items.filter((k) => !(k.type === 'interrupt' && /^(?:ب|ت|ي)?كفي$/.test(normalize(text.slice(k.start, k.end))) && /(?:^|\s)(?:لا|ما|مش|مو)\s*$/.test(text.slice(0, k.start))))
+    // While something waits for a yes, "موافق" answers that, and does not press a button in some other window as well.
+    if (!final && ctx.awaitingApproval && items.some((k) => k.type === 'action' && k.tool === 'ui.answer')) return []
     if (final && ctx.awaitingApproval) {
-      const answer = readApproval(tokens)
+      const answer = readApproval(tokens) ?? (agrees(tokens, ctx.asked) || null)
       const forbids = items.length > 0 && items.every((k) => (k.type === 'negated' && k.lemma) || (k.type === 'action' && k.tool === 'ui.answer' && /^(?:no|cancel|dont_save)$/.test(String(k.args.answer))))
       if (answer !== null || forbids) return [{ kind: 'approval', approved: answer ?? false, confidence: 0.95, utteranceId: id, text }]
     }

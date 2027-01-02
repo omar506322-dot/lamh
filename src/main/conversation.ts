@@ -510,20 +510,20 @@ export function createConversation({ bus, engine, orchestrator, registry, brain,
   }
 
   let activeApp: string | null = null
-  const waiting = new Set<string>()
+  const waiting = new Map<string, string>()
   const off = [
     bus.on('voice', onVoice),
     bus.on('task', onTask),
     bus.on('approval', (a) => {
-      waiting.add(a.id)
-      engine.setContext({ awaitingApproval: true })
+      waiting.set(a.id, a.tool)
+      engine.setContext({ awaitingApproval: true, asked: [...waiting.values()][0]! })
       const text = `أحتاج إلى موافقتك: ${a.summary}`
       remember(`LAMH: ${text}`)
       if (!talking) void speaker.say(text)
     }),
     bus.on('approvalResolved', (a) => {
       waiting.delete(a.id)
-      engine.setContext({ awaitingApproval: waiting.size > 0 })
+      engine.setContext({ awaitingApproval: waiting.size > 0, asked: [...waiting.values()][0] ?? '' })
     }),
     // A brain turn or a new request answers for itself; only a resume that found nothing needs words.
     bus.on('health', (h) => { if (h.component === 'blender' && !h.ok) engine.setContext({ lastObject: null }) }),

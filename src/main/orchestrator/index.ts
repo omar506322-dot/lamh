@@ -607,13 +607,17 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
       for (const p of pending) resolveApproval(p.id, false, 'voice')
       return
     }
-    // One question at a time, and the answer must have begun after the question was asked.
-    const [only] = pending
-    if (!only || pending.length > 1 || (startedAt.get(intent.utteranceId) ?? Infinity) < only.createdAt) {
-      if (only) log({ kind: 'policy', message: 'سمعت موافقة، لكنها غير واضحة لأي طلب. استخدم الزر.', ok: false })
+    // The answer is to the question on screen, which is the oldest, and must have begun after it was asked. The same question twice needs one answer.
+    const [shown] = pending
+    if (!shown) return
+    if ((startedAt.get(intent.utteranceId) ?? Infinity) < shown.createdAt) {
+      log({ kind: 'policy', message: 'سمعت موافقتك قبل أن يظهر الطلب. قل «موافق» مرة أخرى.', ok: false })
       return
     }
-    if (resolveApproval(only.id, true, 'voice') === 'needs_click') bus.emit('voice', { type: 'error', message: 'هذه الخطوة تحتاج ضغطة على الزر، فالصوت وحده لا يكفي لها.', fatal: false, at: now() })
+    const same = pending.filter((p) => p !== shown && p.tool === shown.tool && p.summary === shown.summary)
+    const outcome = resolveApproval(shown.id, true, 'voice')
+    if (outcome === 'approved') for (const p of same) resolveApproval(p.id, true, 'voice')
+    if (outcome === 'needs_click') bus.emit('voice', { type: 'error', message: 'هذه الخطوة تحتاج ضغطة على الزر، فالصوت وحده لا يكفي لها.', fatal: false, at: now() })
   }
 
   function resolveApproval(id: string, approved: boolean, by: 'voice' | 'click'): ResolveOutcome {
@@ -634,7 +638,7 @@ export function createOrchestrator({ registry, policy, host, bus, store, now, on
       publish(step.task)
     } else {
       step.approvalId = undefined
-      log({ kind: 'approval', ...ref, message: `رُفضت: ${step.data.title}`, ok: false })
+      log({ kind: 'approval', ...ref, message: `${outcome === 'expired' ? 'انتهت مهلتها' : by === 'click' ? 'رفضت بالزر' : 'رفضت بالصوت'}: ${step.data.title}`, ok: false })
       settle(step, 'cancelled', failure(outcome === 'expired' ? 'انتهت مهلة الموافقة فلم أنفذها.' : 'لم توافق، فلم أنفذها.', outcome === 'expired' ? 'approval expired' : 'refused by the user'))
     }
     pump()

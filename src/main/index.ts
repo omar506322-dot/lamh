@@ -310,7 +310,7 @@ async function start(): Promise<void> {
     return b.x <= s.x && b.y <= s.y && b.x + b.width >= s.x + s.width && b.y + b.height >= s.y + s.height
   }
   let engagedUntil = 0
-  const showNotch = (): void => windows.showNotch(!covered || now() < engagedUntil || policy.pending().length > 0 || orchestrator.tasks().some((t) => t.status === 'active'))
+  const showNotch = (): void => windows.showNotch(!covered || now() < engagedUntil || policy.pending().length > 0 || orchestrator.tasks().some((t) => t.status === 'active'), covered)
   function engage(): void {
     engagedUntil = now() + 6000
     showNotch()
@@ -318,8 +318,9 @@ async function start(): Promise<void> {
   }
   bus.on('voice', (e) => { if (['partial', 'final', 'assistant_text', 'error'].includes(e.type)) engage() })
   bus.on('task', engage)
-  bus.on('approval', engage)
-  bus.on('approvalResolved', engage)
+  const asks = (): void => { engage(); windows.notchAsks(policy.pending().length > 0) }
+  bus.on('approval', asks)
+  bus.on('approvalResolved', asks)
 
   // ── Eyes: a small live picture of the screen, only while the assistant is in use, and only on this PC ──
   let looking = false
@@ -397,6 +398,7 @@ async function start(): Promise<void> {
     const outcome = orchestrator.resolveApproval(id, approved, 'click')
     // The card of a request that is over must not stay.
     if (outcome === 'unknown') bus.emit('approvalResolved', { id, approved: false, by: 'timeout' })
+    trace('policy', `${approved ? 'yes' : 'no'} by the button: ${outcome}`)
     return outcome === 'approved' || outcome === 'refused' ? 'taken' as const : 'over' as const
   })
   handle('window.showSettings', [], () => windows.showSettings())
