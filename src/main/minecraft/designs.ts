@@ -26,6 +26,8 @@ export interface Plan {
   floors?: number
   art?: Art
   text?: string
+  /** What it is about: wheat, honey, cats. */
+  about?: string
   materials: Partial<Record<Role, string>>
 }
 type P = Palette

@@ -138,6 +138,7 @@ export const catalog = {
     input: z.object({
       design: minecraftDesign.optional(),
       kind: z.string().max(60).optional().describe('one of 700 other ready kinds, by id or Arabic name: restaurant, white_castle, pirate_ship, dragon. minecraft_catalog finds ids'),
+      about: z.string().max(40).optional().describe('what the building is about or sells, when the user says it: wheat, honey, cats (مطعم قمح = kind restaurant, about wheat). Shown by its picture, colours, goods and field'),
       style: z.string().max(40).optional().describe('japanese, modern, medieval, moroccan, gothic, futuristic, … with a design or kind'),
       size: minecraftSize.optional(),
       floors: z.number().int().min(1).max(40).optional(),
@@ -159,6 +160,8 @@ export const catalog = {
       scale: z.number().min(0.4).max(3).optional(),
       taller: z.number().min(0.4).max(3).optional(),
       size: minecraftSize.optional(),
+      kind: z.string().max(60).optional().describe('turn it into another kind in the same place: shop, restaurant'),
+      about: z.string().max(40).optional().describe('what it is about or sells: wheat, honey, cats'),
       style: z.string().max(40).optional().describe('rebuild it in this style: japanese, modern, medieval, …; "another" for the next one'),
       floors: z.number().int().min(1).max(40).optional(),
       addFloors: z.number().int().min(-7).max(7).optional(),
@@ -169,7 +172,7 @@ export const catalog = {
     risk: 'reversible', usesInput: true, resource: 'minecraft'
   },
   'minecraft.catalog': { title: { ar: 'ما يمكن بناؤه في ماينكرافت', en: 'What can be built in Minecraft' }, description: 'The encyclopedia of 700 ready kinds of buildings and things, and the styles. Search it by a word (Arabic or English) to get the `kind` for minecraft.build; without a search it says in general what can be built.', input: z.object({ search: z.string().max(60).optional(), group: z.string().max(40).optional().describe('houses, shops, civic, castles, towers, skyscrapers, worship, bridges, monuments, ships, aircraft, vehicles, nature, animals, characters, pixel, gardens, fun, industry, objects, compounds'), styles: z.boolean().optional() }), risk: 'read' },
-  'minecraft.undo': { title: { ar: 'تراجع في ماينكرافت', en: 'Undo in Minecraft' }, description: 'Take back the last change of the Minecraft build, or with whole=true remove the whole last build. Only blocks that were built are removed.', input: z.object({ whole: z.boolean().optional(), kind: z.string().max(60).optional().describe('only when the last build is this kind') }), risk: 'reversible', usesInput: true, resource: 'minecraft' },
+  'minecraft.undo': { title: { ar: 'تراجع في ماينكرافت', en: 'Undo in Minecraft' }, description: 'Take back the last change of the Minecraft build, with whole=true remove the whole last build, or with all=true everything LAMH built in this world. Only blocks that were built are removed. Only when the user asks to remove or to undo.', input: z.object({ whole: z.boolean().optional(), all: z.boolean().optional(), kind: z.string().max(60).optional().describe('only when the last build is this kind') }), risk: 'reversible', usesInput: true, resource: 'minecraft' },
   'minecraft.command': { title: { ar: 'أمر ماينكرافت', en: 'Minecraft command' }, description: 'Run one other command in the user\'s own world, without the slash: time set day, weather clear, gamemode creative, tp, give. Not for building.', input: z.object({ command: z.string().min(2).max(240), purpose: z.string().max(120).optional().describe('Arabic, a few words') }), risk: 'reversible', usesInput: true, resource: 'minecraft' },
   'minecraft.go': {
     title: { ar: 'تحرّك في ماينكرافت', en: 'Move in Minecraft' },

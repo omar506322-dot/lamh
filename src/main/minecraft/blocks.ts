@@ -72,6 +72,7 @@ export const MATERIALS: Record<string, Material> = Object.fromEntries([
   stone('blackstone', 'polished_blackstone_bricks', 'polished_blackstone_brick', 'polished_blackstone_brick_wall', '#302a31', 'حجر أسود'),
   stone('sandstone', 'smooth_sandstone', 'smooth_sandstone', 'sandstone_wall', '#dfd6aa', 'حجر رملي'),
   stone('red_sandstone', 'smooth_red_sandstone', 'smooth_red_sandstone', 'red_sandstone_wall', '#b5621f', 'حجر رملي أحمر'),
+  stone('hay', 'hay_block[axis=y]', undefined, 'oak_fence', '#a68b0c', 'قش'),
   stone('quartz', 'smooth_quartz', 'smooth_quartz', 'diorite_wall', '#ece6df', 'كوارتز'),
   stone('andesite', 'polished_andesite', 'polished_andesite', 'andesite_wall', '#848685', 'أنديسايت'),
   stone('nether_brick', 'nether_bricks', 'nether_brick', 'nether_brick_fence', '#2c151a', 'طوب داكن'),
@@ -99,7 +100,7 @@ const SAID: [string, string][] = [
   ['stone', 'stone bricks|حجر|حجري|حجرية|صخر'], ['cobblestone', 'cobble|حجر خشن'], ['brick', 'bricks|طوب|قرميد|آجر'], ['deepslate', 'slate|حجر غامق'], ['blackstone', 'حجر اسود'],
   ['sandstone', 'sand|رمل|رملي|حجر رملي'], ['quartz', 'marble|رخام|كوارتز|مرمر'], ['white_concrete', 'concrete|باطون|اسمنت|خرسانة|cement'], ['iron', 'metal|حديد|معدن|steel'],
   ['gold', 'golden|ذهب|ذهبي|دهب'], ['diamond', 'الماس|دايموند|ماس'], ['emerald', 'زمرد'], ['glass', 'زجاج|قزاز'], ['snow', 'ثلج|تلج'], ['copper', 'نحاس'], ['bamboo', 'بامبو|خيزران'],
-  ['mossy', 'moss|حجر قديم'], ['prismarine', 'بريزمارين'], ['obsidian', 'اوبسيديان|سبج'], ['nether_brick', 'nether bricks'], ['mud_brick', 'mud|طين'], ['white_wool', 'wool|صوف|قماش|fabric']
+  ['mossy', 'moss|حجر قديم'], ['hay', 'قش|تبن|straw'], ['prismarine', 'بريزمارين'], ['obsidian', 'اوبسيديان|سبج'], ['nether_brick', 'nether bricks'], ['mud_brick', 'mud|طين'], ['white_wool', 'wool|صوف|قماش|fabric']
 ]
 /** Material or colour → the words for it, for understanding speech. */
 export const MATERIAL_WORDS: [string, string][] = [...SAID.map(([name, words]): [string, string] => [name, `${name.replace(/_/g, ' ')}|${words}`]), ...DYES.map(([dye, , , ar]): [string, string] => [dye, `${ar}|${dye.replace('_', ' ')}`])]

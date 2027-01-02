@@ -204,6 +204,7 @@ const NAMES = words('سمي|سميه|اسم|اكتب|اختار|اختر|نوع|
  * "Do what was asked and nothing more", held by rule: a small model likes to fill in the other fields as well and to press
  * OK at the end. Returns what to tell the model, or null.
  */
+const TAKES_AWAY = /(?:^|\s)(?:و|ف)?(?:احذف|حذف|امسح|مسح|شيل|ازل|ازال|كسر|اكسر|هدم|اهدم|دمر|فجر|نظف|خرب|تراجع|رجع|ارجع|الغ|الغي|undo|remove|delete|destroy|back)|(?:ما|مش|مو|لا) (?:بدي|عجب|اريد|حلو)|غلط|خطا/
 export function unasked(tool: string, args: Record<string, unknown>, request: string): string | null {
   const said = normalize(request)
   // "اطبع المشروع" is Ctrl+P; saving over a project is not for the model to decide.
@@ -213,6 +214,8 @@ export function unasked(tool: string, args: Record<string, unknown>, request: st
     const system = SYSTEM_KEYS.find(([pressed]) => pressed(keys))
     if (system && !system[1].test(said) && !PRESSES.test(said)) return 'Not pressed: this shortcut belongs to Windows and the user did not ask for it. Go on with the request itself, with the tools made for it.'
   }
+  // "زيد عمق المسبح" once took the whole building away.
+  if (/^(?:minecraft|blender|unreal|polyboard)\.undo$/.test(tool) && !TAKES_AWAY.test(said)) return 'Nothing was undone: the user did not ask to remove or undo anything. Do what they asked with the other tools, or say in one sentence what you cannot do.'
   // A cup is not a lamp: the ready pieces of furniture are only for who asked for one.
   if (tool === 'blender.create_furniture' || tool === 'blender.create_table') {
     const kind = tool === 'blender.create_table' ? 'table' : String(args.kind)

@@ -4,10 +4,11 @@
  */
 import type { Design } from '../minecraft/designs'
 import { MATERIAL_WORDS } from '../minecraft/blocks'
+import { TOPICS } from '../minecraft/topics'
 import { book, coasterThemes, offered, type Book } from '../minecraft/encyclopedia'
 import * as L from './lexicon'
 import { Lexicon, type Lemma } from './lexicon'
-import { normalize, parseNumber, type Token } from './normalize'
+import { normalize, parseNumber, tokenize, type Token } from './normalize'
 import { PEACEFUL } from './reword'
 
 interface MinecraftCommand { tool: 'minecraft.build' | 'minecraft.change' | 'minecraft.undo' | 'minecraft.command' | 'minecraft.world' | 'minecraft.play' | 'minecraft.go' | 'minecraft.catalog' | 'input.hotkey'; args: Record<string, unknown>; lemma: Lemma; openEnded?: boolean }
@@ -121,6 +122,7 @@ const WAYS = new Lexicon<Way>([
 const STEPS = new Lexicon<true>([[true, 'بلوك|بلوكات|مكعب|مكعبات|خطوة|خطوات|متر|أمتار|blocks|block|steps']])
 const SINGLE = new Lexicon<true>([[true, 'سنجل بلاير|سنقل بلاير|سينجل بلاير|سنجل|لعب فردي|لاعب واحد|لعب لحالي|single player|singleplayer']])
 const BACK_TO_GAME = new Lexicon<true>([[true, 'back to game|back to the game|باك تو جيم|باك تو قيم|باك تو غيم']])
+const BECOMES = /^(?:يكون|تكون|يكونلي|يصير|تصير|بكون|يصبح|be|become)$/
 const DESIGNS = /^(?:صمم|صممي|صمملي|design)$/
 const TURN_ME = /^(خليني|حولني|صيرني|اعملني|سويني)$/
 
@@ -187,6 +189,8 @@ export function minecraft(t: readonly Token[], from: number, end: number, head: 
     words.push(t[i]!)
   }
   if (!named && !inGame) return null
+  // "كسر" breaks nothing anywhere else.
+  if (!head.lemma && BREAK.test(words[0]?.n ?? '')) head = { lemma: 'delete', pronoun: /(?:ه|ها|هم)$/.test(words[0]!.n), want: false }, words = words.slice(1), from++
   if (words[0]?.n === 'تراجع' && words[1]?.n === 'عن' && (BUILDING.match(words, 2) ?? DESIGN.match(words, 2))?.len === words.length - 2) return [{ tool: 'minecraft.undo', args: {}, lemma: 'make' }]
   // Another program in the same sentence, or a word in quotation marks, is not for this table.
   if (words.some((w, i) => w.quoted || (L.APPS.match(words, i) && !kindAt(words, i, words.length)))) return null
@@ -308,6 +312,37 @@ class Words {
   }
 }
 type Own = (test: RegExp) => boolean
+
+const TOPIC = new Lexicon<string>(TOPICS.map((x) => [x.id, x.words]))
+/** Said between the building and what it is about: "محل بيع قمح", "مطعم عن القمح", "بيت خاص بالقطط". */
+const ABOUT = /^(?:ال|ل|ب)?(?:بيع|يبيع|تبيع|يقدم|عن|ثيمه|ثيم|موضوعه|موضوعها|فكرته|خاص|خاصه|مخصص|متخصص|تبع|حق|بتاع|كله|كلها|كلو|selling|about|for|themed)$/
+const PLAIN_THINGS: ReadonlySet<string> = new Set(['statue', 'pixel_art', 'ship', 'bridge', 'wall', 'pyramid'])
+const HOUSES: ReadonlySet<string> = new Set(['houses', 'shops', 'civic', 'castles', 'towers', 'skyscrapers', 'industry', 'gardens', 'fun'])
+const mayBeAbout = (thing: Record<string, unknown>): boolean => (thing.design ? !PLAIN_THINGS.has(String(thing.design)) : HOUSES.has(book().entries.get(String(thing.kind))?.group ?? ''))
+/** What the building is about; "وقمح" is something else beside it. */
+function topic(w: Words): string | null {
+  const start = w.i
+  while (ABOUT.test(w.at?.n ?? '')) w.i++
+  const m = TOPIC.match(w.t, w.i)
+  if (!m || m.conj) { w.i = start; return null }
+  w.i += m.len
+  return m.value
+}
+/** "a wheat restaurant": before the building, and only right before it. */
+function topicFirst(w: Words): string | null {
+  const start = w.i
+  if (!/^[a-z]/.test(w.at?.n ?? '')) return null
+  const about = topic(w)
+  const at = w.i
+  const thing = about ? w.thing() : null
+  w.i = thing && mayBeAbout(thing) ? at : start
+  return w.i === at && about ? about : null
+}
+/** The building inside a few words that are not an order: what a model wrote as the purpose of its build. */
+export function buildingIn(text: string): Record<string, unknown> | null {
+  const [found] = things(tokenize(text), 0, true).found
+  return found ?? null
+}
 
 function world(w: Words, head: MinecraftHead, verb: string, own: Own): MinecraftCommand[] | null {
   const start = w.i
@@ -446,14 +481,36 @@ function goOn(w: Words, own: Own): MinecraftCommand[] | null {
   return null
 }
 
+const BREAK = /^(?:و|ف)?(?:كسر|كسري|كسره|كسرها|كسرهم|كسرلي|اكسر|اكسره|اكسرها|اكسرهم|اكسرلي|هدم|اهدم|اهدمه|اهدمها|اهدمهم|دمر|دمره|دمرها|دمرهم|فجر|نظف|خرب|destroy|demolish)$/
+const ALL_OF = /^(?:ب|ل)?(?:ال)?(?:كل|كلو|كله|كلها|كلهم|كلشي|كلشيء|جميع|كافه|all|everything)$/
+const THINGS_BUILT = /^(?:ال)?(?:شي|اشي|شيء|اشياء|اشيا|شغلات|مباني|مبان|بنايات|ابنيه|بيوت|بناء|بنا|buildings|builds|things|of|the)$/
+const THAT_WHICH = /^(?:اللي|الي|يلي|الذي|التي|ما|مما|that|which|you)$/
+const YOU_BUILT = /^(?:انت|هو|قد|بنيته|بنيتها|بنيتهم|بنيتهن|بنيتو|بنيت|بنيتوا|سويته|سويتها|سويتهم|سويتو|سويت|عملته|عملتها|عملتهم|عملتو|عملت|صنعته|built|made|هون|هنا|هان|لي|بالعالم|you|كله|كلو|كلها|كلهم)$/
+/** "كل شي بنيته": all of it. "اللي بنيته": what was built last. */
+function everything(w: Words): 'all' | 'last' | null {
+  const start = w.i
+  let [all, built] = [false, false]
+  for (; w.i < w.t.length; w.i++) {
+    const { n } = w.at!
+    if (ALL_OF.test(n)) all = true
+    else if (/^(?:بنيت|سويت|عملت|صنعت|built|made)/.test(n)) built = true
+    else if (!THINGS_BUILT.test(n) && !THAT_WHICH.test(n) && !YOU_BUILT.test(n) && !w.at!.punct) { w.i = start; return null }
+  }
+  if (all) return 'all'
+  w.i = start
+  return built ? 'last' : null
+}
+
 function take(w: Words, head: MinecraftHead): MinecraftCommand[] | null {
   if (head.lemma !== 'delete') return null
   const start = w.i
+  const all = everything(w)
+  if (all) return [{ tool: 'minecraft.undo', args: all === 'all' ? { all: true } : { whole: true }, lemma: 'delete', ...(all === 'all' && { openEnded: true }) }]
   w.skip()
   const what = w.take(BUILDING) ?? w.thing()
-  if (what) w.take(SIZES)
-  // The name of an entry goes along, so that only that one is taken away.
-  if ((what || head.pronoun) && w.done) return [{ tool: 'minecraft.undo', args: { whole: true, ...(what && 'kind' in what && { kind: what.kind }) }, lemma: 'delete' }]
+  if (what) { w.take(SIZES); topic(w) }
+  // The name goes along, so that only that one is taken away.
+  if ((what || head.pronoun) && w.done) return [{ tool: 'minecraft.undo', args: { whole: true, ...(what && ('kind' in what ? { kind: what.kind } : 'design' in what ? { kind: what.design } : {})) }, lemma: 'delete' }]
   w.i = start
   return null
 }
@@ -522,6 +579,19 @@ function change(w: Words, head: MinecraftHead, own: Own, t: readonly Token[], fr
     const first = coaster()
     const to = coaster() ?? (first ? w.take(names().coasters)?.value : null) ?? ((head.pronoun || lemma === 'set') && first !== 'roller_coaster' ? first : null)
     if (to && w.done && (first || head.pronoun)) return done({ style: to })
+    w.i = start
+  }
+  // "خليه محل قمح", "أريد أن يكون مطعم قمح", "حوّل المطعم إلى محل عسل": another building in the same place.
+  if (['change', 'set', 'make'].includes(lemma ?? '') || head.want) {
+    w.skip()
+    if (w.at?.n === 'ان') w.i++
+    const being = BECOMES.test(w.at?.n ?? '') && !!++w.i
+    let to = being || head.pronoun || lemma === 'change' ? w.thing() : null
+    let about = to && mayBeAbout(to) ? topic(w) : being || head.pronoun ? topic(w) : null
+    w.skip()
+    const second = to && lemma === 'change' && !w.done ? w.thing() : null
+    if (second) { to = second; about = mayBeAbout(second) ? topic(w) : null }
+    if (w.done && (to || about) && (second || being || head.pronoun)) return done({ ...(to && { kind: 'kind' in to ? to.kind : to.design }), ...(about && { about }) }, true)
     w.i = start
   }
   // "غيّر ستايل البيت [إلى ياباني]", "أريد ستايلاً آخر", "خلي شكله ياباني".
@@ -619,6 +689,8 @@ function build(w: Words, head: MinecraftHead, verb: string): MinecraftCommand[] 
       args.style = style.value
       continue
     }
+    if (!args.design && !args.kind && !args.about) { const first = topicFirst(w); if (first) { args.about = first; continue } }
+    if ((args.design || args.kind) && !args.about && mayBeAbout(args)) { const about = topic(w); if (about) { args.about = about; continue } }
     const thing = w.thing()
     if (thing) {
       if (args.design || args.kind) return null
@@ -720,6 +792,9 @@ function things(words: readonly Token[], from: number, sure: boolean): { found: 
     const now = out.at(-1) ?? before
     const size = w.take(SIZES)
     if (size) { now.size ??= size.value; continue }
+    const last = out.at(-1)
+    if (!last) { const first = topicFirst(w); if (first) { before.about = first; continue } }
+    if (last && !last.about && mayBeAbout(last)) { const about = topic(w); if (about) { last.about = about; continue } }
     // "وحديقة" carries its "and" with it.
     const bare = /^و./.test(tok.n) ? { ...tok, n: tok.n.slice(1).replace(/^ال/, '') } : null
     let thing = w.thing()

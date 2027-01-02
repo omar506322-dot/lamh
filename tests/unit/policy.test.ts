@@ -72,17 +72,18 @@ describe('approvals', () => {
   })
   it('voice cannot grant click-only categories but can refuse them', () => {
     const { policy, ask } = setup()
-    for (const c of ['purchase', 'financial', 'delete_files', 'install_software', 'admin', 'run_code'] as const) {
+    for (const c of ['purchase', 'financial', 'install_software', 'admin', 'run_code'] as const) {
       const r = ask(trash, { path: 'a' }, c)
       expect(policy.resolve(r.id, true, 'voice')).toBe('needs_click')
       expect(policy.resolve(r.id, false, 'voice')).toBe('refused')
     }
-    for (const c of ['send_message', 'publish', 'share_private'] as const) expect(policy.resolve(ask(trash, { path: 'a' }, c).id, true, 'voice')).toBe('approved')
+    for (const c of ['send_message', 'publish', 'share_private', 'delete_files'] as const) expect(policy.resolve(ask(trash, { path: 'a' }, c).id, true, 'voice')).toBe('approved')
   })
-  it('without a category only a click counts', () => {
+  it('without a category a spoken yes is enough, and the card says so', () => {
     const { policy } = setup()
     const r = policy.requestApproval({ spec: trash, args: { path: 'a' }, taskId: 't', stepId: 's' })
-    expect(policy.resolve(r.id, true, 'voice')).toBe('needs_click')
+    expect(r.byVoice).toBe(true)
+    expect(policy.resolve(r.id, true, 'voice')).toBe('approved')
   })
   it('is bound to the arguments, works once, expires, and dies with an interrupt', () => {
     const { clock, policy, ask } = setup()

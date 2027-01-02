@@ -216,11 +216,13 @@ const MIDDLES: Record<string, (c: Canvas, y: number, x1: number, z1: number, x2:
   statue: (c, y, _x1, z1, _x2, z2, p) => { const z = Math.round((z1 + z2) / 2); c.set(0, y, z, 'chiseled_stone_bricks').set(0, y + 1, z, p.accent.block) },
   car: (c, y, _x1, z1, _x2, z2, p) => { const z = Math.round((z1 + z2) / 2); c.box(-1, y, z - 2, 1, y, z + 2, p.accent.block).box(-1, y + 1, z - 1, 1, y + 1, z + 1, 'light_blue_stained_glass') }
 }
+/** "of:hay_block" is a store of that block. */
+const pieceOf = (name: string): Piece | undefined => PIECES[name] ?? (name.startsWith('of:') ? (c, x, y, z, i) => void c.box(x, y, z, x, y + (i % 3 === 1 ? 0 : 1), z, name.slice(3)) : undefined)
 export function furnish(k: Kit, list: readonly string[], y: number, x1: number, z1: number, x2: number, z2: number, skip: (x: number, z: number) => boolean): void {
   const inside = new Canvas()
   for (const name of list) MIDDLES[name]?.(inside, y, x1, z1, x2, z2, k.p)
-  const along = list.filter((name) => PIECES[name])
-  if (along.length) for (let x = x1, i = 0; x <= x2; x++, i++) PIECES[along[Math.floor(((x - x1) * along.length) / (x2 - x1 + 1))]!]!(inside, x, y, z2, i, k.p)
+  const along = list.filter(pieceOf)
+  if (along.length) for (let x = x1, i = 0; x <= x2; x++, i++) pieceOf(along[Math.floor(((x - x1) * along.length) / (x2 - x1 + 1))]!)!(inside, x, y, z2, i, k.p)
   for (const [key, s] of inside.cells) {
     const [x, yy, z] = unpack(key)
     // The way in stays free, and nothing grows out of the room.

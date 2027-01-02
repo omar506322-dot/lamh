@@ -1,9 +1,10 @@
 /** The book that is in use: the one inside the program, or a newer copy from the project's page. Read on first use. */
 import bundled from '../../../../encyclopedia/minecraft.txt?raw'
 import type { Design, Plan } from '../designs'
-import type { Material } from '../blocks'
+import { findMaterial, type Material } from '../blocks'
 import { boundsOf, type Canvas } from '../canvas'
 import type { Palette, Role } from '../parts'
+import { dress, topicNamed } from '../topics'
 import { drawEntry, entryNamed, findEntries, floorsIn, readBook, styleNamed, type Book, type Entry, type Style } from './book'
 
 export { entryNamed, findEntries, floorsIn, readBook, styleNamed, type Book, type Entry, type Style }
@@ -40,8 +41,12 @@ const MOST = { height: 150, cells: 90_000 }
 export function drawKind(plan: Plan, e: Entry, materials: Partial<Palette>): { canvas: Canvas; palette: Palette } {
   // "أفعوانية حمراء": what is seen of it is the track.
   if (e.form === 'coaster' && materials.wall) materials = { accent: materials.wall, ...materials }
+  const topic = topicNamed(plan.about)
+  const shop = e.form === 'building'
+  if (topic) e = { ...e, materials: { ...e.materials, ...topic.materials }, ...(shop && { args: { ...e.args, sign: topic.sign, second: topic.second, in: `of:${topic.goods},${e.args.in ?? 'counter'}` } }) }
   for (let s = plan.scale; ; s *= 0.85) {
     const out = drawEntry(book(), e, { s, tall: plan.tall, materials, style: styleOf(plan), ...(plan.floors && { floors: plan.floors }) })
+    if (topic) dress(out.canvas, topic, out.palette, !shop, findMaterial)
     const b = boundsOf(out.canvas.cells.keys())
     if (s < 0.5 || !b || (b.y2 < MOST.height && out.canvas.cells.size < MOST.cells)) return out
   }

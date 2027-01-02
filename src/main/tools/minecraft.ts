@@ -1,4 +1,6 @@
 /** Building in Minecraft by typing commands into the running game: a design or free parts, changes, undo, and a few world commands. */
+import { topicNamed } from '../minecraft/topics'
+import { buildingIn } from '../nlu/minecraft'
 import type { Bus, HostClient, Risk, SensitiveCategory, ToolContext, ToolSpec } from '@shared/contracts'
 import { implement, type ToolArgs } from '@shared/tool-catalog'
 import { hostFailure } from '../host/errors'
@@ -22,7 +24,8 @@ function buildTitle(a: ToolArgs<'minecraft.build'>): string {
   if (a.resume) return 'أكمل البناء في ماينكرافت'
   if (a.again) return 'أبنيه في ماينكرافت'
   const kind = a.kind ? entryNamed(book(), a.kind) : null
-  const name = a.purpose?.trim() || (kind ? kind.ar : a.design ? NAMES[a.design] : a.art ? NAMES.pixel_art : 'بناء خاص')
+  const topic = topicNamed(a.about)
+  const name = a.purpose?.trim() || (topic && kind ? `${kind.ar} ${topic.ar}` : topic && a.design ? `${NAMES[a.design]} ${topic.ar}` : kind ? kind.ar : a.design ? NAMES[a.design] : a.art ? NAMES.pixel_art : 'بناء خاص')
   const style = a.style ? styleNamed(book(), a.style) : null
   const size = a.size && SIZE[a.size] ? ` ${SIZE[a.size]}${(!kind && a.design && FEMININE.has(a.design)) || (kind && /^\S+ة(?: |$)/.test(kind.ar)) ? 'ة' : ''}` : ''
   const looks = [style && `بستايل ${style.ar}`, a.walls && `من ${said(a.walls)}`, a.roof && `بسقف ${said(a.roof)}`].filter(Boolean).join(' و')
@@ -33,7 +36,7 @@ function changeTitle(a: ToolArgs<'minecraft.change'>): string {
     a.style && (a.style === 'another' ? 'ستايل آخر' : `ستايل ${styleNamed(book(), a.style)?.ar ?? coasterLike(a.style)?.ar ?? a.style}`), a.scale !== undefined && (a.scale >= 1 ? 'أكبّره' : 'أصغّره'), a.size && `الحجم ${SIZE[a.size] || 'وسط'}`, a.taller !== undefined && (a.taller >= 1 ? 'أعلّيه' : 'أوطّيه'),
     a.floors !== undefined && `${a.floors} طوابق`, a.addFloors !== undefined && (a.addFloors > 0 ? 'أزيد طابق' : 'أنقص طابق'),
     a.walls && `الحيطان ${said(a.walls)}`, a.roof && `السقف ${said(a.roof)}`, a.floor && `الأرضية ${said(a.floor)}`, a.trim && `الأطراف ${said(a.trim)}`, a.base && `القاعدة ${said(a.base)}`, a.accent && `التفاصيل ${said(a.accent)}`,
-    a.text && 'الكتابة', a.add?.length && 'أضيف عليه'
+    a.kind && `يصير ${entryNamed(book(), a.kind)?.ar ?? a.kind}`, a.about && `موضوعه ${topicNamed(a.about)?.ar ?? a.about}`, a.text && 'الكتابة', a.add?.length && 'أضيف عليه'
   ].filter(Boolean).join('، ')
   return `تعديل البناء: ${what || 'بدون تغيير'}`
 }
@@ -76,11 +79,20 @@ export function createMinecraftTools({ host, bus, now = Date.now, places = gameP
   const approved = (): boolean => agreed !== null && agreed === builder.foreign()
   const guarded = <A>(run: (args: A, ctx: ToolContext) => ReturnType<ToolSpec['run']>) => (args: A, ctx: ToolContext) => run(args, ctx).catch(hostFailure)
 
+  /** A small model writes "محل بيع قمح" as the purpose and a villa as the design. What it calls the thing is what the user said. */
+  const meant = (args: ToolArgs<'minecraft.build'>): ToolArgs<'minecraft.build'> => {
+    if (!args.purpose || args.parts?.length) return args
+    const named = buildingIn(args.purpose) as { kind?: string; about?: string } | null
+    const about = args.about ?? named?.about
+    const { design, kind, ...rest } = args
+    return { ...rest, ...(named?.kind ? { kind: named.kind } : { ...(design && { design }), ...(kind && { kind }) }), ...(about && { about }) }
+  }
+
   const tools: ToolSpec[] = [
     {
       ...implement('minecraft.build', {
         assess: onServer,
-        run: guarded((args, ctx) => builder.build(args, `${buildTitle(args).replace(/^أبني/, 'بنيت').replace(/^أكمّل/, 'كمّلت')}.`, ctx, approved()))
+        run: guarded((args, ctx) => builder.build(meant(args), `${buildTitle(args).replace(/^أبني/, 'بنيت').replace(/^أكمّل/, 'كمّلت')}.`, ctx, approved()))
       }),
       describe: buildTitle
     },
@@ -88,10 +100,13 @@ export function createMinecraftTools({ host, bus, now = Date.now, places = gameP
       ...implement('minecraft.change', { assess: onServer, run: guarded((args, ctx) => builder.change(args, `عدّلت البناء (${changeTitle(args).replace('تعديل البناء: ', '')}).`, ctx, approved())) }),
       describe: changeTitle
     },
-    implement('minecraft.undo', {
-      assess: ({ whole }) => { const mixed = builder.mixed(whole ?? false); return onServer() ?? (mixed ? { risk: 'sensitive', reason: mixed } : null) },
-      run: guarded(({ whole, kind }, ctx) => builder.undo(whole ?? false, ctx, approved(), kind))
-    }),
+    {
+      describe: ({ whole, all }: ToolArgs<'minecraft.undo'>) => (all ? 'أزيل كل ما بنيته في هذا العالم' : whole ? 'أزيل البناء من ماينكرافت' : 'أتراجع عن آخر تعديل في البناء'),
+      ...implement('minecraft.undo', {
+      assess: onServer,
+      run: guarded(({ whole, all, kind }, ctx) => (all ? builder.undoAll(ctx, approved()) : builder.undo(whole ?? false, ctx, approved(), kind)))
+      })
+    },
     implement('minecraft.catalog', {
       run: ({ search, group, styles }) => {
         const found = search ? searchKinds(search) : []

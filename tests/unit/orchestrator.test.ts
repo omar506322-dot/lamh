@@ -320,15 +320,13 @@ describe('amendments', () => {
 
 describe('approvals', () => {
   const trash = { path: 'D:/x/a.txt' }
-  it('deleting asks, needs a click, and runs exactly once', async () => {
+  it('deleting asks, and runs exactly once after the yes', async () => {
     const h = harness()
     const result = h.orchestrator.run({ tool: 'file.trash', args: trash, origin: 'text' })
     expect(h.calls).toHaveLength(0)
     const [request] = h.approvals()
     expect(request!.summary).toContain('D:/x/a.txt')
-    expect(h.orchestrator.resolveApproval(request!.id, true, 'voice')).toBe('needs_click')
-    expect(h.calls).toHaveLength(0)
-    expect(h.orchestrator.resolveApproval(request!.id, true, 'click')).toBe('approved')
+    expect(h.orchestrator.resolveApproval(request!.id, true, 'voice')).toBe('approved')
     expect(h.orchestrator.resolveApproval(request!.id, true, 'click')).toBe('unknown')
     expect(h.tools()).toEqual(['file.trash'])
     await h.done('file.trash')
@@ -384,7 +382,7 @@ describe('approvals', () => {
     expect(h.approvals()).toHaveLength(2)
     expect(h.tools()).not.toContain('blender.python')
   })
-  it('a spoken yes counts only for a question asked before it began, and only for one question', async () => {
+  it('a spoken yes counts only for a question asked before it began, and only for the one on screen', async () => {
     const h = harness({ assess: { 'ui.act': () => ({ risk: 'sensitive', category: 'send_message', reason: 'إرسال رسالة' }) } })
     const send = { elementId: 'e', action: 'invoke', label: 'إرسال' }
     const yes = (utteranceId: string) => h.orchestrator.handleIntent({ kind: 'approval', approved: true, confidence: 1, utteranceId, text: 'نعم' })
@@ -397,9 +395,9 @@ describe('approvals', () => {
     vi.advanceTimersByTime(10)
     h.say('partial', 'late')
     yes('late')
-    expect(h.calls).toHaveLength(0)
-    h.orchestrator.resolveApproval(h.approvals()[1]!.id, false, 'click')
-    yes('late')
+    expect(h.tools()).toEqual(['ui.act'])
+    // The next one is asked about on its own.
+    await h.done('ui.act')
     expect(h.tools()).toEqual(['ui.act'])
   })
 })

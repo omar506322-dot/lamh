@@ -140,7 +140,7 @@ describe('building in a running game', () => {
     expect(kinds(standing(r.world))).toEqual(kinds([...cellsOf({ design: 'cottage' }).values()]))
   })
 
-  it('stopped at any command, undoing leaves the world as it was, or asks first', async () => {
+  it('stopped at any command, undoing leaves the world as it was, or says what may have gone', async () => {
     let sure = 0
     for (const at of [3, 6, 9, 12, 16, 21, 30, 44, 60, 85]) {
       const world = new StandInWorld('26.4')
@@ -151,12 +151,11 @@ describe('building in a running game', () => {
       const stop = new AbortController()
       const r = rig({ world, onSent: (_c, n) => { if (n === at) stop.abort() } })
       await expect(r.run('minecraft.build', { design: 'cottage', base: 'cobblestone' }, { signal: stop.signal }), String(at)).rejects.toThrow()
-      const asked = r.assess('minecraft.undo', { whole: true })
       const undone = await r.run('minecraft.undo', { whole: true })
       if (undone.error !== 'no build') expect(undone, String(at)).toMatchObject({ ok: true })
       const left = new Map([...world.blocks].filter(([, v]) => v !== 'air'))
-      if (!asked) { sure++; expect(left, String(at)).toEqual(before) }
-      // Agreed to or not, nothing of the building stays and nothing of another kind is touched.
+      if (!undone.summary.includes('ذهب معه')) { sure++; expect(left, String(at)).toEqual(before) }
+      // Nothing of the building stays and nothing of another kind is touched.
       expect([...left].filter(([k]) => !before.has(k)), String(at)).toEqual([])
     }
     expect(sure).toBeGreaterThan(0)
@@ -214,7 +213,7 @@ describe('building in a running game', () => {
     expect(kinds(standing(r.world))).toEqual(kinds([...cellsOf({ design: 'fountain', scale: 1.4 }).values()]))
   })
 
-  it('leaves what the user has built, says so, and asks before undoing there', async () => {
+  it('leaves what the user has built, says so, and undoes only its own at once', async () => {
     const world = new StandInWorld('26.4')
     for (let x = -4; x < 5; x++) for (let y = 64; y < 68; y++) world.blocks.set(`${x} ${y} -12`, 'gold_block')
     const r = rig({ world })
@@ -222,8 +221,8 @@ describe('building in a running game', () => {
     expect(result.ok).toBe(true)
     expect(result.summary).toContain('لأن مكانها مشغول، ولم ألمس')
     expect(standing(world).filter((v) => v === 'gold_block').length).toBe(36)
-    expect(r.assess('minecraft.undo')).toMatchObject({ risk: 'sensitive' })
-    await r.run('minecraft.undo', { whole: true })
+    expect(r.assess('minecraft.undo')).toBeNull()
+    expect((await r.run('minecraft.undo', { whole: true })).summary).toContain('من النوع نفسه ذهب معه')
     expect(standing(world)).toEqual(Array(36).fill('gold_block'))
   })
 

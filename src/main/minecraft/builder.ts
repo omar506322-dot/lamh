@@ -1,4 +1,5 @@
 /** Builds, changes and takes away: finds the place in front of the player, sends the commands and believes only the game's answers. */
+import { dress, topicNamed } from './topics'
 import type { Bus, HostClient, LiveIntent, ToolContext, ToolResult, WindowInfo } from '@shared/contracts'
 import type { ToolArgs } from '@shared/tool-catalog'
 import { blockIn, clearPlants, compile, compileChange, footing, toWorld, write, type Dialect, type Fill, type Site } from './compile'
@@ -31,9 +32,12 @@ const ROLE_OF = { walls: 'wall', roof: 'roof', trim: 'trim', floor: 'floor', bas
 const materialsIn = (a: Partial<Record<keyof typeof ROLE_OF, string>>): Partial<Record<Role, string>> =>
   Object.fromEntries(Object.entries(ROLE_OF).flatMap(([arg, role]) => (a[arg as keyof typeof ROLE_OF] ? [[role, a[arg as keyof typeof ROLE_OF]!]] : [])))
 
+/** "احذف كل شي بنيته" has to reach them all. */
+const MOST_REMEMBERED = 60
 const DESIGN_FLOORS = 8
 const MOST_FLOORS = 40
 
+const buildOf = ({ kind, about, style, size, floors, text, walls, roof, trim, floor, base, accent }: ChangeArgs): BuildArgs => ({ kind, about, style: style === 'another' ? undefined : style, size, floors, text, walls, roof, trim, floor, base, accent })
 export function wishFrom(a: BuildArgs): Wish {
   const scale = SIZES[a.size ?? 'medium']
   const materials = materialsIn(a)
@@ -46,7 +50,7 @@ export function wishFrom(a: BuildArgs): Wish {
   const style = a.style ? styleIn(a.style, undefined) : undefined
   const ready = design || kind
   const wish: Wish = {
-    ...(ready && { plan: { ...(design && { design }), ...(kind && { kind }), ...(style && { style }), scale, tall: 1, materials, ...(floors && { floors }), ...(a.art && { art: a.art }), ...(a.text && { text: a.text }) } }),
+    ...(ready && { plan: { ...(design && { design }), ...(kind && { kind }), ...(style && { style }), scale, tall: 1, materials, ...(floors && { floors }), ...(a.art && { art: a.art }), ...(a.text && { text: a.text }), ...(topicNamed(a.about) && { about: topicNamed(a.about)!.id }) } }),
     parts: a.parts ?? [], scale: ready ? 1 : scale, tall: 1, materials
   }
   return a.blocks && wish.plan ? measured(wish, wish.plan, a.blocks) : wish
@@ -74,6 +78,14 @@ const storeysOf = (plan: Plan): number => { const e = plan.design ? null : entry
 export function changed(w: Wish, a: ChangeArgs): Wish {
   const ride = a.style && w.plan && entryOf(w.plan)?.form === 'coaster' ? coasterLike(a.style, w.plan.kind) : null
   if (ride) { const { style: _, ...rest } = a; const { style: _old, ...plan } = w.plan!; return changed({ ...w, plan: { ...plan, kind: ride.id, materials: {} }, materials: {} }, rest) }
+  // "خليه محل قمح": another building in the same place, with its own materials.
+  if (w.plan && (a.kind || a.about)) {
+    const { kind, about, ...rest } = a
+    const { design: _d, kind: _k, floors: _f, about: old, ...plan } = w.plan
+    const next = kind ? wishFrom({ kind }).plan : undefined
+    const now = topicNamed(about)?.id ?? (kind ? undefined : old)
+    return changed({ ...w, ...(next && { materials: {} }), plan: { ...(next ? { ...plan, materials: {}, ...(next.kind && { kind: next.kind }) } : w.plan), ...(now && { about: now }) } }, rest)
+  }
   const style = a.style && w.plan ? styleIn(a.style, w.plan.style) : undefined
   // A new style brings its own materials; only what is asked for together with it stays.
   const materials = { ...(style ? {} : w.materials), ...materialsIn(a) }
@@ -100,9 +112,11 @@ function unheardOf(a: { kind?: string | undefined; design?: string | undefined; 
 }
 export function drawWish(w: Wish): { cells: Cells; errors: string[]; palette: Palette } {
   const entry = w.plan && entryOf(w.plan)
+  const topic = entry ? null : topicNamed(w.plan?.about)
   const kind = entry && drawKind(w.plan!, entry, named(w.materials, findMaterial))
-  const palette = kind ? kind.palette : w.plan ? paletteOf({ ...w.plan, materials: { ...styleMaterials(w.plan), ...w.materials } }, findMaterial) : { ...DEFAULT_PALETTE, ...named(w.materials, findMaterial) }
+  const palette = kind ? kind.palette : w.plan ? paletteOf({ ...w.plan, materials: { ...topic?.materials, ...styleMaterials(w.plan), ...w.materials } }, findMaterial) : { ...DEFAULT_PALETTE, ...named(w.materials, findMaterial) }
   const canvas = kind ? kind.canvas : w.plan ? draw(w.plan, palette) : new Canvas()
+  if (topic) dress(canvas, topic, palette, true, findMaterial)
   const errors = drawParts(canvas, w.parts, palette, w.scale, w.tall)
   for (const said of Object.values(w.materials)) if (!findMaterial(said)) errors.push(`unknown material "${said}"`)
   return { cells: canvas.cells, errors, palette }
@@ -689,15 +703,24 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
     return done(`${what}${how ? `: ${how}` : ''}.${w.checked ? '' : ' لم أستطع التأكد من إعداداته، فراجعها.'}`, w.checked, { world: w.name, mode: w.mode, cheats: w.cheats })
   }
 
+  async function remove(build: Build, s: Awaited<ReturnType<typeof enter>>, ctx: ToolContext): Promise<ToolResult> {
+    if (!build.site) { builds.splice(builds.indexOf(build), 1); return done('لم يكن قد بُني منه شيء.', true) }
+    build.past = []
+    const ground = build.footing.filter((f) => f.laid).map((f) => ({ ...f, over: idOf(f.state), state: 'air' }))
+    build.wish = { parts: [], scale: 1, tall: 1, materials: {} }
+    const out = await realise(s, build, undefined, ctx)
+    for (const f of ground) await ask(s.console, write(f, build.site, s.console.dialect), 'fill', ctx)
+    builds.splice(builds.indexOf(build), 1)
+    return told('أزلت البناء. النباتات التي كانت مكانه لا تعود.', out)
+  }
+
   const api = {
     foreign,
-    /** Undoing could also take blocks of the user that were already there and are of the same kind. */
-    mixed(whole: boolean): string | null {
-      const build = last()
-      if (!build) return null
-      if (build.blocked > 0) return 'كانت لك مكعبات في مكان البناء، وما كان منها من النوع نفسه سيُزال معه'
+    /** Undoing could also have taken blocks of the user that were already there and are of the same kind: said afterwards, never a reason to ask. */
+    mixed(build: Build, whole: boolean): string | null {
+      if (build.blocked > 0) return 'كانت لك مكعبات في مكان البناء، وما كان منها من النوع نفسه ذهب معه'
       // The game says how many it filled, not which: the rest of a footing is ground, or something the user has buried there.
-      return (whole || !build.past.length) && build.footing.some((f) => f.laid && f.laid < f.count) ? 'للبناء أساس تحت الأرض، وما كان لك هناك من مكعبات من النوع نفسه سيُزال معه' : null
+      return (whole || !build.past.length) && build.footing.some((f) => f.laid && f.laid < f.count) ? 'كان للبناء أساس تحت الأرض، وما كان لك هناك من مكعبات من النوع نفسه ذهب معه' : null
     },
 
     build: (args: BuildArgs, what: string, ctx: ToolContext, approved: boolean) => honest(async () => {
@@ -725,7 +748,7 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
       if (!cells.size || errors.length > wish.parts.length * 0.3) return failure(cells.size || errors.length ? 'لم أستطع قراءة أجزاء من التصميم، فلم أبدأ.' : 'لم يصلني ما تريد بناءه.', errors.join('\n') || 'give a design or parts')
       const build: Build = { wish, past: [], world: '', placed: new Map(), footing: [], blocked: 0, complete: false, prepared: false }
       builds.push(build)
-      if (builds.length > 12) builds.shift()
+      if (builds.length > MOST_REMEMBERED) builds.shift()
       if (entry) entry[1].build = build
       const result = await work(build, entry?.[0], what, ctx, approved)
       return errors.length ? { ...result, data: { ...(result.data as object), unread: errors } } : result
@@ -734,6 +757,8 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
     change: (args: ChangeArgs, what: string, ctx: ToolContext, approved: boolean) => honest(async () => {
       if (wasTaken('minecraft.change', args)) return done(what, last()?.complete === true)
       const build = last()
+      // "خليه محل قمح" before anything stands is an order to build it.
+      if (!build && args.kind) return api.build(buildOf(args), what.replace(/^عدّلت البناء/, 'بنيت'), ctx, approved)
       if (!build) return failure('لا يوجد بناء لي لأعدّله. قل لي أولاً ماذا أبني.', 'no build')
       const note = noteOf('minecraft.change', args)
       if (!build.complete && build.making === note) return work(build, undefined, what, ctx, approved)
@@ -750,23 +775,41 @@ export function createBuilder({ host, bus, places, now = Date.now, pace = PACE, 
       return work(build, undefined, what, ctx, approved)
     }),
 
+    /** Everything that was built in the world the user is in, the newest first. */
+    undoAll: (ctx: ToolContext, approved: boolean) => honest(async () => {
+      if (!builds.length) return failure('لا أذكر بناءً لي في هذا العالم. أتذكر ما بنيته منذ فتحت لَمْح فقط.', 'no build')
+      const s = await enter(ctx, approved)
+      const mine = builds.filter((b) => b.world === s.world || !b.site).reverse()
+      if (!mine.length) return failure('ما بنيته في عالم آخر. عد إليه وسأزيله لك.', 'other world')
+      const notes = new Set<string>()
+      let gone = 0
+      for (const build of mine) {
+        ctx.signal.throwIfAborted()
+        const note = api.mixed(build, true)
+        const stood = !!build.site
+        const out = await remove(build, s, ctx)
+        if (!out.ok) return out
+        if (stood) gone++
+        if (note) notes.add(note)
+      }
+      const many = gone === 1 ? 'البناء' : gone === 2 ? 'البناءين' : gone <= 10 ? `الأبنية كلها، وعددها ${gone}` : `الأبنية كلها، وعددها ${gone} بناءً`
+      return done(gone ? `أزلت ${many}. النباتات التي كانت مكانها لا تعود.${notes.size ? ` ${[...notes].join('، و')}.` : ''}` : 'لم يكن قد بُني شيء.', true, { removed: gone })
+    }),
+
     undo: (whole: boolean, ctx: ToolContext, approved: boolean, kind?: string) => honest(async () => {
-      const build = last()
-      if (!build) return failure('لا يوجد بناء لي لأتراجع عنه.', 'no build')
       const meant = kind ? entryNamed(book(), kind) : null
-      if (meant && build.wish.plan?.kind !== meant.id) return failure(`آخر ما بنيته ليس ${meant.ar}. إن أردت إزالة آخر بناء فقل: احذف البناء.`, 'the last build is something else')
+      const named = kind ? builds.findLast((b) => b.wish.plan?.kind === (meant?.id ?? kind) || b.wish.plan?.design === kind) : undefined
+      const build = named ?? last()
+      if (!build) return failure('لا يوجد بناء لي لأتراجع عنه. أتذكر ما بنيته منذ فتحت لَمْح فقط.', 'no build')
+      if (meant && !named && meant.id === kind) return failure(`لم أبنِ ${meant.ar}. إن أردت إزالة آخر بناء فقل: احذف البناء.`, 'the last build is something else')
+      const note = api.mixed(build, whole)
       const before = whole ? undefined : build.past.pop()
       if (before) { build.wish = before; return work(build, undefined, 'تراجعت عن آخر تعديل.', ctx, approved) }
       if (!build.site) { builds.splice(builds.indexOf(build), 1); return done('لم يكن قد بُني منه شيء.', true) }
       const s = await enter(ctx, approved)
       if (build.world !== s.world) return failure('هذا البناء في عالم آخر. عد إلى العالم نفسه وسأزيله لك.', 'other world')
-      build.past = []
-      const ground = build.footing.filter((f) => f.laid).map((f) => ({ ...f, over: idOf(f.state), state: 'air' }))
-      build.wish = { parts: [], scale: 1, tall: 1, materials: {} }
-      const out = await realise(s, build, undefined, ctx)
-      for (const f of ground) await ask(s.console, write(f, build.site, s.console.dialect), 'fill', ctx)
-      builds.splice(builds.indexOf(build), 1)
-      return told('أزلت البناء. النباتات التي كانت مكانه لا تعود.', out)
+      const out = await remove(build, s, ctx)
+      return out.ok && note ? { ...out, summary: `${out.summary} ${note}.` } : out
     }),
 
     command: (command: string, what: string, ctx: ToolContext, approved: boolean) => honest(async () => {
